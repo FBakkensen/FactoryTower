@@ -29,7 +29,9 @@ enum {
     FT_TEX_SPLITTER_SOUTH = 22,
     FT_TEX_CLIFF       = 23,
     FT_TEX_CLIFF_JOIN  = 24,
-    FT_TEX_COUNT       = 25
+    FT_TEX_RIVER_WATER = 25,
+    FT_TEX_RIVER_GRAVEL = 26,
+    FT_TEX_COUNT       = 27
 };
 
 enum {
@@ -76,6 +78,10 @@ void     ft_shutdown(void);
 int32_t  ft_poll_input(FtInput *out);
 
 void     ft_begin_frame(float cam_x, float cam_y, float cam_zoom, float time_sec);
+
+/* Row-major simulation terrain, one byte per cell. */
+enum { FT_DRY, FT_RIVER, FT_FORD, FT_CLIFF, FT_PLATEAU };
+void     ft_draw_river(const uint8_t *terrain, int32_t cols, int32_t rows, float half_w, float half_h);
 
 /* Rear vertex of the playable tile rectangle, with a blocked rim on every side. */
 void     ft_draw_cliff_terrain(float origin_x, float origin_y, int32_t cols, int32_t rows, int32_t border, float lift);

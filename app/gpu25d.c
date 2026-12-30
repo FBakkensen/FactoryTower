@@ -106,6 +106,57 @@ static const char *WGSL_QUAD =
 "        rgb = pow(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2));\n"
 "    }\n"
 "    return vec4<f32>(rgb, a);\n"
+"}\n"
+"@group(2) @binding(0) var gravel_tex: texture_2d<f32>;\n"
+"@group(2) @binding(1) var gravel_samp: sampler;\n"
+"\n"
+"fn hash(p: vec2f) -> f32 {\n"
+"    var q = fract(p.xyx * vec3f(0.1031, 0.1030, 0.0973));\n"
+"    q += dot(q, q.yzx + vec3f(33.33));\n"
+"    return fract((q.x + q.y) * q.z);\n"
+"}\n"
+"fn noise(p: vec2f) -> f32 {\n"
+"    let i = floor(p);\n"
+"    let f = smoothstep(vec2f(0), vec2f(1), fract(p));\n"
+"    return mix(mix(hash(i), hash(i + vec2f(1,0)), f.x),\n"
+"               mix(hash(i + vec2f(0,1)), hash(i + vec2f(1,1)), f.x), f.y) - 0.5;\n"
+"}\n"
+"@fragment fn fs_river(in: VSOut) -> @location(0) vec4f {\n"
+"    // All coordinates are in tiles. Keep the bed fixed as the two currents slip past.\n"
+"    let p = in.uv;\n"
+"    let bend = noise(p * 0.67);\n"
+"    let bar = noise(p * vec2f(2.7, 1.65));\n"
+"    let detail = noise(p * 8.5);\n"
+"    let offset = vec2f(bend, noise(p * 0.54 + 13.0)) * 0.55;\n"
+"    let scatter = mat2x2f(vec2f(0.93, 0.37), vec2f(-0.37, 0.93));\n"
+"    let gravel = textureSample(gravel_tex, gravel_samp, scatter * (p + offset) / 7.0).rgb;\n"
+"    let stone = dot(gravel, vec3f(0.3, 0.6, 0.1));\n"
+"    let rough = bar * 0.32 + detail * 0.16 - (stone - 0.44) * 0.15;\n"
+"    let bank = in.col.x + clamp(bend * 0.65 + rough, -0.32, 0.32);\n"
+"    let alpha = smoothstep(-1.45, -0.21, bank + clamp(bend * 1.35 + bar * 0.55, -0.30, 0.68));\n"
+"    let ford = smoothstep(0.28, 0.72, in.col.y + clamp(rough + bend * 0.22, -0.17, 0.17));\n"
+"    let wet = smoothstep(-0.05, 0.12, bank);\n"
+"    let deep = smoothstep(0.06, 0.59, bank) * (1.0 - ford);\n"
+"\n"
+"    let flow = p + vec2f(bend * 0.37 + detail * 0.025, bar * 0.11);\n"
+"    let swift = textureSample(spr_tex, spr_samp, (flow - vec2f(0, u.time_sec * 0.82)) / 5.9).rgb;\n"
+"    let eddy = textureSample(spr_tex, spr_samp, (flow - vec2f(0, u.time_sec * 0.37)).yx / 4.7).rgb;\n"
+"    let current = mix(swift, eddy, 0.37 + bar * 0.34);\n"
+"    let river = current * vec3f(1.05, 0.83, 0.89) + vec3f(0.018, 0.022, 0.018);\n"
+"\n"
+"    // Low gravel shows through clear jade shallows. Break the surface with warmer high stones.\n"
+"    let shoal = textureSample(spr_tex, spr_samp, (p + offset) / 5.3).rgb;\n"
+"    let shoals = noise(p * vec2f(1.46, 1.84) + 8.0) + 0.59 * bar + 0.36 * detail;\n"
+"    let exposed = smoothstep(-0.34, 0.05, shoals + 0.48 * (stone - 0.4));\n"
+"    let bed = gravel * vec3f(0.81, 0.89, 0.93);\n"
+"    let shallows = mix(bed * vec3f(0.29, 0.56, 0.63) + shoal * 0.54, bed, exposed);\n"
+"    let dry = bed * (0.67 + bend * 0.22) * (1.0 - 0.38 * smoothstep(-0.38, 0.0, bank));\n"
+"    let shallows_edge = 1.0 - smoothstep(0.25, 0.84, bank);\n"
+"    let foam = smoothstep(0.19, 0.48, current.g + detail * 0.31 + bar * 0.15) * shallows_edge;\n"
+"    var rgb = mix(dry, mix(shallows, river, deep), wet);\n"
+"    rgb = mix(rgb, vec3f(0.8, 0.93, 0.94), foam * deep);\n"
+"    if (u.encode_srgb > 0.5) { rgb = pow(saturate(rgb), vec3f(1.0 / 2.2)); }\n"
+"    return vec4f(rgb, alpha);\n"
 "}\n";
 
 /* =========================================================================
@@ -143,6 +194,7 @@ typedef struct Engine25D {
 
     WGPURenderPipeline alpha_pipe;
     WGPURenderPipeline additive_pipe;
+    WGPURenderPipeline river_pipe;
 
     GpuSpriteTex *textures;
     int32_t texture_count;
@@ -1000,6 +1052,31 @@ static void synthesize_ground_tile(const uint8_t *src_rgba, uint32_t sw, uint32_
     g_eng.cliff_soil = tile;
 }
 
+/* The old painting has a turquoise stream running across buildable land.
+   Key out its cool water and whitecaps in source space before compositing
+   any copies. Restrict the key to the painted gully to preserve cliff shadows. */
+static void dry_quarry_floor(uint8_t *src, uint32_t w, uint32_t h,
+                             const uint8_t *gravel, uint32_t gw, uint32_t gh) {
+    for (uint32_t y = 0; y < h; ++y) {
+        float v = (float)y / h;
+        float gully = 0.52f + v * (1.0f - 0.80f * v);
+        for (uint32_t x = w * 40 / 100; x < w; ++x) {
+            uint8_t *p = src + (y * w + x) * 4;
+            float cool = smoothstepf(0.13f, 0.08f, fabsf((float)x / w - gully));
+            cool *= smoothstepf(-23, -10, p[1] - p[0]) * smoothstepf(-39, -25, p[2] - p[1]);
+            cool *= smoothstepf(28, 57, p[1]);
+            if (cool <= 0) continue;
+            const uint8_t *stone = gravel + ((y * 2 % gh) * gw + x % gw) * 4;
+            const uint8_t *soil = g_eng.cliff_soil + ((y % 512) * 512 + x % 512) * 4;
+            float shade = 0.32f + 0.40f * smoothstepf(35, 115, p[1]);
+            for (int c = 0; c < 3; ++c) {
+                float scree = 0.63f * stone[c] + 0.37f * soil[c];
+                p[c] = (uint8_t)lrintf(p[c] + cool * (scree * shade - p[c]));
+            }
+        }
+    }
+}
+
 /* Each pixel of the painted plateau spans 8/7 world units. Assemble the
    opening, western rim and eastern crossing at native resolution so the
    cliffs keep their proportions all the way down to the bridge. */
@@ -1034,7 +1111,7 @@ static uint8_t *compose_zone1_terrain(const uint8_t *src, uint32_t sw, uint32_t 
                     // Cut off the southbound bend where the eastern gorge takes over.
                     a *= 1 - smoothstepf(680, 865, sx + noise) * smoothstepf(490, 555, sy + noise);
                 } else {
-                    // Join in open water before the sandbar, feather inland behind the pine.
+                    // Feather the dry gorge behind the pine.
                     float fade = 100 + 65 * smoothstepf(910, 1100, sx);
                     a *= smoothstepf(80, fade, sy + noise);
                     a *= smoothstepf(580, 680, sx + noise);
@@ -1074,6 +1151,7 @@ static void reflect_splitter_deck(uint8_t *rgba, uint32_t w, uint32_t h) {
 
 static int load_disk_sprites(void) {
     struct { int id; const char *path; const char *label; } list[] = {
+        { FT_TEX_RIVER_WATER, "assets/sprites/river_water.png", "tex_river_water" },
         { FT_TEX_TERRAIN, "assets/sprites/terrain_zone1.jpg", "tex_terrain" },
         { FT_TEX_CLIFF,   "assets/sprites/cliff.png",         "tex_cliff" },
         { FT_TEX_CLIFF_JOIN, "assets/sprites/cliff_join.png", "tex_cliff_join" },
@@ -1094,12 +1172,24 @@ static int load_disk_sprites(void) {
         }
         if (list[i].id == FT_TEX_TERRAIN) {
             synthesize_ground_tile(rgba, w, h);
+            if (!g_eng.cliff_soil) { free(rgba); return 0; }
+            uint8_t *gravel = NULL;
+            uint32_t gw, gh;
+            if (!load_image_file("assets/sprites/river_gravel.png", &gravel, &gw, &gh)) {
+                free(rgba);
+                return 0;
+            }
+            upload_sprite_texture(FT_TEX_RIVER_GRAVEL, "tex_river_gravel", gravel, gw, gh, 1, g_eng.repeat_mip_sampler);
+            dry_quarry_floor(rgba, w, h, gravel, gw, gh);
+            free(gravel);
             uint8_t *canvas = compose_zone1_terrain(rgba, w, h, &w, &h);
             free(rgba);
             if (!canvas) return 0;
             rgba = canvas;
         }
-        upload_sprite_texture(list[i].id, list[i].label, rgba, w, h, 1, g_eng.linear_mip_sampler);
+        int repeat = list[i].id == FT_TEX_RIVER_WATER;
+        upload_sprite_texture(list[i].id, list[i].label, rgba, w, h, 1,
+                              repeat ? g_eng.repeat_mip_sampler : g_eng.linear_mip_sampler);
         if (list[i].id == FT_TEX_SPLITTER) {
             reflect_splitter_deck(rgba, w, h);
             upload_sprite_texture(FT_TEX_SPLITTER_SOUTH, "tex_splitter_south", rgba, w, h, 1, g_eng.linear_mip_sampler);
@@ -1201,7 +1291,7 @@ static void build_font_atlas(void) {
    Pipelines & Targets
    ========================================================================= */
 
-static WGPURenderPipeline make_quad_pipeline(WGPUShaderModule mod, WGPUPipelineLayout pl, int additive) {
+static WGPURenderPipeline make_quad_pipeline(WGPUShaderModule mod, WGPUPipelineLayout pl, int additive, const char *fragment) {
     WGPUVertexAttribute attrs[3];
     memset(attrs, 0, sizeof(attrs));
     attrs[0].format = WGPUVertexFormat_Float32x2;
@@ -1244,7 +1334,7 @@ static WGPURenderPipeline make_quad_pipeline(WGPUShaderModule mod, WGPUPipelineL
 
     WGPUFragmentState fs = WGPU_FRAGMENT_STATE_INIT;
     fs.module = mod;
-    fs.entryPoint = sv("fs_main");
+    fs.entryPoint = sv(fragment);
     fs.targetCount = 1;
     fs.targets = &cts;
 
@@ -1356,14 +1446,19 @@ static void create_pipelines(void) {
     smd.label = sv("quad_shader");
     WGPUShaderModule mod = wgpuDeviceCreateShaderModule(g_eng.device, &smd);
 
-    WGPUBindGroupLayout bgls[2] = { g_eng.frame_bgl, g_eng.tex_bgl };
+    WGPUBindGroupLayout bgls[] = { g_eng.frame_bgl, g_eng.tex_bgl, g_eng.tex_bgl };
     WGPUPipelineLayoutDescriptor pld = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
     pld.bindGroupLayoutCount = 2;
     pld.bindGroupLayouts = bgls;
     WGPUPipelineLayout pl = wgpuDeviceCreatePipelineLayout(g_eng.device, &pld);
 
-    g_eng.alpha_pipe = make_quad_pipeline(mod, pl, 0);
-    g_eng.additive_pipe = make_quad_pipeline(mod, pl, 1);
+    g_eng.alpha_pipe = make_quad_pipeline(mod, pl, 0, "fs_main");
+    g_eng.additive_pipe = make_quad_pipeline(mod, pl, 1, "fs_main");
+    wgpuPipelineLayoutRelease(pl);
+
+    pld.bindGroupLayoutCount = 3;
+    pl = wgpuDeviceCreatePipelineLayout(g_eng.device, &pld);
+    g_eng.river_pipe = make_quad_pipeline(mod, pl, 0, "fs_river");
 
     wgpuPipelineLayoutRelease(pl);
     wgpuShaderModuleRelease(mod);
@@ -1571,6 +1666,7 @@ void ft_shutdown(void) {
     if (g_eng.readback_buf) wgpuBufferRelease(g_eng.readback_buf);
 
     if (g_eng.alpha_pipe) wgpuRenderPipelineRelease(g_eng.alpha_pipe);
+    if (g_eng.river_pipe) wgpuRenderPipelineRelease(g_eng.river_pipe);
     if (g_eng.additive_pipe) wgpuRenderPipelineRelease(g_eng.additive_pipe);
     if (g_eng.frame_bg) wgpuBindGroupRelease(g_eng.frame_bg);
     if (g_eng.frame_bgl) wgpuBindGroupLayoutRelease(g_eng.frame_bgl);
@@ -1716,23 +1812,10 @@ void ft_begin_frame(float cam_x, float cam_y, float cam_zoom, float time_sec) {
     g_eng.batch_count = 0;
 }
 
-static void push_screen_quad_pts(
-    int32_t tex_id, int32_t blend_mode,
-    float x0, float y0, float x1, float y1,
-    float x2, float y2, float x3, float y3,
-    float u0, float v0, float u1, float v1,
-    float r, float g, float b, float a
-) {
+static void push_quad(int32_t tex_id, int32_t blend_mode,
+                      QuadVertex p0, QuadVertex p1, QuadVertex p2, QuadVertex p3) {
     if (tex_id < 0 || tex_id >= g_eng.texture_count) return;
     if (g_eng.vert_count + 6u > MAX_VERTS) return;
-
-    float inv_w = 2.0f / (float)g_eng.width;
-    float inv_h = 2.0f / (float)g_eng.height;
-
-    float nx0 = x0 * inv_w - 1.0f, ny0 = 1.0f - y0 * inv_h;
-    float nx1 = x1 * inv_w - 1.0f, ny1 = 1.0f - y1 * inv_h;
-    float nx2 = x2 * inv_w - 1.0f, ny2 = 1.0f - y2 * inv_h;
-    float nx3 = x3 * inv_w - 1.0f, ny3 = 1.0f - y3 * inv_h;
 
     if (g_eng.batch_count > 0 &&
         g_eng.batches[g_eng.batch_count - 1].tex_id == tex_id &&
@@ -1748,13 +1831,31 @@ static void push_screen_quad_pts(
     }
 
     QuadVertex *v = &g_eng.verts[g_eng.vert_count];
-    v[0] = (QuadVertex){ {nx0, ny0}, {u0, v0}, {r, g, b, a} };
-    v[1] = (QuadVertex){ {nx1, ny1}, {u1, v0}, {r, g, b, a} };
-    v[2] = (QuadVertex){ {nx2, ny2}, {u1, v1}, {r, g, b, a} };
-    v[3] = (QuadVertex){ {nx0, ny0}, {u0, v0}, {r, g, b, a} };
-    v[4] = (QuadVertex){ {nx2, ny2}, {u1, v1}, {r, g, b, a} };
-    v[5] = (QuadVertex){ {nx3, ny3}, {u0, v1}, {r, g, b, a} };
+    v[0] = p0; v[1] = p1; v[2] = p2;
+    v[3] = p0; v[4] = p2; v[5] = p3;
     g_eng.vert_count += 6u;
+}
+
+static void push_screen_quad_pts(
+    int32_t tex_id, int32_t blend_mode,
+    float x0, float y0, float x1, float y1,
+    float x2, float y2, float x3, float y3,
+    float u0, float v0, float u1, float v1,
+    float r, float g, float b, float a
+) {
+    float inv_w = 2.0f / (float)g_eng.width;
+    float inv_h = 2.0f / (float)g_eng.height;
+
+    float nx0 = x0 * inv_w - 1.0f, ny0 = 1.0f - y0 * inv_h;
+    float nx1 = x1 * inv_w - 1.0f, ny1 = 1.0f - y1 * inv_h;
+    float nx2 = x2 * inv_w - 1.0f, ny2 = 1.0f - y2 * inv_h;
+    float nx3 = x3 * inv_w - 1.0f, ny3 = 1.0f - y3 * inv_h;
+
+    push_quad(tex_id, blend_mode,
+        (QuadVertex){ {nx0, ny0}, {u0, v0}, {r, g, b, a} },
+        (QuadVertex){ {nx1, ny1}, {u1, v0}, {r, g, b, a} },
+        (QuadVertex){ {nx2, ny2}, {u1, v1}, {r, g, b, a} },
+        (QuadVertex){ {nx3, ny3}, {u0, v1}, {r, g, b, a} });
 }
 
 static void push_centered_screen_quad(
@@ -1826,6 +1927,80 @@ void ft_draw_world_quad(
         rot_rad, flip_x,
         r, g, b, a
     );
+}
+
+static int has_ground_level(const uint8_t *row, int cols) {
+    for (int x = 0; x < cols; ++x)
+        if (row[x] != FT_CLIFF && row[x] != FT_PLATEAU) return 1;
+    return 0;
+}
+
+typedef struct {
+    const uint8_t *terrain, *channel;
+    int cols;
+} RiverRow;
+
+static RiverRow river_row(const uint8_t *cells, int cols, int rows, int first, int last, int y) {
+    int source = y < first ? first : y > last ? last : y;
+    const uint8_t *channel = cells + source * cols;
+    return (RiverRow){ y < 0 || y >= rows ? channel : cells + y * cols, channel, cols };
+}
+
+static int river_cell(RiverRow row, int x) {
+    if (x < 0 || x >= row.cols) return FT_DRY;
+    return row.terrain[x] == FT_CLIFF ? row.channel[x] : row.terrain[x];
+}
+
+static int in_channel(int cell) {
+    return cell == FT_RIVER || cell == FT_FORD;
+}
+
+/* Place mesh vertices at cell centers, so the interpolated distance
+   crosses zero at a bank and a ford can be resolved down to one tile. */
+static QuadVertex river_vertex(RiverRow row,
+                               int x, int y, float half_w, float half_h) {
+    int cell = river_cell(row, x);
+    int wet = in_channel(cell);
+    int d = 1;
+    while (d <= 2 && wet == in_channel(river_cell(row, x - d))
+                  && wet == in_channel(river_cell(row, x + d))) ++d;
+    float tx = x + 0.5f, ty = y + 0.5f;
+    float nx = ((tx - ty) * half_w - g_eng.cam_x) * g_eng.cam_zoom * 2 / g_eng.width;
+    float ny = (g_eng.cam_y - (tx + ty) * half_h) * g_eng.cam_zoom * 2 / g_eng.height;
+    return (QuadVertex){ {nx, ny}, {tx, ty}, {wet ? d - 0.5f : 0.5f - d, cell == FT_FORD, 0, 0} };
+}
+
+void ft_draw_river(const uint8_t *cells, int32_t cols, int32_t rows, float half_w, float half_h) {
+    if (cols <= 0 || rows <= 0) return;
+    // Extend the first and last ground-level rows through the cliff margins.
+    // Raised summits stay dry without cutting off a distant channel.
+    int first = 0, last = rows - 1;
+    while (first <= last && !has_ground_level(cells + first * cols, cols)) ++first;
+    if (first > last) return;
+    while (last > first && !has_ground_level(cells + last * cols, cols)) --last;
+
+    // Invert the viewport to bound work and keep both ends off camera.
+    float cx = g_eng.cam_x / half_w, cy = g_eng.cam_y / half_h;
+    float radius = (g_eng.width / half_w + g_eng.height / half_h) / (4 * g_eng.cam_zoom) + 2;
+    int x0 = (int)fmaxf(-3, (cy + cx) * 0.5f - radius);
+    int x1 = (int)fminf(cols + 3, (cy + cx) * 0.5f + radius);
+    int y0 = (int)floorf((cy - cx) * 0.5f - radius);
+    int y1 = (int)ceilf((cy - cx) * 0.5f + radius);
+    RiverRow row = river_row(cells, cols, rows, first, last, y0);
+    for (int y = y0; y < y1; ++y) {
+        RiverRow next = river_row(cells, cols, rows, first, last, y + 1);
+        QuadVertex a = river_vertex(row, x0, y, half_w, half_h);
+        QuadVertex b = river_vertex(next, x0, y + 1, half_w, half_h);
+        for (int x = x0 + 1; x <= x1; ++x) {
+            QuadVertex c = river_vertex(row, x, y, half_w, half_h);
+            QuadVertex d = river_vertex(next, x, y + 1, half_w, half_h);
+            if (a.col[0] > -2 || b.col[0] > -2 || c.col[0] > -2 || d.col[0] > -2)
+                push_quad(FT_TEX_RIVER_WATER, FT_BLEND_ALPHA, a, c, d, b);
+            a = c;
+            b = d;
+        }
+        row = next;
+    }
 }
 
 /* Unwrap the two 600x520 outcrops along their painted strata. u is horizontal
@@ -2112,13 +2287,17 @@ int32_t ft_render_frame(void) {
     wgpuRenderPassEncoderSetBindGroup(rp, 0, g_eng.frame_bg, 0, NULL);
     wgpuRenderPassEncoderSetVertexBuffer(rp, 0, g_eng.vbuf, 0, WGPU_WHOLE_SIZE);
 
-    int32_t cur_blend = -1;
+    WGPURenderPipeline cur_pipe = NULL;
     int32_t cur_tex = -1;
     for (uint32_t i = 0; i < g_eng.batch_count; i++) {
         const DrawBatch *bt = &g_eng.batches[i];
-        if (bt->blend_mode != cur_blend) {
-            cur_blend = bt->blend_mode;
-            wgpuRenderPassEncoderSetPipeline(rp, cur_blend == FT_BLEND_ADDITIVE ? g_eng.additive_pipe : g_eng.alpha_pipe);
+        WGPURenderPipeline pipe = bt->tex_id == FT_TEX_RIVER_WATER ? g_eng.river_pipe :
+                                  bt->blend_mode == FT_BLEND_ADDITIVE ? g_eng.additive_pipe : g_eng.alpha_pipe;
+        if (pipe != cur_pipe) {
+            cur_pipe = pipe;
+            wgpuRenderPassEncoderSetPipeline(rp, pipe);
+            if (pipe == g_eng.river_pipe)
+                wgpuRenderPassEncoderSetBindGroup(rp, 2, g_eng.textures[FT_TEX_RIVER_GRAVEL].bg, 0, NULL);
         }
         if (bt->tex_id != cur_tex) {
             cur_tex = bt->tex_id;

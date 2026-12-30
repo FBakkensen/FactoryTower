@@ -298,16 +298,16 @@
       <a href="#overview">All milestones ↑</a>
     </div>
     <h2 id="terrain">Build playable terrain from a seed</h2>
-    <p>The painted river can miss the build grid. Start at the eastern crossing, then generate the whole valley from the same tiles that govern placement and movement.</p>
+    <p>The approved eastern crossing sits in a fixed valley. Start by moving one bend while keeping the quarry, ledge and factory in place.</p>
     <ol class="steps" role="list">
       <li>
         <div>
-          <h3>Next test · Rebuild the eastern river stretch</h3>
-          <p>Keep the quarry. Draw moving turquoise water and gravel bank textures from the river tiles. Expose a shallow stone ford at rows 13–18. Pan east and predict both banks before selecting a belt.</p>
+          <h3>Next test · One seeded river bend</h3>
+          <p>Use a seed to shape the banks around a passable ford. Draw the water and gravel from the same tiles that determine bridge placement. Predict the spans by sight, then drag a belt across deep water and another across the ford.</p>
         </div>
         <div class="checks">
-          <p><strong>Open water · Exactly 3 spans</strong>Just below the existing bridge, drag from (31, 12) to (35, 12). Only columns 32–34 should auto-bridge. Both ends sit on dry land.</p>
-          <p><strong>Shallow ford · Ordinary belts</strong>Drag from (31, 15) to (35, 15). All five belts stay flat. Zoom out and trace the stone crossing to the gap in the Bastion Wall at (27, 15).</p>
+          <p><strong>Same seed · Same crossing</strong>Reload the seed. The banks and ford should occupy identical tiles. Repeat both drags and check that the spans start and end on the same tiles.</p>
+          <p><strong>Different seed · New banks</strong>Try a second seed that moves the bend. Follow the new banks by sight. Steel spans should cover only the visible deep water and belts should stay flat across the gravel ford.</p>
         </div>
       </li>
       <li>
@@ -427,14 +427,15 @@
     <div>
       <p class="label">Approved in play · Milestone 1.0</p>
       <h2 id="approved">The quarry demo runs today</h2>
-      <p>The opening view, HUD and taller ledge are in place. Split ore between two smelters and belt plates to the Core. Both the 12-belt ground loop and 8-belt summit loop close. Combat and research are still ahead.</p>
+      <p>The opening view, HUD and taller ledge are in place. Split ore between two smelters and belt plates to the Core. Both the 12-belt ground loop and 8-belt summit loop close.</p>
+      <p>At the approved eastern crossing, a five-tile belt across deep water on row 12 makes three steel spans. All five belts stay flat on the gravel ford on row 15.</p>
     </div>
     <div class="machine" aria-hidden="true"></div>
   </section>
 
   <aside aria-labelledby="review">
     <h2 id="review">Why terrain comes next</h2>
-    <p>The previous plan described waves and left out the work between the quarry and a complete run. This revision restores seeded terrain before combat and gives each milestone a playable check. After the river test, revisit the order based on whether you can place both crossings by sight.</p>
+    <p>The fixed eastern crossing is approved. Testing one seeded bend before generating the whole valley lets us check whether players can still predict bridge placement when the banks move. Keeping the rest of the quarry fixed makes any mismatch easier to trace.</p>
   </aside>
   <footer>
     <time datetime="2026-12-30">Reviewed 30 Dec 2026</time>

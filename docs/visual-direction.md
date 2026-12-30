@@ -63,7 +63,8 @@ Use the [two-smelter study](../design/renders/compare-B-25d-sprites.png) and [ei
 
 - Follow the ore from the [quarry miner](../design/assets/quarry-crusher.png) through the splitter to both furnaces. The hopper, toothed drums and discharge chute should distinguish the miner from the twin-stack smelters even at normal zoom.
 - Look for a flush circular deck at a [90° turn](../design/assets/quarry-turn.png) and a brass Y on the [dual splitter](../design/assets/quarry-splitter.png). Both should sit level with the straight apron. Check that ore remains visible across the joints when moving and backed up.
-- Keep the working line on dry ground, with cliff faces and a turquoise river visible in the opening view. Check contact shadows and belt connections in motion.
+- **Opening quarry.** The current build shows a dry gravel gully to the right of the smelters. Check contact shadows and belt connections in motion against the [opening view on the world sheet](../design/qa/sheet_world.png).
+- **Eastern crossing · Approved.** Pan down-right to the starter bridge. Keep [both belt routes](STATUS.md#eastern-crossing) readable before placement. Moving turquoise water marks the tiles that need steel spans. Exposed gravel marks the ford where belts stay flat.
 - **Zone 1 ledge.** The taller rock, 4×2 top and [belt routing around both loops](STATUS.md#ordered-roadmap) are approved. Check the turns at gameplay zoom. The final turn should join the first belt cleanly on the irregular 12-tile loop at the lower left, and all four turns should be visible on the 8-tile summit loop.
 - Use dark translucent panels with restrained amber accents. Hover over the miner and a smelter, place a building and trigger an overload. The cycle, status text and selected tool should stay legible without hiding the flow of items.
 

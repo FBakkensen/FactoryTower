@@ -73,6 +73,25 @@ test "auto-bridge allowed on river while buildings are rejected on river and cli
     assert !w.can_place(10u64, 1u64, .RollerTrough)
 }
 
+test "eastern ford spans rows 13 through 18 between dry banks facing the Bastion gap" {
+    let w = World.new_zone1_demo()
+    for y in 12u64..=19u64 {
+        assert w.cell(31u64, y).terrain is .Ground
+        assert w.cell(35u64, y).terrain is .Ground
+        for x in 32u64..=34u64 {
+            if y == 12u64 || y == 19u64 {
+                assert w.cell(x, y).terrain is .River
+            } else {
+                assert w.cell(x, y).terrain is .Ford
+            }
+        }
+    }
+    assert w.cell(27u64, 14u64).build is .Wall
+    assert w.cell(27u64, 15u64).build is .Empty
+    assert w.cell(27u64, 16u64).build is .Empty
+    assert w.cell(27u64, 17u64).build is .Wall
+}
+
 test "demo quarry has eight belt-only tiles and sixteen blocked sides and corners" {
     let w = World.new_zone1_demo()
     assert w.plateaus.len() == 1u64

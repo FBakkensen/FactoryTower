@@ -93,6 +93,8 @@ pub extern service GpuHost {
 
     fn begin_frame(cam_x: f32, cam_y: f32, cam_zoom: f32, time_sec: f32) = "ft_begin_frame"
 
+    fn draw_river(@ptr terrain: [u8], cols: i32, rows: i32, half_w: f32, half_h: f32) = "ft_draw_river"
+
     fn draw_cliff_terrain(origin_x: f32, origin_y: f32, cols: i32, rows: i32, border: i32, lift: f32) = "ft_draw_cliff_terrain"
 
     fn draw_world_quad(
@@ -1102,6 +1104,20 @@ pub fn submit_world_25d(
     let bg_cx = TERRAIN_X0 + TERRAIN_W * 0.5
     let bg_cy = TERRAIN_Y0 + TERRAIN_H * 0.5
     draw_world_sprite(TEX_TERRAIN, BLEND_ALPHA, bg_cx, bg_cy, TERRAIN_W, TERRAIN_H, 0, 1.0, 1.0, 1.0, 1.0)
+
+    // Send only terrain, keeping bridges, belts and their shadows above the water.
+    // The byte values correspond to the river mask in gpu25d.h.
+    let terrain: Vec<u8> = Vec.with_capacity(w.cells.len())
+    for cell in w.cells {
+        terrain.push(match cell.terrain {
+            .River => 1u8,
+            .Ford => 2u8,
+            .Cliff => 3u8,
+            .Plateau => 4u8,
+            _ => 0u8,
+        })
+    }
+    GpuHost.draw_river(terrain, w.width.to_i32(), w.height.to_i32(), HALF_W, HALF_H)
 
     // 2. Subtle Mineral Ore Patch Decals on resource tiles (so Miner placement spots read naturally!)
     for y in 0..w.height {

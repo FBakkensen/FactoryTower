@@ -4,6 +4,13 @@
 
 **[Open the visual roadmap](roadmap.html)** for the [next milestone](roadmap.html#next), [first playable run](roadmap.html#first-run), [later ideas](roadmap.html#later) and [approved work](roadmap.html#complete). Priorities can change with playtesting.
 
+## Eastern crossing
+
+**Approved · 2026-12-30.** The opening gully is dry. Hold **D + S** together for about a second from the starting view to find the steel bridge. Look for moving turquoise water and the stony ford below it. Press **1** for belts. Drag down-right from bank to bank, parallel to the bridge, once on each route.
+
+- **Three steel spans over deep water.** One tile down-left from the starter crossing, drag from (31, 12) to (35, 12). Only the middle three tiles bridge.
+- **Five ordinary belts across the ford.** Four tiles down-left from the starter crossing, drag from (31, 15) to (35, 15). The whole line stays flat, aligned with the gap in the Bastion Wall at (27, 15).
+
 ## Opening quarry and HUD approved · 2026-12-30
 
 After seeing the [opening view](../design/renders/quarry.png) at 1280×720, the user approved the visual direction, machinery scale, live belt art and HUD styling (D-024). The [eight starter sprites](../design/assets/starter-kit-review.html) are also approved.
@@ -19,7 +26,7 @@ After seeing the [opening view](../design/renders/quarry.png) at 1280×720, the 
 - **Production rate.** The IRON PLATE card gives an instantaneous estimate. Each running smelter contributes 30 plates/min scaled by current power satisfaction. The two furnaces have a combined capacity of 60/min. The estimate can fall between cycles and when output backs up. The **made** count tracks completed plates.
 - **Open output belt.** The line ends at (25, 12) without a consumer. When the belt fills, both smelters eventually stop. Route plates back to the Core to clear the backlog.
 - **Zone 1 ledge.** The eight tiles on top (`x=12..15`, `y=3..4`) accept belts only. A one-tile cliff border blocks all 16 perimeter tiles of the 6×4 rectangle (`x=11..16`, `y=2..5`), including the corners. The ground at `y=6` is usable. Items cannot move between levels.
-- **Painted terrain elsewhere.** The renderer blends sections of [one backdrop](../assets/sprites/terrain_zone1.jpg) over tiled ground around the quarry, western Core and eastern crossing. Painted cliffs and riverbanks can diverge from the 48×32 placement grid. Use the placement ghost to check buildability.
+- **Terrain.** The river, gravel banks and ford (rows 13–18) follow the same tiles that determine bridge placement. The 48×32 map is still fixed. Most ground and distant cliffs come from a [painted backdrop](../assets/sprites/terrain_zone1.jpg). Check the placement preview near painted cliffs.
 
 ## What is implemented
 
@@ -39,6 +46,7 @@ After seeing the [opening view](../design/renders/quarry.png) at 1280×720, the 
 Run [`./scripts/qa_verify.sh`](../scripts/qa_verify.sh) and inspect the results (D-022).
 
 - [World sheet](../design/qa/sheet_world.png) — inspect the opening, western Core, eastern river and overview for gaps, seams and stretched cliffs.
+- **Eastern crossing** — compare `05_crossings_before.png` and `06_crossings_after.png` in the QA output. The harness checks water motion at tile centers and drags both belts using pointer input. The playtest checks whether you can predict the spans by sight.
 - [Belt sheet](../design/qa/sheet_belts.png) — compare cargo on straight sections, turns, splitters and bridges during motion and under backpressure.
 - [Interaction sheet](../design/qa/sheet_ux.png) — inspect valid and invalid previews, drag routing, automatic bridging and the brownout alert.
 - **Quarry ledge** — check the preview after zooming (`ux_06_plateau_ghost.png`) and the summit loop above the separate belt at the base (`ux_07_plateau_belts.png`). Only the QA harness supplies ore on top. Compare the suggested turn in the last gap (`ux_08_plateau_last.png`) with the blocked cliff preview (`ux_09_plateau_side.png`).
