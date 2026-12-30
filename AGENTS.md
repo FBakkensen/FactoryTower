@@ -10,18 +10,25 @@
 - **Visual Direction (D-001, D-020, D-021):** Grounded near-future heavy industrial blending **Concept 2A (Alpine Frontier)** and **Concept 2B (Canyon Ironworks)** — sunlit rocky alpine plateaus, terraced red-ochre cliffs, vivid turquoise river gorges, weathered cast-iron/ochre-yellow/slate-steel machinery, molten orange furnace glow, and clean cyan Core energy.
   - **Zero Factorio lookalikes:** Never copy Factorio yellow-chevron rubber belts, ribbed concrete walls, or rusty desert/biter aesthetics. Tier 1 belt is the approved **Outdoor Quarry Steel-Apron Conveyor**.
   - **100% Custom Assets Only:** NEVER download or import generic CC0/stock asset or texture packs (e.g., Poly Haven, AmbientCG). Every sprite, tile, and terrain piece must be custom-generated in our unified `2A + 2B` style.
+  - **Asset creation** — Codex subagents use ChatGPT's built-in image generation for all new artwork and visual edits. They also prepare and export the sprites. Never use a separate image API.
+  - **Consistency:** Use the approved smelter and the two-smelter scene as visual references. Compare new art beside the existing kit at gameplay zoom. Keep approved assets that fit and replace visible mismatches individually.
   - **No Flat Schematic Mockups for Visual Art:** Never ask the user to judge visual look/scale using flat SVG box diagrams — always show custom-rendered assets or real engine renders.
 
 ---
 
 ## 2. Working Style & Delegation Rules
 - **Visual-First, Narrow-First Pacing:** The user is a visual person. Iterate one narrow step at a time, visually approve art/gameplay slices before scaling wide, and never rush ahead without alignment.
-- **Role Split:**
-  - **Main Agent:** Acts as Game Designer, Visual Director, Architect, and Reviewer — stays focused on design clarity, visual evaluation, documentation, and QA sign-off.
-  - **Subagents:** Handle actual implementation, asset matting, tests, and research:
-    - Use **Gemini Neon (High)** for complex systems (engine/rendering, shaders, simulation architecture, multi-file refactors).
-    - Use **Gemini Helium (High)** for simpler tasks (unit/regression tests, sprite matting scripts, build/QA tooling, web research).
+- **Main agent (D-025)** — Stay available to coordinate with the user, guide progress and independently verify results. Delegate all execution, including coding, research, art, testing and documentation, to Codex `gpt-6.3-astra` subagents.
+- **Subagents** — Complete assigned work yourself. Never delegate further.
+- **Availability** — If the required model or tool is unavailable, report it to the user. Do not substitute another model or tool.
 - **Living Documentation:** Keep decisions and specs updated in `docs/` (`STATUS.md`, `README.md`, `decisions.md`, `visual-direction.md`, `game-design.md`, `phase-1-slice.md`, `procedural-terrain-research.md`, `simulation-research.md`, `tech-notes.md`).
+
+### Local review and approval on `main` (D-026)
+
+- **Before editing** — Have a subagent capture a local baseline including staged, unstaged and untracked content. Leave pending work in place. Never stash or reset to isolate an iteration.
+- **After tests and before handoff** — For game logic, rendering, UI and interaction, integration or tooling, the main agent starts a fresh, independent, read-only Codex `gpt-6.3-astra` `$review-agent` via T3 `delegate_task`. The reviewer reads applicable instructions and checks the complete iteration diff against that baseline, including new files. Exclude unrelated work and previously reviewed changes that remain unchanged. Skip code review for routine docs, discussions and standalone art exploration. Still review art visually.
+- **Before presenting** — The main agent verifies findings, delegates fixes and retesting, requests fresh review as warranted and personally checks the required visuals and video (D-022). Name the reviewing model. If review fails, disclose it and never substitute.
+- **On user approval** — Automatically delegate a regular local commit of exactly the approved work, whole or partial. Select paths or hunks, preserve unrelated staged and unstaged work, and verify both the selected diff and resulting commit. Keep the committed baseline working without unapproved dependencies. Ask only if scope or dependencies genuinely need the user's judgment. Leave everything else pending. Reopen committed work for review only if it changes. No pushes or pull requests.
 
 ---
 
@@ -47,14 +54,14 @@
 
 ### Mandatory Automated Visual, UX & Video QA Gate (D-022)
 Before presenting ANY playable build or engine change to the user:
-1. Run `./scripts/qa_verify.sh` — this executes:
+1. The assigned subagent runs `./scripts/qa_verify.sh` — this executes:
    - `blood check`
    - `blood lint` (must report **0 lint findings**)
    - `blood test` (all `sim/` + `app/` tests must pass)
    - `blood build --dev app.main -o factorytower`
    - `./factorytower --qa design/qa` (headless Vulkan pan/zoom void checks, 4-phase moving + backed-up belt pixel-diff item visibility checks, simulated real-input UI/UX journeys, and 90-frame live 60 TPS gameplay clip)
    - `ffmpeg` assembly of `design/qa/sheet_world.png`, `design/qa/sheet_belts.png`, `design/qa/sheet_ux.png`, and `design/qa/gameplay_clip.mp4`.
-2. **Visually inspect** the generated contact sheets (`sheet_world.png`, `sheet_belts.png`, `sheet_ux.png`) and watch `gameplay_clip.mp4` directly — never trust console `PASS` alone.
+2. The main agent **visually inspects** the generated contact sheets (`sheet_world.png`, `sheet_belts.png`, `sheet_ux.png`) and watches `gameplay_clip.mp4` directly — never trust console `PASS` alone.
 
 ---
 

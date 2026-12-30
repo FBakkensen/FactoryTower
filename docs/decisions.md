@@ -101,3 +101,19 @@ A chronological record of design decisions, why we made them, and what we intent
 ## D-023 · Next Milestone: Seeded Procedural Worlds & Modular 2.5D Terrain Assets
 - **Decided:** Replace the single `terrain_zone1.jpg` backdrop with true **seeded procedural worlds** in `sim/` (Macro Geography First, Noise Second + BFS playability validator) rendered via **modular custom 2.5D terrain assets** in `app/` (4 seamless ground textures with Vulkan splat-blending + macro-noise tinting, dual-scrolling turquoise river caustics, 15-sprite Dual-Grid modular cliff atlas aligned 1:1 to `.Cliff` tiles, and Poisson-disk scattered pines/boulders/scree).
 - **Why:** Enables replayable seeds, exact 1:1 cliff/river collision matching, expandable Zone 1 → 2 → 3 pockets, and variable map/globe scales while preserving our painted `2A + 2B` visual fidelity. Research blueprint captured in [procedural-terrain-research.md](procedural-terrain-research.md).
+
+## D-024 · Develop the interface and game together
+
+Review one small playable scene at a time. Start with the [two-smelter study](../design/renders/compare-B-25d-sprites.png), the quarry miner and the approved conveyor. Compare the live factory and its HUD with the study at normal gameplay zoom before expanding into procedural terrain. The opening scene review describes what to check.
+
+## D-025 · Delegate execution to Codex subagents
+
+The main agent stays available to coordinate with the user, guide progress and verify results directly. It delegates all execution, including coding, research, art, testing and documentation, to Codex `gpt-6.3-astra` subagents. Each subagent does its own work without further delegation. Report any unavailable model or required tool to the user and never substitute another.
+
+Art subagents use ChatGPT's built-in image generation for new artwork and visual edits, then prepare and export sprites themselves. Never use a separate image API. Keep original sources with the runtime exports. The quarry miner shows how to match the reference machine's perspective, lighting and materials.
+
+## D-026 · Review locally and commit each approval
+
+We iterate directly on `main`. After tests and before presenting technical changes, a fresh read-only Codex `gpt-6.3-astra` `$review-agent` reviews the iteration against its starting state. This keeps earlier pending work out of the review. The main agent verifies findings and personally checks required visual QA.
+
+Each user approval automatically triggers a regular local commit of exactly the approved portion. The rest stays pending. Review only subsequent changes to approved work. See the [local workflow](../AGENTS.md#local-review-and-approval-on-main-d-026).
