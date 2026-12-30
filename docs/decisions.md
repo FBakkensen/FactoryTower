@@ -119,7 +119,9 @@ Art subagents use ChatGPT's built-in image generation for new artwork and visual
 
 We iterate directly on `main`. After tests and before presenting technical changes, a fresh read-only Codex `gpt-6.3-astra` `$review-agent` reviews the iteration against its starting state. This keeps earlier pending work out of the review. The main agent verifies findings and personally checks required visual QA.
 
-Each user approval automatically triggers a regular local commit of exactly the approved portion. The rest stays pending. Review only subsequent changes to approved work. See the [local workflow](../AGENTS.md#local-review-and-approval-on-main-d-026).
+Each user approval authorizes a delegate to commit exactly the approved portion locally without asking again. The rest stays pending. Review only subsequent changes to approved work.
+
+At startup, Codex loads the [commit rule](../.codex/rules/factorytower.rules) when it trusts this project's `.codex` layer. Stricter policies still apply. The rule matches a command prefix. The final `--` ends option parsing, but Git still accepts paths after it. The [delegate](../AGENTS.md#local-review-and-approval-on-main-d-026) must check the branch, approval and full index and append nothing. The rule grants no additional permission to stage, push, reset, amend, merge, bypass hooks or work in another repository.
 
 ## D-027 · Review one small working change at a time
 

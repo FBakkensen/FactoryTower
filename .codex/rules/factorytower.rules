@@ -1,0 +1,20 @@
+# D-026. The delegate checks main, approval and the index. Never append paths.
+prefix_rule(
+    pattern = ["git", "-C", "/home/fbakkensen/repos/FactoryTower", "commit", "--file=build/commit-message.txt", "--"],
+    decision = "allow",
+    justification = "Commit approved FactoryTower work locally without a second approval.",
+    match = [
+        "git -C /home/fbakkensen/repos/FactoryTower commit --file=build/commit-message.txt --",
+    ],
+    not_match = [
+        "git commit --file=build/commit-message.txt --",
+        "git -C /tmp/other commit --file=build/commit-message.txt --",
+        "git -C /home/fbakkensen/repos/FactoryTower commit --file=build/commit-message.txt",
+        "git -C /home/fbakkensen/repos/FactoryTower commit --file=build/commit-message.txt --amend --",
+        "git -C /home/fbakkensen/repos/FactoryTower commit --no-verify --file=build/commit-message.txt --",
+        "git -C /home/fbakkensen/repos/FactoryTower add .",
+        "git -C /home/fbakkensen/repos/FactoryTower push",
+        "git -C /home/fbakkensen/repos/FactoryTower reset",
+        "git -C /home/fbakkensen/repos/FactoryTower merge topic",
+    ],
+)
