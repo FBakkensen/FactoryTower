@@ -81,4 +81,4 @@ Before presenting ANY playable build or engine change to the user:
 ---
 
 ## 5. Exact Where-We-Are & Next Up
-See [`docs/STATUS.md`](docs/STATUS.md) for the live milestone status, verified test/QA numbers, known placeholders, and the exact next milestone (**Procedural Worlds & Modular 2.5D Terrain Assets**, blueprint in [`docs/procedural-terrain-research.md`](docs/procedural-terrain-research.md)).
+The [opening quarry and HUD](docs/visual-direction.md#opening-scene-review) are approved. Visual QA confirmed the splitter, chimney smoke and build dock fixes. Next, review one small [modular terrain](docs/procedural-terrain-research.md) sample at gameplay zoom. See [current status](docs/STATUS.md) for limitations and the roadmap.

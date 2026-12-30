@@ -92,20 +92,22 @@ A chronological record of design decisions, why we made them, and what we intent
 
 ## D-021 · Approved Starter 2.5D Sprite Kit (Outdoor Quarry Apron Belt)
 - **Decided:** Approved custom sprites for **Central Core**, **Blast Smelter**, **Bastion Wall**, **Steel Bridge**, and **Belt A · Quarry Steel-Apron Conveyor** (rejected indoor chrome warehouse rollers; saved **Belt B · Drag-Chain Trough** for potential alternate tier).
-- Approval of the **Quarry Miner**, **90° Belt Turn** and **Dual Splitter** completes the [eight-sprite starter kit](../design/assets/starter-kit-review.html). The opening scene and HUD remain under review (D-024).
+- Approval of the **Quarry Miner**, **90° Belt Turn** and **Dual Splitter** completes the [eight-sprite starter kit](../design/assets/starter-kit-review.html).
 - The [deep drill](../design/assets/hero-drill-concept.jpg) was a stand-in for Milestone 1.0. The live opening now uses a [surface quarry crusher](../design/assets/quarry-crusher.md).
 
 ## D-022 · Permanent Automated Visual, UI/UX & Gameplay Video QA Gate
 - **Decided:** Build a permanent, one-command headless Vulkan QA gate (`./factorytower --qa <dir>` + `scripts/qa_verify.sh`) that runs `blood check`, `blood lint`, `blood test`, renders world pan/zoom sweeps, multi-phase + backed-up belt item visibility checks, simulated real-input UI/UX journeys, and a 3-second real-time `gameplay_clip.mp4` video — plus 3 tiled contact sheets (`sheet_world.png`, `sheet_belts.png`, `sheet_ux.png`) that the agent visually inspects before presenting any build.
 - **Why:** Single default-camera screenshots missed both the west terrain backdrop cutoff around the Core and the painter's-order belt occlusion bug when items moved or backed up. Self-verifying visuals + video catches rendering, layout, and UX regressions automatically on every milestone.
 
-## D-023 · Next Milestone: Seeded Procedural Worlds & Modular 2.5D Terrain Assets
+## D-023 · Seeded Procedural Worlds & Modular 2.5D Terrain Assets
 - **Decided:** Replace the single `terrain_zone1.jpg` backdrop with true **seeded procedural worlds** in `sim/` (Macro Geography First, Noise Second + BFS playability validator) rendered via **modular custom 2.5D terrain assets** in `app/` (4 seamless ground textures with Vulkan splat-blending + macro-noise tinting, dual-scrolling turquoise river caustics, 15-sprite Dual-Grid modular cliff atlas aligned 1:1 to `.Cliff` tiles, and Poisson-disk scattered pines/boulders/scree).
 - **Why:** Enables replayable seeds, exact 1:1 cliff/river collision matching, expandable Zone 1 → 2 → 3 pockets, and variable map/globe scales while preserving our painted `2A + 2B` visual fidelity. Research blueprint captured in [procedural-terrain-research.md](procedural-terrain-research.md).
 
 ## D-024 · Develop the interface and game together
 
-Review one small playable scene at a time. Start with the [two-smelter study](../design/renders/compare-B-25d-sprites.png), the quarry miner and the approved conveyor. Compare the live factory and its HUD with the study at normal gameplay zoom before expanding into procedural terrain. The opening scene review describes what to check.
+Review one small playable scene at a time. The user approved the [live opening quarry](visual-direction.md#opening-scene-review) for its visual direction, scale, belt art and HUD styling. Visual QA confirmed the fixes to splitter orientation, chimney smoke alignment and build dock clearance.
+
+Next, review one small modular terrain sample alongside the approved machinery at gameplay zoom.
 
 ## D-025 · Delegate execution to Codex subagents
 

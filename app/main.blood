@@ -298,17 +298,6 @@ priv fn check_belt_visibility(
     ok
 }
 
-priv fn dock_slot_center(slot: i32, vw: f32, vh: f32) -> Vec2 {
-    let dw = dock_total_width()
-    let dh = dock_total_height()
-    let dx = (vw - dw) * 0.5
-    let dy = vh - dh - DOCK_MARGIN_BOTTOM
-    Vec2 {
-        x: dx + DOCK_PAD + slot.to_f32() * (DOCK_SLOT_W + DOCK_GAP) + DOCK_SLOT_W * 0.5,
-        y: dy + DOCK_PAD + DOCK_SLOT_H * 0.5,
-    }
-}
-
 priv fn tile_screen_center(gx: u64, gy: u64, cam: Camera25D, vw: f32, vh: f32) -> Vec2 {
     let wp = tile_to_world(gx.to_f32() + 0.5, gy.to_f32() + 0.5)
     world_to_screen(wp.x, wp.y, cam, vw, vh)
@@ -324,6 +313,23 @@ priv fn make_qa_input(mx: f32, my: f32, left_down: i32, left_pressed: i32, left_
         mouse_left_pressed: left_pressed,
         mouse_left_released: left_released,
     }
+}
+
+priv fn compute_clip_end_cam(base_cam: Camera25D) -> Camera25D {
+    // Ease toward the smelters horizontally while keeping the hopper below the HUD.
+    let sm1_wp = tile_to_world(16.5, 9.5)
+    let sm2_wp = tile_to_world(16.5, 12.5)
+    let sm_mid_x = (sm1_wp.x + sm2_wp.x) * 0.5
+    let miner = tile_to_world(10.5, 9.5)
+    Camera25D {
+        x: base_cam.x + (sm_mid_x - base_cam.x) * 0.18,
+        y: base_cam.y + (miner.y - base_cam.y) * 0.15,
+        zoom: clamp_f32(base_cam.zoom * 1.07, CAM_MIN_ZOOM, CAM_MAX_ZOOM),
+    }
+}
+
+priv fn tile_center_on_screen(pt: Vec2, vw: f32, vh: f32) -> bool {
+    pt.x > 0.0 && pt.x < vw && pt.y > 0.0 && pt.y < vh && !is_over_dock(pt.x, pt.y, vw, vh)
 }
 
 priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.Stdio } {
@@ -453,15 +459,19 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
     let ux_t = ux_world.tick.to_f32() / 60.0
 
     // ux_01_build_ghost.png: click Build Dock slot 3 (Smelter), hover empty buildable tile (12, 15)
+    // Use an explicit left-shifted QA camera so left-side build tiles stay visible under tighter defaults.
+    let ux_build_cam = Camera25D { x: 80.0, y: 860.0, zoom: 0.72 }
+    ux_ui.cam = ux_build_cam
     let s3 = dock_slot_center(3, vw, vh)
     step_ui_interaction(mut ux_world, mut ux_ui, make_qa_input(s3.x, s3.y, 1, 1, 0), dt)
     step_ui_interaction(mut ux_world, mut ux_ui, make_qa_input(s3.x, s3.y, 0, 0, 1), dt)
     let p_12_15 = tile_screen_center(12u64, 15u64, ux_ui.cam, vw, vh)
+    let ux1_on_screen = tile_center_on_screen(p_12_15, vw, vh)
     step_ui_interaction(mut ux_world, mut ux_ui, make_qa_input(p_12_15.x, p_12_15.y, 0, 0, 0), dt)
-    let ux1_ok = (ux_ui.tool is .Smelter) && ux_ui.hover_active &&
+    let ux1_ok = ux1_on_screen && (ux_ui.tool is .Smelter) && ux_ui.hover_active &&
                  ux_ui.hover_gx == 12u64 && ux_ui.hover_gy == 15u64 &&
                  ux_world.can_place(12u64, 15u64, .Smelter)
-    qa_log("QA_CHECK ux_01_build_ghost: dock_select_smelter=${ux_ui.tool is .Smelter} hover=(${ux_ui.hover_gx},${ux_ui.hover_gy}) -> ${if ux1_ok { "PASS" } else { "FAIL" }}")
+    qa_log("QA_CHECK ux_01_build_ghost: on_screen=$ux1_on_screen dock_select_smelter=${ux_ui.tool is .Smelter} hover=(${ux_ui.hover_gx},${ux_ui.hover_gy}) -> ${if ux1_ok { "PASS" } else { "FAIL" }}")
     if !ux1_ok { all_ok = false }
     if !capture_shot(ux_world, ux_ui, ux_t, true, p_12_15.x, p_12_15.y, "${out_dir}/ux_01_build_ghost.png", mut pixels) {
         return 3u8
@@ -511,11 +521,13 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
     }
 
     // ux_04_brownout_hud.png: place 3 extra Smelters via real clicks -> 36 / 24 MW overload!
-    ux_ui.cam = Camera25D.zone1_default()
+    ux_ui.cam = ux_build_cam
     let extra_x: Vec<u64> = [12u64, 12u64, 15u64]
     let extra_y: Vec<u64> = [15u64, 17u64, 17u64]
+    let ux4_on_screen = true
     for ei in 0..extra_x.len() {
         let ep = tile_screen_center(extra_x[ei], extra_y[ei], ux_ui.cam, vw, vh)
+        if !tile_center_on_screen(ep, vw, vh) { ux4_on_screen = false }
         step_ui_interaction(mut ux_world, mut ux_ui, make_qa_input(ep.x, ep.y, 1, 1, 0), dt)
         step_ui_interaction(mut ux_world, mut ux_ui, make_qa_input(ep.x, ep.y, 0, 0, 1), dt)
     }
@@ -523,32 +535,59 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
         ux_world.step_tick()
     }
     let p_sm1 = tile_screen_center(16u64, 9u64, ux_ui.cam, vw, vh)
+    if !tile_center_on_screen(p_sm1, vw, vh) { ux4_on_screen = false }
     step_ui_interaction(mut ux_world, mut ux_ui, make_qa_input(p_sm1.x, p_sm1.y, 0, 0, 0), dt)
-    let ux4_ok = ux_world.power_demand_mw == 36u64 && ux_world.power_supply_mw == 24u64 &&
+    let ux4_ok = ux4_on_screen && ux_world.power_demand_mw == 36u64 && ux_world.power_supply_mw == 24u64 &&
                  ux_ui.hover_active && ux_ui.hover_gx == 16u64 && ux_ui.hover_gy == 9u64
-    qa_log("QA_CHECK ux_04_brownout_hud: grid=${ux_world.power_demand_mw}/${ux_world.power_supply_mw}MW hover=(${ux_ui.hover_gx},${ux_ui.hover_gy}) -> ${if ux4_ok { "PASS" } else { "FAIL" }}")
+    qa_log("QA_CHECK ux_04_brownout_hud: on_screen=$ux4_on_screen grid=${ux_world.power_demand_mw}/${ux_world.power_supply_mw}MW hover=(${ux_ui.hover_gx},${ux_ui.hover_gy}) -> ${if ux4_ok { "PASS" } else { "FAIL" }}")
     if !ux4_ok { all_ok = false }
     if !capture_shot(ux_world, ux_ui, ux_world.tick.to_f32() / 60.0, false, p_sm1.x, p_sm1.y, "${out_dir}/ux_04_brownout_hud.png", mut pixels) {
+        return 3u8
+    }
+
+    // ux_05_miner_hover.png: real hover over placed Miner (10,9) via tile center at default camera
+    let miner_world = sim.World.new_zone1_demo()
+    for _ in 0u64..780u64 {
+        miner_world.step_tick()
+    }
+    let miner_ui = UiState.new_default()
+    let p_miner = tile_screen_center(10u64, 9u64, miner_ui.cam, vw, vh)
+    step_ui_interaction(mut miner_world, mut miner_ui, make_qa_input(p_miner.x, p_miner.y, 0, 0, 0), dt)
+    let miner_visible = tile_center_on_screen(p_miner, vw, vh) && p_miner.y > 88.0
+    let miner_hovered = miner_ui.hover_active && miner_ui.hover_gx == 10u64 && miner_ui.hover_gy == 9u64
+    let is_miner = miner_world.cell(10u64, 9u64).build is .Miner
+    let ore_belt_1 = miner_world.cell(11u64, 9u64).item is .IronOre
+    let ore_belt_2 = miner_world.cell(12u64, 9u64).item is .IronOre
+    let out_ore_ok = (ore_belt_1 || ore_belt_2) && miner_world.total_ore_mined > 0u64
+    let ux5_ok = miner_visible && miner_hovered && is_miner && out_ore_ok
+    qa_log("QA_CHECK ux_05_miner_hover: visible=$miner_visible hover=(${miner_ui.hover_gx},${miner_ui.hover_gy}) is_miner=$is_miner belt_ore=(${ore_belt_1},${ore_belt_2}) mined=${miner_world.total_ore_mined} -> ${if ux5_ok { "PASS" } else { "FAIL" }}")
+    if !ux5_ok { all_ok = false }
+    if !capture_shot(miner_world, miner_ui, miner_world.tick.to_f32() / 60.0, false, p_miner.x, p_miner.y, "${out_dir}/ux_05_miner_hover.png", mut pixels) {
         return 3u8
     }
 
     // =========================================================================
     // SUITE 4: Live Gameplay Motion Clip Frames (90 frames = 3.0s @ 30 FPS / 60 TPS)
     // =========================================================================
-    let clip_world = sim.World.new_zone1_demo()
-    for _ in 0u64..720u64 {
-        clip_world.step_tick()
-    }
+    let clip_world = move miner_world
     let clip_ui = UiState.new_default()
     clip_ui.hover_active = false
+    let base_cam = Camera25D.zone1_default()
+    let end_cam = compute_clip_end_cam(base_cam)
+    let hold_frames: u64 = 15u64
+    let ease_denom = (89u64 - hold_frames).to_f32()
 
     for f in 0u64..90u64 {
-        let t = f.to_f32() / 89.0
+        let t = if f <= hold_frames {
+            0.0
+        } else {
+            clamp_f32((f - hold_frames).to_f32() / ease_denom, 0.0, 1.0)
+        }
         let s = t * t * (3.0 - 2.0 * t)
         clip_ui.cam = Camera25D {
-            x: -200.0 + (700.0 - (-200.0)) * s,
-            y: 680.0 + (960.0 - 680.0) * s,
-            zoom: 0.78,
+            x: base_cam.x + (end_cam.x - base_cam.x) * s,
+            y: base_cam.y + (end_cam.y - base_cam.y) * s,
+            zoom: base_cam.zoom + (end_cam.zoom - base_cam.zoom) * s,
         }
         clip_world.step_tick()
         clip_world.step_tick()
@@ -558,7 +597,7 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
             return 3u8
         }
     }
-    qa_log("QA_CHECK motion_clip: 90 frames written to $clip_dir (3.0s @ 30fps / 60tps) -> PASS")
+    qa_log("QA_CHECK motion_clip: 90 frames written to $clip_dir (3.0s @ 30fps / 60tps, start_zoom=${base_cam.zoom}, end_zoom=${end_cam.zoom}) -> PASS")
 
     if all_ok {
         qa_log("=== ALL QA CHECKS PASSED ===")

@@ -29,7 +29,7 @@ To avoid looking like a Factorio copy (both for strong original identity and cle
 - **NO** ribbed grey concrete Factorio-style walls.
 - **NO** rusty ochre Mars-desert + brown insectoid biter swarm combination.
 - **INSTEAD:**
-  - **Logistics:** Heavy bolted steel **Roller-Troughs** (Tier 1–2) upgrading into sleek ceramic & cyan **Mag-Track Pallet Rails** (Tier 3), crossing gorges on steel truss bridges. *(See `design/diagrams/logistics-visual-compare.html`.)*
+  - **Logistics:** The [outdoor quarry steel-apron conveyor](../design/assets/belt-opt1-apron.jpg) is the Tier 1 reference. Keep the dark pans and ochre supports readable underneath the cargo. Later tiers can progress to ceramic and cyan mag-track rails.
   - **Fortifications:** Angled, sloped ferro-steel & concrete stepped bastion walls with integrated turret platforms.
   - **Enemies:** Autonomous mechanical threats (quadrupedal siege-mechs, tracked assault drones, heavy walkers) — exact roster still to be designed in Step 6.
 
@@ -37,15 +37,35 @@ To avoid looking like a Factorio copy (both for strong original identity and cle
 
 ## Camera, 90° Grid & 2.5D Isometric Sprite Engine (D-009, D-020)
 
-- **Rendering Pipeline (Contender B Winner — D-020):** Native GPU-accelerated **2.5D Isometric Sprite Engine** (`wgpu-native` + `SDL3`) inspired by Factorio — 100% custom agent-generated, cleanly matted RGBA PNG building/belt/prop sprites composited over rich custom `2A + 2B` Alpine-Canyon terrain, layered with dynamic directional cast shadows, additive molten-orange & cyan light spill, animated rising smoke/particles, and crisp FreeType HUD typography. *(Zero downloaded stock packs.)*
+- **Rendering pipeline (D-020).** The native Vulkan engine (`wgpu-native` + `SDL3`) composites custom straight-alpha RGBA PNG sprites over Alpine-Canyon terrain. The engine adds directional cast shadows, molten-orange and cyan light spill, rising smoke and FreeType HUD text.
 - **Logical Grid:** Strict **90° orthogonal tile grid** (`x, y, elevation`) projected at a locked crisp 2.5D isometric camera angle so factory alignment, mirroring, exact ratio layouts, and late-game blueprinting feel fast and snappy.
-- **Building Scale Contrast:** Slim `1×1` Roller-Troughs, Splitters, and Walls paired with monumental `2×2` Miners / Blast Smelters / Assemblers / Turrets and a `3×3` Central Core.
-- **Automatic Bridges:** Dragging a Roller-Trough across a river gorge automatically places Steel Truss Auto-Bridge tiles without breaking build flow.
+- **Visual scale.** Keep apron conveyors, turns, splitters and walls low beside the wider miner and tall blast smelters. The design targets are `1×1` for logistics and walls, `2×2` for miners, blast smelters, assemblers and turrets, and `3×3` for the Central Core.
+- **Automatic bridges.** Dragging an apron conveyor across a river places steel truss bridge tiles.
 - **Zoom Readability (`Scale 1 → Scale 3`):**
   - **Close-up (Scale 1):** Razor-sharp 1:1 custom industrial detail (rivets, chipped ochre paint, glowing grated fireboxes, spinning rollers, hot→cooled iron plates).
   - **Zoomed-out (Scale 3):** Smooth GPU sprite mipmapping, crisp silhouette contrast, vivid turquoise river barriers, and glowing combat/power effects keep huge megabases legible at a glance.
 
+## Art workflow (D-024, D-025)
+
+The main agent only coordinates with the user, directs the work and verifies the results. Delegate all execution to Codex `gpt-6.3-astra` subagents. Each subagent does its own work without further delegation.
+
+1. **Review the existing kit in game first.** Compare one small playable scene at normal zoom with the [approved blast smelter](../design/assets/hero-smelter-concept.jpg) and [two-smelter study](../design/renders/compare-B-25d-sprites.png). Keep assets that fit. Identify a visible mismatch in the scene before regenerating anything.
+2. **Change one piece at a time.** Codex `gpt-6.3-astra` art subagents use ChatGPT’s built-in image generation for all new artwork and visual edits. Never use Gemini, a separate paid image API or stock assets. If the required model or image tool is unavailable, tell the user and do not substitute another.
+3. **Keep the source and export together in the project.** The art subagent prepares and exports the runtime sprite in Codex. Save the original, reference, exact prompt and export command as in the [miner](../design/assets/quarry-crusher.md) and [junctions](../design/assets/quarry-junctions.md). Use the [approved steel apron](../design/assets/belt-opt1-apron.jpg) for conveyor materials, wear and lighting.
+4. **Verify in the same scene.** Compare the replacement with its neighbors at gameplay zoom, both still and moving. The main agent verifies the actual engine captures and gameplay clip. Get visual approval before expanding the kit.
+
+## Opening scene review
+
+The user approved the [opening quarry](../design/renders/quarry.png) at 1280×720 for its visual direction, scale, live belt art and HUD styling. Visual QA confirmed that all four splitter previews and placed splitters show both outputs, smoke starts at the chimney mouths even on mirrored smelters and the build dock clears the entire outgoing belt.
+
+Use the [two-smelter study](../design/renders/compare-B-25d-sprites.png) and [eight-sprite kit](../design/assets/starter-kit-review.html) as references for material and lighting. Keep these details readable at gameplay zoom when reviewing the first small modular terrain sample.
+
+- Follow the ore from the [quarry miner](../design/assets/quarry-crusher.png) through the splitter to both furnaces. The hopper, toothed drums and discharge chute should distinguish the miner from the twin-stack smelters even at normal zoom.
+- Look for a flush circular deck at a [90° turn](../design/assets/quarry-turn.png) and a brass Y on the [dual splitter](../design/assets/quarry-splitter.png). Both should sit level with the straight apron. Check that ore remains visible across the joints when moving and backed up.
+- Keep the working line on dry ground, with cliff faces and a turquoise river visible in the opening view. Check contact shadows and belt connections in motion.
+- Use dark translucent panels with restrained amber accents. Hover over the miner and a smelter, place a building and trigger an overload. The cycle, status text and selected tool should stay legible without hiding the flow of items.
+
 ## HUD Philosophy (Ultra-Clean Default)
-- **Default Viewport:** Keep the screen open and atmospheric — permanent HUD is limited to essential vitals (**Grid Power & Capacitors**, **Wave status/timer**, and the **compact bottom build dock**).
-- **On-Demand Details:** Exact ratio cards (`items/min`, power draw, sync status), resource rates, and zone expansion details surface only on **hover or click** (exact hover vs. click interaction to be tuned in prototype, optionally paired with an `Alt`-style factory-wide overlay toggle).
+- **Opening view.** Keep grid power and the instantaneous plate estimate in the upper left and the compact build dock at the bottom. Leave room for capacitor and wave status as combat arrives.
+- **On demand.** Show the selected machine’s rate, power draw and cycle on hover. Keep the inspector in the upper right and use a thin leader line to identify the machine.
 - **Reference Mockups:** `design/diagrams/playable-hud-mockup.html` and `design/diagrams/realistic-hud-overlay.html`.

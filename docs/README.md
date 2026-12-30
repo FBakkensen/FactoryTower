@@ -17,15 +17,16 @@
 | 9 | Phase 1 Playable Slice Spec | **Settled** | [phase-1-slice.md](phase-1-slice.md) |
 | 10 | Balance Simulation Research & Blood Setup | **Settled** | [simulation-research.md](simulation-research.md), [tech-notes.md](tech-notes.md) |
 | 11 | Native Blood Architecture (`sim` + `app`) | **Settled (D-016)** | [tech-notes.md](tech-notes.md#native-blood-architecture-settled--d-016) |
-| 12 | Milestone 0 · Deterministic `sim` Core (14/14 tests) | **Complete** | [phase-1-slice.md](phase-1-slice.md) |
+| 12 | Milestone 0 · Deterministic `sim` Core | **Complete** | [phase-1-slice.md](phase-1-slice.md) |
 | 13 | Visual Showdown · A2 (Live 3D) vs. B (2.5D Sprites) | **Settled → B (D-020)** | [visual-direction.md](visual-direction.md#camera-90-grid--25d-isometric-sprite-engine-d-009-d-020) |
-| 14 | Milestone 1.0 · Live 2.5D Sprite Engine + Buttery Build Feel + Visual QA (22/22 tests) | **Complete** | [phase-1-slice.md](phase-1-slice.md) |
-| 15 | Procedural Worlds & Modular 2.5D Terrain Assets | **Research Complete / Next Up** | [procedural-terrain-research.md](procedural-terrain-research.md) |
+| 14 | Milestone 1.0 · Live 2.5D Sprite Engine + Buttery Build Feel + Visual QA | **Complete** | [phase-1-slice.md](phase-1-slice.md) |
+| 15 | Live opening quarry and HUD (D-024) | **Approved · Three fixes visually verified** | [Opening scene review](visual-direction.md#opening-scene-review) |
+| 16 | Modular 2.5D terrain | **Next · Visual review of one small sample** | [Terrain research](procedural-terrain-research.md) |
 
 ## Documents
 
-- **[STATUS.md](STATUS.md)** — Live project status snapshot, verified test/QA state, known placeholders, and ordered next steps.
-- **[../AGENTS.md](../AGENTS.md)** — Lasting project playbook, rules, build/Hyprland conventions, and QA gate for future sessions.
+- **[STATUS.md](STATUS.md)** — Current approval, known limitations, QA checks and next steps.
+- **[AGENTS.md](../AGENTS.md)** — Codex delegation and verification (D-025), build and Hyprland conventions, and the visual QA gate.
 - **[visual-direction.md](visual-direction.md)** — Art direction, color/lighting rules, anti-clone differentiation, and references to concept art.
 - **[game-design.md](game-design.md)** — Core gameplay pillars, scale progression, wave rhythm, logistics math, and open design questions.
 - **[phase-1-slice.md](phase-1-slice.md)** — Exact vertical slice specification for our first playable pocket (built incrementally).
@@ -36,6 +37,8 @@
 - **[tech-notes.md](tech-notes.md)** — Blood language notes and technical considerations (to be expanded once Blood is set up).
 
 ## Visual Assets & Interactive Mockups
+
+- [Starter sprite kit](../design/assets/starter-kit-review.html) — Quarry miner, blast smelter, Core, wall, bridge and approved steel-apron conveyor.
 
 - Concept Art: `design/concepts/`
   - Chosen visual north stars:

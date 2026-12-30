@@ -82,37 +82,63 @@ test "cursor-centered zoom preserves exact world point under mouse cursor" {
     assert(cam.zoom >= CAM_MIN_ZOOM)
 }
 
-test "dock hit-testing selects every slot and blocks world placement inside dock tray" {
-    let vw: f32 = 1280.0
-    let vh: f32 = 720.0
-    let dw = dock_total_width()
-    let dh = dock_total_height()
-    let dx = (vw - dw) * 0.5
-    let dy = vh - dh - DOCK_MARGIN_BOTTOM
-    let cy = dy + DOCK_PAD + DOCK_SLOT_H * 0.5
-
-    // Each of the 6 slots [0..5] hits cleanly and reports is_over_dock == true
-    let s: i32 = 0
-    while s < DOCK_SLOTS {
-        let cx = dx + DOCK_PAD + s.to_f32() * (DOCK_SLOT_W + DOCK_GAP) + DOCK_SLOT_W * 0.5
-        assert(is_over_dock(cx, cy, vw, vh))
-        assert(dock_hit_slot(cx, cy, vw, vh) == .Some(s))
-        s += 1
+test "splitter deck leaves only the left-hand port closed in every direction" {
+    let dirs: Vec<sim.Dir> = [.East, .South, .West, .North]
+    for dir in dirs {
+        let sprite = splitter_sprite(dir)
+        // The original Y lacks the screen NE port. The reflected deck lacks SE.
+        let closed: sim.Dir = if sprite.texture == TEX_SPLITTER {
+            if sprite.flip_x == 0 { .North } else { .West }
+        } else {
+            assert(sprite.texture == TEX_SPLITTER_SOUTH)
+            if sprite.flip_x == 0 { .East } else { .South }
+        }
+        assert(closed == dir.left())
     }
-
-    // Point well above the dock in the world is not over the dock
-    assert(!is_over_dock(640.0, 360.0, vw, vh))
-    assert(dock_hit_slot(640.0, 360.0, vw, vh) == .None)
 }
 
-priv fn qa_dock_center(slot: i32, vw: f32, vh: f32) -> Vec2 {
-    let dw = dock_total_width()
-    let dh = dock_total_height()
-    let dx = (vw - dw) * 0.5
-    let dy = vh - dh - DOCK_MARGIN_BOTTOM
-    Vec2 {
-        x: dx + DOCK_PAD + slot.to_f32() * (DOCK_SLOT_W + DOCK_GAP) + DOCK_SLOT_W * 0.5,
-        y: dy + DOCK_PAD + DOCK_SLOT_H * 0.5,
+test "smelter smoke starts on both rims and mirrors with the building" {
+    let dirs: Vec<sim.Dir> = [.East, .South, .West, .North]
+    for dir in dirs {
+        let sign: f32 = if dir is .East || dir is .West { 1.0 } else { -1.0 }
+        let inner = chimney_offset(dir, false)
+        let outer = chimney_offset(dir, true)
+        assert(abs_f32(inner.x - sign * 18.4) < 0.1)
+        assert(abs_f32(inner.y + 160.7) < 0.1)
+        assert(abs_f32(outer.x - sign * 44.6) < 0.1)
+        assert(abs_f32(outer.y + 148.6) < 0.1)
+    }
+}
+
+test "dock hit-testing follows all six buttons even on narrow windows" {
+    let widths: Vec<f32> = [1280.0, 500.0, 490.0, 400.0, 240.0]
+    let vh: f32 = 720.0
+    for vw in widths {
+        let dock = dock_layout(vw, vh)
+        assert(dock.x >= 0.0 && dock.x + dock.w <= vw)
+        assert(is_over_dock(dock.x, dock.y, vw, vh))
+        assert(dock_hit_slot(dock.x, dock.y, vw, vh) == .None)
+        let s: i32 = 0
+        while s < DOCK_SLOTS {
+            let p = dock_slot_center(s, vw, vh)
+            assert(is_over_dock(p.x, p.y, vw, vh))
+            assert(dock_hit_slot(p.x, p.y, vw, vh) == .Some(s))
+            s += 1
+        }
+    }
+}
+
+test "opening dock aligns with GRID and clears every output belt including the merge" {
+    let vw: f32 = 1280.0
+    let vh: f32 = 720.0
+    let cam = Camera25D.zone1_default()
+    let dock = dock_layout(vw, vh)
+    assert(dock.x == 18.0)
+    // Include the full 112x86 belt sprite and the tray's 2px input margin.
+    for gx in 17u64..26u64 {
+        let p = qa_tile_center(gx, 12u64, cam, vw, vh)
+        assert(p.x - 56.0 * cam.zoom > dock.x + dock.w + 2.0 ||
+               p.y + 45.0 * cam.zoom < dock.y - 2.0)
     }
 }
 
@@ -229,7 +255,7 @@ test "step_ui_interaction selects dock tools without click-through, rotates dir,
         let ui = UiState.new_default()
 
         // Clicking Build Dock slot 3 selects .Smelter and does NOT place anything under the dock
-        let s3 = qa_dock_center(3, vw, vh)
+        let s3 = dock_slot_center(3, vw, vh)
         let under_s3 = screen_to_tile(s3.x, s3.y, ui.cam, vw, vh)
         assert(sim.in_bounds(w.width, w.height, under_s3.x, under_s3.y))
         let before_build = w.cell(under_s3.x.to_u64(), under_s3.y.to_u64()).build
@@ -240,7 +266,7 @@ test "step_ui_interaction selects dock tools without click-through, rotates dir,
         assert(w.cell(under_s3.x.to_u64(), under_s3.y.to_u64()).build == before_build)
 
         // Clicking Build Dock slot 5 rotates place_dir clockwise across the full cycle
-        let s5 = qa_dock_center(5, vw, vh)
+        let s5 = dock_slot_center(5, vw, vh)
         assert(ui.place_dir == .East)
         step_ui_interaction(mut w, mut ui, qa_mouse_input(s5.x, s5.y, 1, 1, 0), dt)
         step_ui_interaction(mut w, mut ui, qa_mouse_input(s5.x, s5.y, 0, 0, 1), dt)
@@ -256,7 +282,7 @@ test "step_ui_interaction selects dock tools without click-through, rotates dir,
         assert(ui.place_dir == .East)
 
         // Select Belt (slot 0) and drag L-shape across ground -> corners -> River (.River at y=12; y=13 is .Ford)
-        let s0 = qa_dock_center(0, vw, vh)
+        let s0 = dock_slot_center(0, vw, vh)
         step_ui_interaction(mut w, mut ui, qa_mouse_input(s0.x, s0.y, 1, 1, 0), dt)
         step_ui_interaction(mut w, mut ui, qa_mouse_input(s0.x, s0.y, 0, 0, 1), dt)
         assert(ui.tool is .RollerTrough)
@@ -326,4 +352,35 @@ test "all key Zone 1 landmarks project well inside hero terrain rect with zero C
     assert(core_wp.x + core_w * 0.5 <= max_x)
     assert(core_cy - core_h * 0.5 >= min_y)
     assert(core_cy + core_h * 0.5 <= max_y)
+}
+
+test "default 1280x720 camera frames demo miner and two smelters clearly at >= 0.9 zoom" {
+    let vw: f32 = 1280.0
+    let vh: f32 = 720.0
+    let cam = Camera25D.zone1_default()
+
+    // Ensure sufficient default framing scale (catches previous 0.74 zoom)
+    assert(cam.zoom >= 0.9)
+
+    let w = sim.World.new_zone1_demo()
+    let miner_count: u64 = 0u64
+    let smelter_count: u64 = 0u64
+
+    for gy in 0..w.height {
+        for gx in 0..w.width {
+            let b = w.cell(gx, gy).build
+            if b is .Miner || b is .Smelter {
+                if b is .Miner { miner_count += 1u64 }
+                if b is .Smelter { smelter_count += 1u64 }
+
+                let sp = qa_tile_center(gx, gy, cam, vw, vh)
+                // Keep the entire production line between the top instruments and dock.
+                assert(sp.x > 0.0 && sp.x < vw)
+                assert(sp.y > 88.0 && sp.y < dock_layout(vw, vh).y)
+            }
+        }
+    }
+
+    assert(miner_count == 1u64)
+    assert(smelter_count == 2u64)
 }

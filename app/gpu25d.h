@@ -26,7 +26,8 @@ enum {
     FT_TEX_BOLT_ICON   = 19,
     FT_TEX_FONT        = 20,
     FT_TEX_GROUND_TILE = 21,
-    FT_TEX_COUNT       = 22
+    FT_TEX_SPLITTER_SOUTH = 22,
+    FT_TEX_COUNT       = 23
 };
 
 enum {

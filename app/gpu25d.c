@@ -780,133 +780,6 @@ static void build_procedural_textures(void) {
         free(px);
     }
 
-    /* 14: Heavy Bolted-Steel Isometric Dual Splitter (192x160) */
-    {
-        const uint32_t W = 192, H = 160;
-        uint8_t *px = (uint8_t *)calloc((size_t)W * H * 4u, 1);
-        const float cx = 0.50f * W, top_y = 0.42f * H;
-        const float hw = 0.44f * W, hh = 0.236f * W; /* exact 0.536 iso slope */
-        const float body_h = 0.24f * H;
-        for (uint32_t y = 0; y < H; y++) {
-            for (uint32_t x = 0; x < W; x++) {
-                float dx = ((float)x + 0.5f - cx) / hw;
-                float dy_top = ((float)y + 0.5f - top_y) / hh;
-                float adx = fabsf(dx);
-                float n = fbm2d((float)x * 0.09f, (float)y * 0.09f, 101u);
-
-                /* Front isometric walls below top diamond */
-                float rim_y = top_y + hh * (1.0f - adx);
-                if (adx <= 1.01f && (float)y >= rim_y - 1.5f && (float)y <= rim_y + body_h + 1.5f) {
-                    float a = smoothstepf(1.01f, 0.96f, adx) *
-                              smoothstepf(rim_y + body_h + 1.5f, rim_y + body_h - 1.5f, (float)y);
-                    float left_side = (dx < 0.0f) ? 1.0f : 0.0f;
-                    float shade = (left_side > 0.5f ? 0.30f : 0.21f) * (0.86f + 0.26f * n);
-                    /* Industrial ochre-yellow corner braces */
-                    int brace = (adx < 0.14f || adx > 0.84f);
-                    float r = brace ? (left_side > 0.5f ? 0.78f : 0.58f) : shade * 1.02f;
-                    float g = brace ? (left_side > 0.5f ? 0.56f : 0.40f) : shade * 0.98f;
-                    float b = brace ? (left_side > 0.5f ? 0.18f : 0.12f) : shade * 0.94f;
-                    /* Dark recessed cargo port openings in center of walls */
-                    float fy_wall = ((float)y - rim_y) / body_h;
-                    if (adx > 0.30f && adx < 0.68f && fy_wall > 0.25f && fy_wall < 0.86f) {
-                        r = 0.09f; g = 0.09f; b = 0.10f;
-                    }
-                    if ((float)y > rim_y + body_h - 3.0f || adx > 0.95f) {
-                        r *= 0.42f; g *= 0.42f; b *= 0.42f;
-                    }
-                    set_px_blend(px, W, H, (int)x, (int)y, r, g, b, a);
-                }
-
-                /* Top heavy bolted steel deck + ochre frame + splitter wedge */
-                float d_top = adx + fabsf(dy_top);
-                if (d_top < 1.02f) {
-                    float a = smoothstepf(1.02f, 0.96f, d_top);
-                    float plate = (0.36f + 0.10f * n) * (1.0f - 0.10f * dy_top);
-                    float r = plate * 1.02f, g = plate * 0.99f, b = plate * 0.95f;
-                    /* Industrial ochre-yellow trim bezel */
-                    if (d_top > 0.78f && d_top < 0.94f) {
-                        r = 0.76f * (0.88f + 0.20f * n);
-                        g = 0.54f * (0.88f + 0.20f * n);
-                        b = 0.17f * (0.88f + 0.20f * n);
-                    }
-                    /* Crisp dark outer chamfer edge */
-                    if (d_top >= 0.94f) {
-                        r = 0.14f; g = 0.13f; b = 0.13f;
-                    }
-                    /* Raised center steel housing block */
-                    if (d_top < 0.48f) {
-                        float cap = (0.48f + 0.10f * n) * (1.0f - 0.12f * dx);
-                        r = cap * 1.00f; g = cap * 0.98f; b = cap * 0.95f;
-                        if (d_top > 0.42f) { r *= 0.45f; g *= 0.45f; b *= 0.45f; }
-                    }
-                    /* Subtle amber split indicator bars (straight + right) */
-                    if (d_top < 0.34f && (fabsf(dx - dy_top) < 0.10f || fabsf(dx + dy_top) < 0.10f) && (dx > -0.05f || dy_top > -0.05f)) {
-                        r = 0.95f; g = 0.68f; b = 0.20f;
-                    }
-                    set_px_blend(px, W, H, (int)x, (int)y, r, g, b, a);
-                }
-            }
-        }
-        upload_sprite_texture(FT_TEX_SPLITTER, "tex_splitter", px, W, H, 1, g_eng.linear_mip_sampler);
-        free(px);
-    }
-
-    /* 15: Crisp Bolted-Steel 90-Degree Belt Corner Transfer Plate (192x148) */
-    {
-        const uint32_t W = 192, H = 148;
-        uint8_t *px = (uint8_t *)calloc((size_t)W * H * 4u, 1);
-        const float cx = 0.50f * W, top_y = 0.46f * H;
-        const float hw = 0.42f * W, hh = 0.225f * W;
-        const float thick = 0.16f * H;
-        for (uint32_t y = 0; y < H; y++) {
-            for (uint32_t x = 0; x < W; x++) {
-                float dx = ((float)x + 0.5f - cx) / hw;
-                float dy = ((float)y + 0.5f - top_y) / hh;
-                float adx = fabsf(dx);
-                float n = fbm2d((float)x * 0.11f, (float)y * 0.11f, 211u);
-                float rim_y = top_y + hh * (1.0f - adx);
-
-                /* Side steel rim & footing */
-                if (adx <= 1.01f && (float)y >= rim_y - 1.5f && (float)y <= rim_y + thick + 1.5f) {
-                    float a = smoothstepf(1.01f, 0.95f, adx) *
-                              smoothstepf(rim_y + thick + 1.5f, rim_y + thick - 1.5f, (float)y);
-                    float left = (dx < 0.0f) ? 1.0f : 0.0f;
-                    float sh = (left > 0.5f ? 0.26f : 0.18f) * (0.88f + 0.24f * n);
-                    int corner_br = (adx < 0.16f || adx > 0.82f);
-                    float r = corner_br ? (left > 0.5f ? 0.72f : 0.52f) : sh * 1.05f;
-                    float g = corner_br ? (left > 0.5f ? 0.50f : 0.36f) : sh * 0.98f;
-                    float b = corner_br ? (left > 0.5f ? 0.16f : 0.11f) : sh * 0.92f;
-                    if ((float)y > rim_y + thick - 2.5f) { r *= 0.45f; g *= 0.45f; b *= 0.45f; }
-                    set_px_blend(px, W, H, (int)x, (int)y, r, g, b, a);
-                }
-
-                /* Diamond-plate steel deck top matching belt_apron.png weathered steel */
-                float d = adx + fabsf(dy);
-                if (d < 1.02f) {
-                    float a = smoothstepf(1.02f, 0.95f, d);
-                    /* Subtle metallic diamond tread pattern */
-                    float tread = 0.94f + 0.12f * sinf(((float)x + (float)y * 1.8f) * 0.45f) *
-                                                  sinf(((float)x - (float)y * 1.8f) * 0.45f);
-                    float base = (0.37f + 0.09f * n) * tread * (1.0f - 0.08f * dy);
-                    float r = base * 1.05f, g = base * 0.99f, b = base * 0.93f;
-                    /* Steel guide border + ochre corner bolts */
-                    if (d > 0.80f && d < 0.93f) {
-                        if (adx > 0.72f || fabsf(dy) > 0.72f) {
-                            r = 0.74f; g = 0.52f; b = 0.17f;
-                        } else {
-                            r *= 0.74f; g *= 0.74f; b *= 0.74f;
-                        }
-                    } else if (d >= 0.93f) {
-                        r = 0.14f; g = 0.13f; b = 0.12f;
-                    }
-                    set_px_blend(px, W, H, (int)x, (int)y, r, g, b, a);
-                }
-            }
-        }
-        upload_sprite_texture(FT_TEX_CORNER, "tex_corner", px, W, H, 1, g_eng.linear_mip_sampler);
-        free(px);
-    }
-
     /* 16: Crisp Glowing Directional Arrow pointing +X (64x64) */
     {
         const uint32_t S = 64;
@@ -1123,22 +996,74 @@ static void synthesize_ground_tile(const uint8_t *src_rgba, uint32_t sw, uint32_
     free(tile);
 }
 
-/* Softly alpha-feather all 4 outer edges of terrain_zone1.jpg so it melts invisibly
-   into the endless seamless FT_TEX_GROUND_TILE underneath. */
-static void feather_terrain_edges(uint8_t *rgba, uint32_t w, uint32_t h) {
-    for (uint32_t y = 0; y < h; y++) {
-        float v = ((float)y + 0.5f) / (float)h;
-        float dv = fminf(v, 1.0f - v);
-        float safe_y = smoothstepf(0.002f, 0.016f, dv);
-        for (uint32_t x = 0; x < w; x++) {
-            float u = ((float)x + 0.5f) / (float)w;
-            float du = fminf(u, 1.0f - u);
-            float safe_x = smoothstepf(0.002f, 0.016f, du);
-            float n = (fbm2d(u * 14.0f + 2.3f, v * 8.0f + 5.1f, 419u) - 0.5f) * 0.032f;
-            float ax = smoothstepf(0.020f, 0.120f, du + n) * safe_x;
-            float ay = smoothstepf(0.020f, 0.120f, dv + n) * safe_y;
-            uint8_t *p = rgba + ((size_t)y * w + x) * 4u;
-            p[3] = f2u8(ax * ay);
+/* Each pixel of the painted plateau spans 8/7 world units. Assemble the
+   opening, western rim and eastern crossing at native resolution so the
+   cliffs keep their proportions all the way down to the bridge. */
+static uint8_t *compose_zone1_terrain(const uint8_t *src, uint32_t sw, uint32_t sh,
+                                      uint32_t *out_w, uint32_t *out_h) {
+    // Match TERRAIN_W/H and TERRAIN_X0/Y0 in engine.blood.
+    const uint32_t width = 2240, height = 1260;
+    uint8_t *canvas = calloc((size_t)width * height, 4);
+    if (!canvas) return NULL;
+
+    // Offsets in canvas pixels. Use just the northwest cliffs for the
+    // Core and the southeast canyon for the auto-bridge.
+    const int layers[][2] = { {-60, -18}, {481, 38}, {770, 407} };
+    for (int layer = 0; layer < 3; layer++) {
+        for (int sy = 0; sy < (int)sh; sy++) {
+            int y = sy + layers[layer][1];
+            if (y < 0 || y >= (int)height) continue;
+            for (int sx = 0; sx < (int)sw; sx++) {
+                int x = sx + layers[layer][0];
+                if (x < 0 || x >= (int)width) continue;
+                float noise = (vnoise2d(x * 0.015f, y * 0.015f, 419u) - 0.5f) * 34.0f;
+                float dx = fminf(sx, sw - 1 - sx);
+                float dy = fminf(sy, sh - 1 - sy);
+                float edge = fminf(fminf(x, width - 1 - x), fminf(y, height - 1 - y));
+                float a = smoothstepf(0, 76 + noise, dx) * smoothstepf(0, 64 + noise, dy);
+                a *= smoothstepf(0, 82 + noise, edge);
+                if (layer == 0) {
+                    a *= smoothstepf(385, 285, sy + 0.24f * sx + noise);
+                    a *= smoothstepf(640, 490, x + noise);
+                } else if (layer == 1) {
+                    a *= smoothstepf(770, 640, sy + noise);
+                    // Cut off the southbound bend where the eastern gorge takes over.
+                    a *= 1 - smoothstepf(680, 865, sx + noise) * smoothstepf(490, 555, sy + noise);
+                } else {
+                    // Join in open water before the sandbar, feather inland behind the pine.
+                    float fade = 100 + 65 * smoothstepf(910, 1100, sx);
+                    a *= smoothstepf(80, fade, sy + noise);
+                    a *= smoothstepf(580, 680, sx + noise);
+                }
+                if (a <= 0) continue;
+                const uint8_t *s = src + ((size_t)sy * sw + sx) * 4;
+                uint8_t *d = canvas + ((size_t)y * width + x) * 4;
+                // Store straight alpha for the sprite mipmap generator.
+                float under = (1 - a) * d[3] / 255.0f;
+                for (int c = 0; c < 3; c++)
+                    d[c] = (uint8_t)lrintf((s[c] * a + d[c] * under) / (a + under));
+                d[3] = f2u8(a + under);
+            }
+        }
+    }
+    *out_w = width;
+    *out_h = height;
+    return canvas;
+}
+
+/* The Y lies on a 2:1 diamond centered at (192,95) in the 384x235
+   sprite. Reflect only the inset deck, leaving the rim and feet upright. */
+static void reflect_splitter_deck(uint8_t *rgba, uint32_t w, uint32_t h) {
+    const uint32_t cy = h * 95 / 235;
+    for (uint32_t y = 0; y < cy; y++) {
+        uint32_t inset = w * 18 / 384 + (cy - y) * (w / 2) / cy;
+        for (uint32_t x = inset; x < w - inset; x++) {
+            uint8_t *top = rgba + ((size_t)y * w + x) * 4;
+            uint8_t *bottom = rgba + ((size_t)(2 * cy - 1 - y) * w + x) * 4;
+            uint8_t tmp[4];
+            memcpy(tmp, top, 4);
+            memcpy(top, bottom, 4);
+            memcpy(bottom, tmp, 4);
         }
     }
 }
@@ -1151,6 +1076,8 @@ static int load_disk_sprites(void) {
         { FT_TEX_MINER,   "assets/sprites/miner.png",         "tex_miner" },
         { FT_TEX_WALL,    "assets/sprites/wall.png",          "tex_wall" },
         { FT_TEX_BRIDGE,  "assets/sprites/bridge.png",        "tex_bridge" },
+        { FT_TEX_CORNER,   "assets/sprites/belt_turn.png",     "tex_corner" },
+        { FT_TEX_SPLITTER, "assets/sprites/splitter.png",      "tex_splitter" },
         { FT_TEX_BELT,    "assets/sprites/belt_apron.png",    "tex_belt" },
     };
     for (size_t i = 0; i < sizeof(list) / sizeof(list[0]); i++) {
@@ -1161,9 +1088,16 @@ static int load_disk_sprites(void) {
         }
         if (list[i].id == FT_TEX_TERRAIN) {
             synthesize_ground_tile(rgba, w, h);
-            feather_terrain_edges(rgba, w, h);
+            uint8_t *canvas = compose_zone1_terrain(rgba, w, h, &w, &h);
+            free(rgba);
+            if (!canvas) return 0;
+            rgba = canvas;
         }
         upload_sprite_texture(list[i].id, list[i].label, rgba, w, h, 1, g_eng.linear_mip_sampler);
+        if (list[i].id == FT_TEX_SPLITTER) {
+            reflect_splitter_deck(rgba, w, h);
+            upload_sprite_texture(FT_TEX_SPLITTER_SOUTH, "tex_splitter_south", rgba, w, h, 1, g_eng.linear_mip_sampler);
+        }
         free(rgba);
     }
     return 1;
