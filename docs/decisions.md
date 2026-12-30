@@ -128,3 +128,13 @@ At startup, Codex loads the [commit rule](../.codex/rules/factorytower.rules) wh
 Decide reversible details within scope and iterate on art, UI and gameplay together where practical. Routine approvals of concepts, mockups and individual assets can lead to repeated decisions once the pieces interact. Ask early only when the user's judgment could materially change direction or avoid costly rework.
 
 After the checks in D-022 and D-026, aim for one focused decision on the tested result before expanding. The user can explicitly approve a subset. Use [hands-on review](../AGENTS.md#hands-on-review-in-factorytower-d-027) when trying the change helps that decision. A still or clip may be enough. Never force a launch, rush integration or add an approval stage for a demonstration.
+
+## D-028 · Reassess the roadmap after every change
+
+The [visual roadmap](roadmap.html) is the single source for changing priorities. A playtest can change which question is worth answering next. The [status page](STATUS.md) records what works today. Standing user decisions still apply.
+
+Show how the current build reaches the [first playable run](roadmap.html#first-run), including how the terrain gets built. Each milestone names its prerequisites and an outcome players can verify. Detail the tasks for the [next milestone](roadmap.html#next) and highlight one immediate in-game check with its expected result. Use progressively less detail further out.
+
+After every completed change and again at each full or partial approval, the main agent [delegates reassessment and updates](../AGENTS.md#living-roadmap-d-028) without waiting for a prompt. Weigh results and player feedback against the goal. Revise, reorder, defer or drop proposals when warranted. Record the review date, what changed and why. Skip date-only edits.
+
+Each time, the main agent tells the user what changed or why the plan still stands, recommends one concrete next playable step and explains why it comes next and how to judge it in game. This adds no approval step and does not expand scope. Mark only accepted work complete and include its roadmap update in the same local commit under D-026. Leave pending work uncommitted. Roadmap maintenance does not trigger another review.

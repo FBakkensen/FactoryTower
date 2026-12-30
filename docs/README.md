@@ -2,30 +2,35 @@
 
 > Working specification for a Factorio + Tower Defense hybrid built in **Blood**, developed visually one step at a time.
 
+**[Open the visual roadmap](roadmap.html)** · [Next milestone](roadmap.html#next) · [First playable](roadmap.html#first-run) · [Later](roadmap.html#later) · [Approved work](roadmap.html#complete)
+
+Use the roadmap for current priorities and [status](STATUS.md) for what works in game. The [roadmap workflow](../AGENTS.md#living-roadmap-d-028) keeps proposals open to change after each playtest.
+
 ## Current Progress
 
-| Step | Topic | Status | Doc |
-|---|---|---|---|
-| 1 | Visual Direction & Original Identity | **Settled** | [visual-direction.md](visual-direction.md) |
-| 2 | Scale Progression (`1 → 2 → 3`) | **Settled** | [game-design.md](game-design.md#scale-progression) |
-| 3 | Tower Defense Rhythm & Expansion | **Settled** | [game-design.md](game-design.md#tower-defense-rhythm) |
-| 4 | Logistics Flow & Ratio Math | **Settled** | [game-design.md](game-design.md#logistics--ratio-math) |
-| 5 | Production Chain Depth & Power Grid | **Settled** | [game-design.md](game-design.md#production-chain-depth--open-scope) |
-| 6 | Turrets, Enemies & Combat Readability | **Settled** | [game-design.md](game-design.md#combat-roles--power-vs-ammo-tradeoff) |
-| 7 | Camera, 90° Grid, Auto-Bridges & HUD | **Settled** | [visual-direction.md](visual-direction.md#camera-90-grid--25d-projection) |
-| 8 | Research, Unlocks & Win/Loss Loop | **Settled** | [game-design.md](game-design.md#progression-unlocks--winloss-loop) |
-| 9 | Phase 1 Playable Slice Spec | **Settled** | [phase-1-slice.md](phase-1-slice.md) |
-| 10 | Balance Simulation Research & Blood Setup | **Settled** | [simulation-research.md](simulation-research.md), [tech-notes.md](tech-notes.md) |
-| 11 | Native Blood Architecture (`sim` + `app`) | **Settled (D-016)** | [tech-notes.md](tech-notes.md#native-blood-architecture-settled--d-016) |
-| 12 | Milestone 0 · Deterministic `sim` Core | **Complete** | [phase-1-slice.md](phase-1-slice.md) |
-| 13 | Visual Showdown · A2 (Live 3D) vs. B (2.5D Sprites) | **Settled → B (D-020)** | [visual-direction.md](visual-direction.md#camera-90-grid--25d-isometric-sprite-engine-d-009-d-020) |
-| 14 | Milestone 1.0 · Live 2.5D Sprite Engine + Buttery Build Feel + Visual QA | **Complete** | [phase-1-slice.md](phase-1-slice.md) |
-| 15 | Live opening quarry and HUD (D-024) | **Approved · Three fixes visually verified** | [Opening scene review](visual-direction.md#opening-scene-review) |
-| 16 | Modular 2.5D terrain | **Taller quarry ledge and belt routing approved in play** | [Belt loops](STATUS.md#ordered-roadmap) · [Cliff study](../design/assets/terrain-study/README.md) · [Terrain research](procedural-terrain-research.md) |
+- **Built.** The [native Blood architecture](tech-notes.md#native-blood-architecture-settled--d-016-d-020) supports the deterministic simulation (Milestone 0) and live 2.5D engine, build tools and visual QA (Milestone 1.0). [Isometric sprites](visual-direction.md#camera-90-grid--25d-isometric-sprite-engine-d-009-d-020) won the comparison with live 3D (D-020).
+- **Approved in play.** The [opening quarry and HUD](visual-direction.md#opening-scene-review) passed visual review, with three fixes verified. The [cliff study](../design/assets/terrain-study/README.md) led to the approved taller ledge and [both belt loops](STATUS.md#ordered-roadmap).
+- **Design direction.** See [scale progression](game-design.md#scale-progression), [wave rhythm](game-design.md#tower-defense-rhythm), [logistics ratios](game-design.md#logistics--ratio-math), [production depth](game-design.md#production-chain-depth--open-scope), [power](game-design.md#power-grid--energy-weapons-tradeoff), [combat roles](game-design.md#combat-roles--readability) and [research and victory](game-design.md#progression-unlocks--winloss-loop).
+
+## Design references
+
+The original milestone numbers describe scope. The [roadmap](roadmap.html) sets the provisional order.
+
+### Seeded terrain
+
+- **[Milestone 1.5 layout](procedural-terrain-research.md)** — Place Zones 1–3, the Core pad, Bastion chokepoint and winding river with guaranteed shallow fords before adding warped spot-noise ore patches.
+- **[Custom terrain kit](procedural-terrain-research.md#61-exact-minimal-custom-asset-kit-100-agent-generated-zero-stock-packs)** — About 21 textures and atlases in the 2A + 2B style. Four seamless 512×512 ground textures cover alpine grass, quarry dirt, ochre scree and river gravel. The kit includes `river_caustics.png`, a 15-sprite red-ochre Dual-Grid `cliff_atlas.png` aligned 1:1 with `.Cliff` tiles, ore veins, two pine clusters, two boulders and three ground decals.
+- **Rendering and checks** — The design uses Vulkan splat blending and Poisson-disk prop placement in `app/`. Proposed checks include breadth-first search for playability across 100+ seeds in `sim/` and side-by-side comparison of three distinct seeds with [the QA script](../scripts/qa_verify.sh).
+
+### Combat and power
+
+- **[Milestone 2.0 loop](phase-1-slice.md)** — Players choose **Send Next Wave** for waves 1–5. Projectile combat tests ammo supply and capacitor reserves. Scavenger Drones deposit salvage on a return belt. The Tech Assembler combines it with iron plates to make Tech Packs for the Core Lab. Clearing Wave 5 and completing Bridge research unlock the Zone 2 crossing.
+- **Custom sprites** — Coal Boiler (+72 MW), Capacitor Bank (720 MJ, +36 MW), Ordnance Press, Tech Assembler, Twin Autocannon, Arc Discharge Pylon, Scavenger Drone Bay and drone, Skitter-Drone, Shielded Strider and Armored Breacher. Power values are preliminary.
+- **Proposed QA** — Extend [the QA script](../scripts/qa_verify.sh) to cover live waves, power surges and brownout recovery.
 
 ## Documents
 
-- **[STATUS.md](STATUS.md)** — Current approval, known limitations, QA checks and next steps.
+- **[STATUS.md](STATUS.md)** — Approved work, known limitations and QA checks.
 - **[AGENTS.md](../AGENTS.md)** — Codex delegation and verification (D-025), build and Hyprland conventions, and the visual QA gate.
 - **[visual-direction.md](visual-direction.md)** — Art direction, color/lighting rules, anti-clone differentiation, and references to concept art.
 - **[game-design.md](game-design.md)** — Core gameplay pillars, scale progression, wave rhythm, logistics math, and open design questions.

@@ -41,6 +41,15 @@
 - **When playing helps** — If trying the change in game naturally helps that decision, have a subagent run the tested `./factorytower` on the user's desktop using the Hyprland rule below. Bring the change into view where possible, leave the game open and briefly explain where to look and which controls to use.
 - **Other formats** — Use a still or clip when useful and say what remains unplayable. Never force a launch, rush integration or add an approval step just to show progress.
 
+### Living roadmap (D-028)
+
+- Use the [visual roadmap](docs/roadmap.html) as the single source for changing priorities. Keep [status](docs/STATUS.md) factual. Roadmap proposals never override user decisions or authorize work.
+- Show the milestones from the current build to the [first playable run](docs/roadmap.html#first-run), including the work to build the terrain. For each milestone, show what it depends on and what players can verify in game. Break the [next milestone](docs/roadmap.html#next) into concrete tasks, highlight one immediate in-game check and its expected result, and give later milestones progressively less detail.
+- After every completed change and again at each full or partial approval, the main agent delegates roadmap reassessment and updates without waiting for a prompt. Weigh results and player feedback against the goal. Reorder, revise, defer or drop proposals as warranted. Record the review date, what changed and why.
+- After each review, the main agent tells the user what changed or why the plan still stands, recommends one concrete next playable step, explains why it comes next and says how to judge it in game. The recommendation does not expand scope.
+- At approval, mark only the accepted part complete. Include only the related roadmap edits in the same local D-026 commit as the approved work. Leave unapproved work pending.
+- Roadmap maintenance needs no separate approval and does not trigger another reassessment. Skip edits that would only change a date.
+
 ---
 
 ## 3. Hard Technical & Environment Rules
@@ -85,11 +94,13 @@ Before presenting ANY playable build or engine change to the user:
 | `app/` | Native Vulkan 2.5D isometric sprite engine (`gpu25d.c/h`, `audio3d.c/h`, `engine.blood`, `main.blood`, `engine_tests.blood`) + `--qa` harness |
 | `assets/sprites/` | Eight starter sprites (`core.png`, `smelter.png`, `miner.png`, `wall.png`, `bridge.png`, `belt_apron.png`, `belt_turn.png`, `splitter.png`), quarry ledge (`cliff.png`, `cliff_join.png`) and terrain backdrop (`terrain_zone1.jpg`) |
 | `scripts/qa_verify.sh` | One-command check/lint/test/build/headless-QA/contact-sheet/MP4 gate |
-| `docs/` | Living design spec, decision log (`decisions.md`), current status (`STATUS.md`), and engineering research |
+| `docs/` | [Visual roadmap](docs/roadmap.html), design spec, decision log (`decisions.md`), current status (`STATUS.md`), and engineering research |
 | `design/` | Approved concept art, raw custom asset sources, interactive design diagrams, renders, and QA contact sheets/video |
 | `.agents/skills/blood/` | Installed Blood `v0.0.26` language & CLI skill reference |
 
 ---
 
 ## 5. Exact Where-We-Are & Next Up
+See the [current build and QA](docs/STATUS.md) and [proposed next milestone](docs/roadmap.html#next).
+
 The [opening quarry and HUD](docs/visual-direction.md#opening-scene-review) and the taller quarry ledge are approved. The ledge has a 4×2 belt-only top, a one-tile blocked rim and usable ground at the base. The user confirmed in game that [belt routing](docs/STATUS.md#ordered-roadmap) works around the irregular 12-tile loop at the lower left and the 8-tile loop on the summit.

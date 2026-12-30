@@ -1,4 +1,8 @@
-# FactoryTower — Current Status & Roadmap
+<a id="factorytower--current-status--roadmap"></a>
+
+# FactoryTower — Current Status
+
+**[Open the visual roadmap](roadmap.html)** for the [next milestone](roadmap.html#next), [first playable run](roadmap.html#first-run), [later ideas](roadmap.html#later) and [approved work](roadmap.html#complete). Priorities can change with playtesting.
 
 ## Opening quarry and HUD approved · 2026-12-30
 
@@ -41,9 +45,9 @@ Run [`./scripts/qa_verify.sh`](../scripts/qa_verify.sh) and inspect the results 
 - **Miner hover** — the [QA harness](../app/main.blood) sends pointer input to (10, 9) at the default camera. It checks visibility, selection of the miner and mined ore on (11, 9) or (12, 9). Inspect `design/qa/ux_05_miner_hover.png` for the QUARRY MINER panel and crushing cycle.
 - [Gameplay clip](../design/qa/gameplay_clip.mp4) — watch the live pan for item visibility, belt connections and HUD readability.
 
-## Ordered Roadmap
+<a id="ordered-roadmap"></a>
 
-### Approved in play · Belt routing around both loops
+## Approved in play · Belt routing around both loops
 
 The user approved the taller quarry ledge and confirmed that [belt routing](../README.md#try-the-belt-loops) works in game. Try either route in either direction. On a single path without branches, the last belt points back to the open start as soon as the two are side by side.
 
@@ -52,18 +56,12 @@ The user approved the taller quarry ledge and confirmed that [belt routing](../R
 
 Keep dragging onto an empty tile to extend the path instead. To override the suggested direction when filling a gap, press **`R`** before clicking.
 
-### Later · Milestone 1.5 · Seeded Procedural Worlds & Modular 2.5D Terrain Assets
-See the [terrain research](procedural-terrain-research.md).
-1. Agree on the seed layout.
-2. **Generate Custom Modular Terrain Assets** (~21 custom `2A + 2B` pieces, zero stock packs):
-   - 4 seamless `512×512` ground textures (`alpine_grass`, `quarry_dirt`, `ochre_scree`, `river_gravel`) + `river_caustics.png`
-   - 15-sprite Dual-Grid red-ochre canyon cliff atlas (`cliff_atlas.png`) aligned **1:1** to `.Cliff` tiles
-   - Custom ore vein decals, 2 pine clusters, 2 boulders, 3 ground decals
-3. **Implement Seeded World-Gen in `sim/`:** Macro-first sector skeleton (`Zone 1 → 2 → 3`, Core pad, Bastion chokepoint, perturbed winding turquoise river gorge + guaranteed shallow Fords, warped spot-noise ore patches) + BFS playability validator tested across 100+ seeds.
-4. **Implement Vulkan Splat-Blending + Dual-Grid Cliff + Poisson Prop Renderer in `app/`** and verify 3 distinct seeds side-by-side through `./scripts/qa_verify.sh`.
+## Design references
 
-### Following — Milestone 2.0 · Phase 1 Full Playable Combat & Power Loop
-Full spec in [`docs/phase-1-slice.md`](phase-1-slice.md).
-1. Generate remaining Phase 1 custom sprites: **Coal Boiler (+72 MW)**, **Capacitor Bank (720 MJ / +36 MW)**, **Ordnance Press**, **Tech Assembler**, **Twin Autocannon**, **Arc Discharge Pylon**, **Scavenger Drone Bay + Drone**, and **Skitter-Drone / Shielded Strider / Armored Breacher** enemies.
-2. Implement Phase 1 Power/Capacitor surge & brownout simulation, combat/projectiles, Scavenger Drones returning salvage to Core Lab, player-triggered **"Send Next Wave"** button, and Waves 1–5 unlocking the Zone 2 river crossing.
-3. Expand `./scripts/qa_verify.sh` with live combat wave & brownout-recovery QA scenarios.
+<a id="later--milestone-15--seeded-procedural-worlds--modular-25d-terrain-assets"></a>
+
+- [Seeded terrain](README.md#seeded-terrain) · [Terrain research](procedural-terrain-research.md)
+
+<a id="following--milestone-20--phase-1-full-playable-combat--power-loop"></a>
+
+- [Combat and power](README.md#combat-and-power) · [Phase 1 specification](phase-1-slice.md)

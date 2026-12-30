@@ -2,6 +2,10 @@
 
 A native Linux **Factorio + Tower Defense** hybrid written in the **[Blood](https://github.com/anomalyco/blood)** programming language, featuring a pure deterministic 60 TPS factory simulation and a custom Vulkan (`wgpu-native` + `SDL3` + FreeType) **2.5D Isometric Sprite Engine**.
 
+**[Open the visual roadmap](docs/roadmap.html)** · [Next milestone](docs/roadmap.html#next) · [First playable](docs/roadmap.html#first-run) · [Later](docs/roadmap.html#later) · [Approved work](docs/roadmap.html#complete)
+
+Open `docs/roadmap.html` in a browser to see how playtesting shapes the plan. For what you can play today, see [current status](docs/STATUS.md).
+
 ![Opening quarry with a surface miner feeding two blast smelters through a steel-apron conveyor and dual splitter](design/renders/quarry.png)
 
 ## Core Pillars
