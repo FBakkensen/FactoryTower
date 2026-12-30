@@ -64,17 +64,10 @@ priv fn abs_diff_u8(a: u8, b: u8) -> u64 {
     if a >= b { (a - b).to_u64() } else { (b - a).to_u64() }
 }
 
-priv fn render_frame_readback(
-    world: sim.World,
-    ui: UiState,
-    time_sec: f32,
-    show_ghost: bool,
-    mouse_x: f32,
-    mouse_y: f32,
-    mut pixels: Vec<u8>,
-) -> bool needs { GpuHost } {
-    let vw = INIT_W.to_f32()
-    let vh = INIT_H.to_f32()
+priv fn submit_scene(
+    world: sim.World, ui: UiState, time_sec: f32, show_ghost: bool,
+    mouse_x: f32, mouse_y: f32, vw: f32, vh: f32,
+) needs { GpuHost } {
     let preview_dir = ui.preview_dir(world)
     GpuHost.begin_frame(ui.cam.x, ui.cam.y, ui.cam.zoom, time_sec)
     submit_world_25d(
@@ -88,12 +81,14 @@ priv fn render_frame_readback(
             dir: preview_dir,
             show_ghost: show_ghost,
         },
+        ui.painted_channel,
     )
     submit_hud_25d(
         world,
         HudState {
             vw: vw,
             vh: vh,
+            river_seed: ui.river_seed,
             cam: ui.cam,
             tool: ui.tool,
             place_dir: preview_dir,
@@ -106,6 +101,18 @@ priv fn render_frame_readback(
             mouse_y: mouse_y,
         },
     )
+}
+
+priv fn render_frame_readback(
+    world: sim.World,
+    ui: UiState,
+    time_sec: f32,
+    show_ghost: bool,
+    mouse_x: f32,
+    mouse_y: f32,
+    mut pixels: Vec<u8>,
+) -> bool needs { GpuHost } {
+    submit_scene(world, ui, time_sec, show_ghost, mouse_x, mouse_y, INIT_W.to_f32(), INIT_H.to_f32())
     if GpuHost.render_frame() == 0 {
         return false
     }
@@ -353,31 +360,54 @@ priv fn terrain_pixel_diff(a: Vec<u8>, b: Vec<u8>, s: Vec2, threshold: u64) -> u
 }
 
 priv fn check_river_crossings(out_dir: str, mut pixels: Vec<u8>, mut later: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
-    let w = sim.World.new_zone1_demo()
-    let ui = UiState.new_default()
-    // Pan from the opening view for one second at gameplay zoom.
-    ui.cam.apply_controls(FtInput { key_d: 1, key_s: 1 }, 1.0)
+    // Preserve the original pan from the normal opening for one second.
+    let opening = DemoSession.new(.None)
+    opening.ui.cam.apply_controls(FtInput { key_d: 1, key_s: 1 }, 1.0)
+    let ok = check_river_view(mut opening, "${out_dir}/05_crossings_before.png", "${out_dir}/06_crossings_after.png", mut pixels, mut later)
+
+    // Use the live Tab path so both terrain and player edits are captured at identical zoom and pan.
+    let demo = DemoSession.new(.Some(1u64))
+    for seed in [1u64, 0u64] {
+        if demo.ui.river_seed != .Some(seed) { return false }
+        let prefix = "${out_dir}/07_seed_$seed"
+        if !check_river_view(mut demo, "${prefix}_before.png", "${prefix}_after.png", mut pixels, mut later) { ok = false }
+        demo.step(FtInput { tab_pressed: 1 }, 1.0 / 60.0)
+    }
+    ok && demo.world.cell(35u64, 12u64).is_bridge
+}
+
+priv fn check_river_view(
+    mut demo: DemoSession, before: str, after: str, mut pixels: Vec<u8>, mut later: Vec<u8>,
+) -> bool needs { GpuHost, std.sys.Stdio } {
+    demo.ui.hover_active = false
     let vw = INIT_W.to_f32()
     let vh = INIT_H.to_f32()
     let dt: f32 = 1.0 / 60.0
-    if !capture_shot(w, ui, 0.0, false, 0.0, 0.0, "${out_dir}/05_crossings_before.png", mut pixels) ||
-       !render_frame_readback(w, ui, 0.5, false, 0.0, 0.0, mut later) {
+    if !capture_shot(demo.world, demo.ui, 0.0, false, 0.0, 0.0, before, mut pixels) ||
+       !render_frame_readback(demo.world, demo.ui, 0.5, false, 0.0, 0.0, mut later) {
         qa_log("QA_CHECK river_crossings: failed to capture terrain -> FAIL")
         return false
     }
 
     // Hold the simulation fixed. Only open water should move at these tile centers.
     let ok = true
-    // At the north bend the channel widens from one tile to three beside blocked cliffs.
-    for y in [6u64, 7u64, 8u64, 9u64, 10u64, 12u64, 13u64, 15u64, 18u64, 19u64] {
-        for x in 31u64..=35u64 {
-            let pt = tile_screen_center(x, y, ui.cam, vw, vh)
+    // The opening pan covers the narrow northern channel. The comparison
+    // camera covers both banks of the bend below the existing bridge.
+    let rows: Vec<u64> = if demo.ui.river_seed.is_some() {
+        [12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 19u64]
+    } else {
+        [6u64, 7u64, 8u64, 9u64, 10u64, 12u64, 13u64, 15u64, 18u64, 19u64]
+    }
+    let last_x = if demo.ui.river_seed.is_some() { 37u64 } else { 35u64 }
+    for y in rows {
+        for x in 31u64..=last_x {
+            let pt = tile_screen_center(x, y, demo.ui.cam, vw, vh)
             if pt.x < 4.0 || pt.x >= vw - 4.0 || pt.y < 4.0 || pt.y >= vh - 4.0 || is_over_dock(pt.x, pt.y, vw, vh) {
                 qa_log("river_crossings ($x,$y): terrain sample out of view")
                 return false
             }
             let changed = terrain_pixel_diff(pixels, later, pt, 2u64)
-            let water = w.cell(x, y).terrain is .River
+            let water = demo.world.cell(x, y).terrain is .River
             if (water && changed < 4u64) || (!water && changed > 0u64) {
                 qa_log("river_crossings ($x,$y): water=$water changed=$changed/81")
                 ok = false
@@ -385,30 +415,48 @@ priv fn check_river_crossings(out_dir: str, mut pixels: Vec<u8>, mut later: Vec<
         }
     }
 
+    // Stillness alone cannot distinguish the gravel ford from plain dirt.
+    // Render the same view with the ford removed and compare each ford tile.
+    let seed = demo.ui.river_seed ?? 0u64
+    let dry = sim.World.new_zone1_demo_seeded(seed)
+    for i in 0..dry.cells.len() {
+        if dry.cells[i].terrain is .Ford { dry.cells[i].terrain = .Ground }
+    }
+    if !render_frame_readback(dry, demo.ui, 0.0, false, 0.0, 0.0, mut later) { return false }
+
     for y in [12u64, 15u64] {
-        for x in 31u64..=35u64 {
-            let pt = tile_screen_center(x, y, ui.cam, vw, vh)
-            let empty = w.cell(x, y).build is .Empty
-            step_ui_interaction(mut w, mut ui, make_qa_input(pt.x, pt.y, 1, if x == 31u64 { 1 } else { 0 }, 0), dt)
-            if !empty || !qa_hover_matches(ui, x, y) {
+        let start = if seed == 0u64 { 31u64 } else if y == 12u64 { 32u64 } else { 33u64 }
+        let finish = start + 4u64
+        for x in start..=finish {
+            let pt = tile_screen_center(x, y, demo.ui.cam, vw, vh)
+            let inside = x > start && x < finish
+            let cell = demo.world.cell(x, y)
+            let terrain = if !inside { sim.TileKind.Ground } else if y == 12u64 { sim.TileKind.River } else { sim.TileKind.Ford }
+            if cell.terrain != terrain || (terrain is .Ford && terrain_pixel_diff(pixels, later, pt, 10u64) < 16u64) {
+                qa_log("river_crossings seed=$seed ($x,$y): expected visible $terrain")
+                ok = false
+            }
+            let empty = cell.build is .Empty
+            demo.step(make_qa_input(pt.x, pt.y, 1, if x == start { 1 } else { 0 }, 0), dt)
+            if !empty || !qa_hover_matches(demo.ui, x, y) {
                 qa_log("river_crossings ($x,$y): expected an empty tile under the pointer")
                 ok = false
             }
         }
-        let end = tile_screen_center(35u64, y, ui.cam, vw, vh)
-        step_ui_interaction(mut w, mut ui, make_qa_input(end.x, end.y, 0, 0, 1), dt)
-        for x in 31u64..=35u64 {
-            let c = w.cell(x, y)
-            let bridge = y == 12u64 && x >= 32u64 && x <= 34u64
+        let end = tile_screen_center(finish, y, demo.ui.cam, vw, vh)
+        demo.step(make_qa_input(end.x, end.y, 0, 0, 1), dt)
+        for x in start..=finish {
+            let c = demo.world.cell(x, y)
+            let bridge = y == 12u64 && x > start && x < finish
             if !(c.build is .RollerTrough) || !(c.dir is .East) || c.is_bridge != bridge {
                 qa_log("river_crossings ($x,$y): expected eastbound belt with bridge=$bridge, got ${c.build} ${c.dir} bridge=${c.is_bridge}")
                 ok = false
             }
         }
     }
-    ui.hover_active = false
-    if !capture_shot(w, ui, 0.0, false, 0.0, 0.0, "${out_dir}/06_crossings_after.png", mut pixels) { return false }
-    qa_log("QA_CHECK river_crossings -> ${if ok { "PASS" } else { "FAIL" }}")
+    demo.ui.hover_active = false
+    if !capture_shot(demo.world, demo.ui, 0.0, false, 0.0, 0.0, after, mut pixels) { return false }
+    qa_log("QA_CHECK river_crossings seed=$seed ($after) -> ${if ok { "PASS" } else { "FAIL" }}")
     ok
 }
 
@@ -859,28 +907,29 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
     }
 }
 
-priv fn run_headless_screenshot(out_path: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.Stdio } {
+priv fn run_headless_screenshot(out_path: str, river_seed: Option<u64>) -> u8 needs { GpuHost, std.sys.Fs, std.sys.Stdio } {
     if GpuHost.init(INIT_W, INIT_H, 1) == 0 {
         std.sys.Stdio.eprintln("error: failed to initialize headless 2.5D wgpu engine")
         return 2u8
     }
     defer GpuHost.shutdown()
 
-    let world = sim.World.new_zone1_demo()
+    let demo = DemoSession.new(river_seed)
     for _ in 0..WARMUP_TICKS {
-        world.step_tick()
+        demo.world.step_tick()
     }
 
-    let ui = UiState.new_default()
-    ui.tool = .Smelter
-    ui.hover_active = true
-    ui.hover_gx = 16u64
-    ui.hover_gy = 9u64
+    if river_seed.is_none() {
+        demo.ui.tool = .Smelter
+        demo.ui.hover_active = true
+        demo.ui.hover_gx = 16u64
+        demo.ui.hover_gy = 9u64
+    }
     let time_sec = WARMUP_TICKS.to_f32() / 60.0
 
     let nbytes: u64 = INIT_W.to_u64() * INIT_H.to_u64() * 4u64
     let pixels: Vec<u8> = Vec.filled(nbytes, 0u8)
-    if !render_frame_readback(world, ui, time_sec, false, 0.0, 0.0, mut pixels) {
+    if !render_frame_readback(demo.world, demo.ui, time_sec, false, 0.0, 0.0, mut pixels) {
         std.sys.Stdio.eprintln("error: failed to render/readback 2.5D frame")
         return 3u8
     }
@@ -901,15 +950,14 @@ priv fn run_headless_screenshot(out_path: str) -> u8 needs { GpuHost, std.sys.Fs
     0u8
 }
 
-priv fn run_live() -> u8 needs { GpuHost, std.sys.Stdio } {
+priv fn run_live(river_seed: Option<u64>) -> u8 needs { GpuHost, std.sys.Stdio } {
     if GpuHost.init(INIT_W, INIT_H, 0) == 0 {
         std.sys.Stdio.eprintln("error: failed to initialize 2.5D SDL3 + wgpu window")
         return 2u8
     }
     defer GpuHost.shutdown()
 
-    let world = sim.World.new_zone1_demo()
-    let ui = UiState.new_default()
+    let demo = DemoSession.new(river_seed)
     let running = true
 
     let start_ns = GpuHost.now_ns()
@@ -934,14 +982,14 @@ priv fn run_live() -> u8 needs { GpuHost, std.sys.Stdio } {
         let dt = dt_ns.to_f32() / 1_000_000_000.0
         let time_sec = (now_ns - start_ns).to_f32() / 1_000_000_000.0
 
-        step_ui_interaction(mut world, mut ui, inp, dt)
+        demo.step(inp, dt)
 
         // Exact 60 TPS deterministic fixed-step simulation
-        if !ui.paused {
+        if !demo.ui.paused {
             acc_ns += dt_ns
             let steps: u64 = 0u64
             while acc_ns >= TICK_NS && steps < 4u64 {
-                world.step_tick()
+                demo.world.step_tick()
                 acc_ns -= TICK_NS
                 steps += 1u64
             }
@@ -949,41 +997,7 @@ priv fn run_live() -> u8 needs { GpuHost, std.sys.Stdio } {
             acc_ns = 0u64
         }
 
-        let vw = inp.win_w.to_f32()
-        let vh = inp.win_h.to_f32()
-
-        // Render 2.5D GPU frame
-        let preview_dir = ui.preview_dir(world)
-        GpuHost.begin_frame(ui.cam.x, ui.cam.y, ui.cam.zoom, time_sec)
-        submit_world_25d(
-            world,
-            time_sec,
-            WorldHover {
-                active: ui.hover_active,
-                gx: ui.hover_gx,
-                gy: ui.hover_gy,
-                tool: ui.tool,
-                dir: preview_dir,
-                show_ghost: true,
-            },
-        )
-        submit_hud_25d(
-            world,
-            HudState {
-                vw: vw,
-                vh: vh,
-                cam: ui.cam,
-                tool: ui.tool,
-                place_dir: preview_dir,
-                paused: ui.paused,
-                muted: ui.muted,
-                hover_active: ui.hover_active,
-                hover_gx: ui.hover_gx,
-                hover_gy: ui.hover_gy,
-                mouse_x: inp.mouse_x,
-                mouse_y: inp.mouse_y,
-            },
-        )
+        submit_scene(demo.world, demo.ui, time_sec, true, inp.mouse_x, inp.mouse_y, inp.win_w.to_f32(), inp.win_h.to_f32())
         let _ = GpuHost.render_frame()
     }
 
@@ -994,11 +1008,26 @@ pub fn main() -> u8 {
     provide { std.sys.Host } {
         provide { GpuHost } {
             let args = std.os.args()
+            let river_seed: Option<u64> = .None
+            if parse_flag_value(args, "--seed", "--seed=") is .Some(value) {
+                let seed = std.num.parse_u64(value) catch {
+                    _ => {
+                        std.sys.Stdio.eprintln("error: --seed expects an unsigned integer")
+                        return 2u8
+                    }
+                }
+                river_seed = .Some(seed)
+            } else if args.contains("--seed") {
+                std.sys.Stdio.eprintln("error: missing number after --seed")
+                return 2u8
+            } else if args.contains("--river-test") {
+                river_seed = .Some(1u64)
+            }
             match parse_flag_value(args, "--qa", "--qa=") {
                 .Some(out_dir) => run_qa_suite(out_dir),
                 .None => match parse_flag_value(args, "--screenshot", "--screenshot=") {
-                    .Some(path) => run_headless_screenshot(path),
-                    .None => run_live(),
+                    .Some(path) => run_headless_screenshot(path, river_seed),
+                    .None => run_live(river_seed),
                 },
             }
         }

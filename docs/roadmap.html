@@ -298,17 +298,14 @@
       <a href="#overview">All milestones ↑</a>
     </div>
     <h2 id="terrain">Build playable terrain from a seed</h2>
-    <p>The approved eastern crossing sits in a fixed valley. Start by moving one bend while keeping the quarry, ledge and factory in place.</p>
+    <p>The seeded bend is approved. The ford still occupies rows 13–18 on every seed, so a belt from the Bastion gate can always go straight across.</p>
     <ol class="steps" role="list">
       <li>
         <div>
-          <h3>Next test · One seeded river bend</h3>
-          <p>Use a seed to shape the banks around a passable ford. Draw the water and gravel from the same tiles that determine bridge placement. Predict the spans by sight, then drag a belt across deep water and another across the ford.</p>
+          <h3>Next · Move the ford</h3>
+          <p>Keep the Bastion gate at (27, 15). Leave the ford in line with it on seed 0 and shift the gravel along the river on seed 1 until row 15 crosses deep water.</p>
         </div>
-        <div class="checks">
-          <p><strong>Same seed · Same crossing</strong>Reload the seed. The banks and ford should occupy identical tiles. Repeat both drags and check that the spans start and end on the same tiles.</p>
-          <p><strong>Different seed · New banks</strong>Try a second seed that moves the bend. Follow the new banks by sight. Steel spans should cover only the visible deep water and belts should stay flat across the gravel ford.</p>
-        </div>
+        <p class="check"><strong>Straight on seed 0, a turn on seed 1</strong>Drag a belt from the gate across the gravel. Press <strong>Tab</strong> and repeat. Only seed 1 should need a turn along the bank. Both routes should stay flat.</p>
       </li>
       <li>
         <div>
@@ -425,17 +422,18 @@
 
   <section class="illustrated" id="complete" aria-labelledby="approved">
     <div>
-      <p class="label">Approved in play · Milestone 1.0</p>
+      <p class="label">Approved in play · Quarry and river</p>
       <h2 id="approved">The quarry demo runs today</h2>
       <p>The opening view, HUD and taller ledge are in place. Split ore between two smelters and belt plates to the Core. Both the 12-belt ground loop and 8-belt summit loop close.</p>
       <p>At the approved eastern crossing, a five-tile belt across deep water on row 12 makes three steel spans. All five belts stay flat on the gravel ford on row 15.</p>
+      <p>In <code>./factorytower --river-test</code>, seed 1 shifts the spans one tile east and the ford two tiles east. Press <strong>Tab</strong> to compare with seed 0. Each layout keeps its belts until you quit.</p>
     </div>
     <div class="machine" aria-hidden="true"></div>
   </section>
 
   <aside aria-labelledby="review">
-    <h2 id="review">Why terrain comes next</h2>
-    <p>The fixed eastern crossing is approved. Testing one seeded bend before generating the whole valley lets us check whether players can still predict bridge placement when the banks move. Keeping the rest of the quarry fixed makes any mismatch easier to trace.</p>
+    <h2 id="review">Why move the ford next?</h2>
+    <p>The seeded bend passed playtesting. Moving the ford while the gate stays fixed will show whether players can spot a new flat route by sight before the rest of the valley changes.</p>
   </aside>
   <footer>
     <time datetime="2026-12-30">Reviewed 30 Dec 2026</time>

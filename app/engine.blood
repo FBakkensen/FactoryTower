@@ -83,6 +83,7 @@ pub struct FtInput {
     pub remove_pressed: i32 = 0,
     pub pause_pressed: i32 = 0,
     pub mute_pressed: i32 = 0,
+    pub tab_pressed: i32 = 0,
     pub quit_requested: i32 = 0,
 }
 
@@ -504,13 +505,34 @@ pub fn dock_hit_slot(mx: f32, my: f32, vw: f32, vh: f32) -> Option<i32> {
     .None
 }
 
+priv struct RiverHint {
+    priv x: f32,
+    priv y: f32,
+    priv width: f32,
+    priv label: str,
+}
+
+priv const RIVER_HINT_H: f32 = 36.0
+
+priv fn river_hint(seed: u64, vw: f32, vh: f32) -> RiverHint needs { GpuHost } {
+    let dock = dock_layout(vw, vh)
+    let label = "RIVER  ·  SEED $seed"
+    let width = measure_hud_text(label, 13.0) + 128.0
+    let x = clamp_f32(vw - HUD_LEFT - width, 0.0, vw)
+    let bottom = if x > dock.x + dock.w + 10.0 { dock.y + dock.h } else { dock.y - 10.0 }
+    RiverHint { x: x, y: bottom - RIVER_HINT_H, width: width, label: move label }
+}
+
 pub struct UiState {
     pub cam: Camera25D,
+    pub river_seed: Option<u64> = .None,
+    pub painted_channel: Vec<u64> = [],
     pub tool: sim.BuildKind = .RollerTrough,
     pub place_dir: sim.Dir = .East,
     pub belt_rotated: bool = false,
     pub paused: bool = false,
     pub muted: bool = false,
+    priv wait_for_release: bool = false,
     pub drag_has_prev: bool = false,
     pub drag_prev_x: i64 = 0,
     pub drag_prev_y: i64 = 0,
@@ -525,6 +547,53 @@ pub fn UiState.new_default() -> UiState {
     UiState {
         cam: Camera25D.zone1_default(),
     }
+}
+
+/// Only the visible factory ticks. Both factories share the camera and tools.
+pub struct DemoSession {
+    pub world: sim.World,
+    pub ui: UiState,
+    priv other_world: Option<sim.World> = .None,
+    priv other_seed: u64 = 0u64,
+}
+
+pub fn DemoSession.new(river_seed: Option<u64>) -> DemoSession {
+    let ui = UiState.new_default()
+    if river_seed is .Some(seed) {
+        let crossing = tile_to_world(34.5, 14.0)
+        ui.cam.x = crossing.x
+        ui.cam.y = crossing.y
+        ui.river_seed = river_seed
+        let other_seed = if seed == 0u64 { 1u64 } else { 0u64 }
+        let world = sim.World.new_zone1_demo_seeded(seed)
+        let other_world = sim.World.new_zone1_demo_seeded(other_seed)
+        // The painted gorge follows the original channel in both views.
+        let reference = if seed == 0u64 { world.cells.view_of() } else { other_world.cells.view_of() }
+        for i in 0..reference.len() {
+            if reference[i].terrain is .River || reference[i].terrain is .Ford {
+                ui.painted_channel.push(i)
+            }
+        }
+        return DemoSession {
+            world: move world,
+            ui: move ui,
+            other_world: .Some(move other_world),
+            other_seed: other_seed,
+        }
+    }
+    DemoSession { world: sim.World.new_zone1_demo(), ui: move ui }
+}
+
+pub fn DemoSession.step(mut demo: DemoSession, inp: FtInput, dt: f32) needs { GpuHost } {
+    if inp.tab_pressed != 0 && demo.other_world.take() is .Some(other) {
+        std.mem.swap(mut demo.world, mut other)
+        demo.other_world = .Some(move other)
+        let seed = demo.ui.river_seed ?? 0u64
+        demo.ui.river_seed = .Some(demo.other_seed)
+        demo.other_seed = seed
+        demo.ui.wait_for_release = true
+    }
+    step_ui_interaction(mut demo.world, mut demo.ui, inp, dt)
 }
 
 pub fn UiState.preview_dir(ui: UiState, w: sim.World) -> sim.Dir {
@@ -587,7 +656,13 @@ pub fn step_ui_interaction(
     }
     let dragging = ui.drag_has_prev && ui.tool is .RollerTrough
     let tp = screen_to_surface(world, inp.mouse_x, inp.mouse_y, ui.cam, vw, vh)
-    let hover_active = !over_dock && sim.in_bounds(world.width, world.height, tp.x, tp.y)
+    let over_hint = false
+    if ui.river_seed is .Some(seed) {
+        let hint = river_hint(seed, vw, vh)
+        over_hint = inp.mouse_x >= hint.x - 1.0 && inp.mouse_x <= hint.x + hint.width + 1.0 &&
+                    inp.mouse_y >= hint.y - 1.0 && inp.mouse_y <= hint.y + RIVER_HINT_H + 1.0
+    }
+    let hover_active = !over_hint && !over_dock && sim.in_bounds(world.width, world.height, tp.x, tp.y)
     let hover_ux = if hover_active { tp.x.to_u64() } else { 0u64 }
     let hover_uy = if hover_active { tp.y.to_u64() } else { 0u64 }
     ui.hover_active = hover_active
@@ -598,6 +673,16 @@ pub fn step_ui_interaction(
         ui.place_dir = ui.preview_dir(world).cw()
         ui.belt_rotated = ui.tool is .RollerTrough
         GpuHost.audio_sfx(SFX_CLICK)
+    }
+
+    // A held button alone can start a stroke. After Tab or crossing the hint,
+    // keep the camera and tools live but require a release before editing.
+    if ui.wait_for_release || over_hint {
+        ui.wait_for_release = inp.mouse_left_down != 0 || inp.mouse_right_down != 0
+        ui.drag_has_prev = false
+        ui.drag_tiles.clear()
+        ui.remove_origin = .None
+        return
     }
 
     // A cliff is a real hover target, but never a drag anchor or a turn.
@@ -1085,6 +1170,7 @@ pub fn submit_world_25d(
     w: sim.World,
     time_sec: f32,
     hv: WorldHover,
+    painted_channel: [u64],
 ) needs { GpuHost } {
     let hover_active = hv.active
     let hover_gx = hv.gx
@@ -1116,6 +1202,9 @@ pub fn submit_world_25d(
             .Plateau => 4u8,
             _ => 0u8,
         })
+    }
+    for i in painted_channel {
+        if w.cells[i].terrain is .Ground { terrain[i] = 5u8 }
     }
     GpuHost.draw_river(terrain, w.width.to_i32(), w.height.to_i32(), HALF_W, HALF_H)
 
@@ -1370,10 +1459,10 @@ pub fn submit_world_25d(
 // Commercial-Grade 2.5D HUD (Exact compare-B-25d-sprites.png Polish!)
 // =========================================================================
 
-@derive(Copy)
 pub struct HudState {
     pub vw: f32,
     pub vh: f32,
+    pub river_seed: Option<u64> = .None,
     pub cam: Camera25D,
     pub tool: sim.BuildKind,
     pub place_dir: sim.Dir,
@@ -1963,6 +2052,26 @@ pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
 
     // 3. Bottom-left build dock
     let dock = dock_layout(vw, vh)
+    if hs.river_seed is .Some(seed) {
+        let hint = river_hint(seed, vw, vh)
+        let x = hint.x
+        let y = hint.y
+        let width = hint.width
+        draw_glass_panel_styled(
+            x, y, width, RIVER_HINT_H,
+            0.072, 0.084, 0.098, 0.86,
+            0.58, 0.66, 0.74, 0.25,
+            0.34, 0.84, 0.92, 2,
+        )
+        submit_hud_text(x + 14.0, y + 11.0, 13.0, 0.92, 0.96, 0.99, 1.0, hint.label)
+        draw_pill_right(
+            x + width - 63.0, y + 8.0, 38.0, 20.0,
+            0.30, 0.18, 0.06, 0.86,
+            0.95, 0.70, 0.22, 0.62,
+            0.98, 0.80, 0.36, "TAB",
+        )
+        submit_hud_text(x + width - 55.0, y + 12.0, 11.5, 0.84, 0.88, 0.92, 1.0, "Switch")
+    }
     draw_glass_panel_styled(
         dock.x, dock.y, dock.w, dock.h,
         0.064, 0.074, 0.088, 0.86,

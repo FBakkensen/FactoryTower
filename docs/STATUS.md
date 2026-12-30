@@ -4,9 +4,20 @@
 
 **[Open the visual roadmap](roadmap.html)** for the [next milestone](roadmap.html#next), [first playable run](roadmap.html#first-run), [later ideas](roadmap.html#later) and [approved work](roadmap.html#complete). Priorities can change with playtesting.
 
+## Seeded river bend
+
+**Approved in play · 2026-12-30.** Run `./factorytower --river-test` to start at the bend on seed 1. Press **Tab** to switch to the approved crossing on seed 0 and back. The camera stays put. Each factory keeps its own belts in memory until you quit. Only the visible factory runs.
+
+On seed 1, press **1** and drag down-right, parallel to the starter bridge.
+
+- **Three steel spans over deep water.** Drag from (32, 12) to (36, 12). The spans shift one tile east compared with seed 0.
+- **Five flat belts across gravel.** Drag from (33, 15) to (37, 15). The ford shifts two tiles east.
+
+`./factorytower --seed N` opens the river test on the chosen unsigned integer seed. Its comparison seed is 0, or 1 when starting on 0. Only the direction and length of the bend vary within rows 12–20. Layouts repeat. The ford stays on rows 13–18 and the rest of the 48×32 quarry stays fixed.
+
 ## Eastern crossing
 
-**Approved · 2026-12-30.** The opening gully is dry. Hold **D + S** together for about a second from the starting view to find the steel bridge. Look for moving turquoise water and the stony ford below it. Press **1** for belts. Drag down-right from bank to bank, parallel to the bridge, once on each route.
+**Approved · 2026-12-30.** `./factorytower` still opens at the quarry with the original crossing and a dry gully. Hold **D + S** together for about a second from the starting view to find the steel bridge. Look for moving turquoise water and the stony ford below it. Press **1** for belts. Drag down-right from bank to bank, parallel to the bridge, once on each route.
 
 - **Three steel spans over deep water.** One tile down-left from the starter crossing, drag from (31, 12) to (35, 12). Only the middle three tiles bridge.
 - **Five ordinary belts across the ford.** Four tiles down-left from the starter crossing, drag from (31, 15) to (35, 15). The whole line stays flat, aligned with the gap in the Bastion Wall at (27, 15).
@@ -26,7 +37,7 @@ After seeing the [opening view](../design/renders/quarry.png) at 1280×720, the 
 - **Production rate.** The IRON PLATE card gives an instantaneous estimate. Each running smelter contributes 30 plates/min scaled by current power satisfaction. The two furnaces have a combined capacity of 60/min. The estimate can fall between cycles and when output backs up. The **made** count tracks completed plates.
 - **Open output belt.** The line ends at (25, 12) without a consumer. When the belt fills, both smelters eventually stop. Route plates back to the Core to clear the backlog.
 - **Zone 1 ledge.** The eight tiles on top (`x=12..15`, `y=3..4`) accept belts only. A one-tile cliff border blocks all 16 perimeter tiles of the 6×4 rectangle (`x=11..16`, `y=2..5`), including the corners. The ground at `y=6` is usable. Items cannot move between levels.
-- **Terrain.** The river, gravel banks and ford (rows 13–18) follow the same tiles that determine bridge placement. The 48×32 map is still fixed. Most ground and distant cliffs come from a [painted backdrop](../assets/sprites/terrain_zone1.jpg). Check the placement preview near painted cliffs.
+- **Terrain.** The river, gravel banks and ford follow the same tiles that determine bridge placement. Most ground and distant cliffs come from a [painted backdrop](../assets/sprites/terrain_zone1.jpg). Check the placement preview near painted cliffs.
 
 ## What is implemented
 
@@ -47,6 +58,7 @@ Run [`./scripts/qa_verify.sh`](../scripts/qa_verify.sh) and inspect the results 
 
 - [World sheet](../design/qa/sheet_world.png) — inspect the opening, western Core, eastern river and overview for gaps, seams and stretched cliffs.
 - **Eastern crossing** — compare `05_crossings_before.png` and `06_crossings_after.png` in the QA output. The harness checks water motion at tile centers and drags both belts using pointer input. The playtest checks whether you can predict the spans by sight.
+- **Seeded bend** — automated QA passed on both seeds. Compare the before and after shots for `07_seed_1` and `07_seed_0`. The harness checks water motion, visible gravel, span positions and a returning bridge after two Tab switches.
 - [Belt sheet](../design/qa/sheet_belts.png) — compare cargo on straight sections, turns, splitters and bridges during motion and under backpressure.
 - [Interaction sheet](../design/qa/sheet_ux.png) — inspect valid and invalid previews, drag routing, automatic bridging and the brownout alert.
 - **Quarry ledge** — check the preview after zooming (`ux_06_plateau_ghost.png`) and the summit loop above the separate belt at the base (`ux_07_plateau_belts.png`). Only the QA harness supplies ore on top. Compare the suggested turn in the last gap (`ux_08_plateau_last.png`) with the blocked cliff preview (`ux_09_plateau_side.png`).

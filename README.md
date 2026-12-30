@@ -56,7 +56,16 @@ blood build --dev app.main -o factorytower
 | **Mouse Wheel** or **`+` / `-`** | Cursor-centered zoom |
 | **`1`–`5`** or **Click Build Dock** | Select Belt / Splitter / Miner / Smelter / Wall |
 | **`R`** (or Dock `Dir` slot) | Rotate placement direction |
+| **`Tab`** (river test only) | Switch between the two crossings at the same camera position and zoom |
 | **`Space`** · **`M`** · **`Esc`** | Pause · Mute audio · Quit |
+
+## Compare the river bends
+
+`./factorytower` opens at the usual quarry. Run `./factorytower --river-test` to start at the eastern crossing on seed 1. Press **Tab** to compare it with the original crossing on seed 0. Each seed keeps its own belts until you quit.
+
+Press **1** and drag parallel to the starter bridge, first across moving water and then across the gravel ford. Look for three steel spans over water and a flat belt across gravel. Switch seeds and follow the banks again. See the [two routes](docs/STATUS.md#seeded-river-bend) for exact tiles.
+
+Use `./factorytower --seed N` with an unsigned integer to start at a specific crossing. **Tab** compares it with seed 0, or with seed 1 if you start on 0. Only the bend varies. Different seeds can give the same layout.
 
 ## Try the belt loops
 Press **`1`** and drag a single belt path without branches. When the last belt sits beside the open start, it points back to the start automatically. Release there to finish the loop or keep dragging onto empty ground to extend the path. Moving back one tile during the same drag leaves the flow unchanged. To set the direction yourself, press **`R`** before clicking.

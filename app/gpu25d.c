@@ -1767,6 +1767,7 @@ int32_t ft_poll_input(FtInput *out) {
                             break;
                         case SDL_SCANCODE_SPACE: out->pause_pressed = 1; break;
                         case SDL_SCANCODE_M: out->mute_pressed = 1; break;
+                        case SDL_SCANCODE_TAB: out->tab_pressed = 1; break;
                         default: break;
                     }
                 }
@@ -1964,10 +1965,22 @@ static QuadVertex river_vertex(RiverRow row,
     int d = 1;
     while (d <= 2 && wet == in_channel(river_cell(row, x - d))
                   && wet == in_channel(river_cell(row, x + d))) ++d;
+    float soil = cell == FT_DRY_BED ||
+                 (cell == FT_DRY && (river_cell(row, x - 1) == FT_DRY_BED ||
+                                     river_cell(row, x + 1) == FT_DRY_BED));
     float tx = x + 0.5f, ty = y + 0.5f;
     float nx = ((tx - ty) * half_w - g_eng.cam_x) * g_eng.cam_zoom * 2 / g_eng.width;
     float ny = (g_eng.cam_y - (tx + ty) * half_h) * g_eng.cam_zoom * 2 / g_eng.height;
-    return (QuadVertex){ {nx, ny}, {tx, ty}, {wet ? d - 0.5f : 0.5f - d, cell == FT_FORD, 0, 0} };
+    return (QuadVertex){ {nx, ny}, {tx, ty}, {wet ? d - 0.5f : 0.5f - d, cell == FT_FORD, soil, 0} };
+}
+
+// Feather existing plateau soil across the former bed and its dry bank,
+// underneath the live shore. The river pass and all sprite layers stay intact.
+static QuadVertex ground_vertex(QuadVertex v, float half_w, float half_h) {
+    float x = v.uv[0], y = v.uv[1];
+    float u = (x - y) * half_w / 512.0f;
+    float t = (x + y) * half_h / 512.0f;
+    return (QuadVertex){ {v.pos[0], v.pos[1]}, {u, t}, {1, 1, 1, v.col[2]} };
 }
 
 void ft_draw_river(const uint8_t *cells, int32_t cols, int32_t rows, float half_w, float half_h) {
@@ -1994,6 +2007,10 @@ void ft_draw_river(const uint8_t *cells, int32_t cols, int32_t rows, float half_
         for (int x = x0 + 1; x <= x1; ++x) {
             QuadVertex c = river_vertex(row, x, y, half_w, half_h);
             QuadVertex d = river_vertex(next, x, y + 1, half_w, half_h);
+            if (a.col[2] || b.col[2] || c.col[2] || d.col[2])
+                push_quad(FT_TEX_GROUND_TILE, FT_BLEND_ALPHA,
+                          ground_vertex(a, half_w, half_h), ground_vertex(c, half_w, half_h),
+                          ground_vertex(d, half_w, half_h), ground_vertex(b, half_w, half_h));
             if (a.col[0] > -2 || b.col[0] > -2 || c.col[0] > -2 || d.col[0] > -2)
                 push_quad(FT_TEX_RIVER_WATER, FT_BLEND_ALPHA, a, c, d, b);
             a = c;

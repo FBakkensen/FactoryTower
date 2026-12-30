@@ -70,6 +70,7 @@ typedef struct FtInput {
     int32_t remove_pressed;
     int32_t pause_pressed;
     int32_t mute_pressed;
+    int32_t tab_pressed;
     int32_t quit_requested;
 } FtInput;
 
@@ -80,7 +81,7 @@ int32_t  ft_poll_input(FtInput *out);
 void     ft_begin_frame(float cam_x, float cam_y, float cam_zoom, float time_sec);
 
 /* Row-major simulation terrain, one byte per cell. */
-enum { FT_DRY, FT_RIVER, FT_FORD, FT_CLIFF, FT_PLATEAU };
+enum { FT_DRY, FT_RIVER, FT_FORD, FT_CLIFF, FT_PLATEAU, FT_DRY_BED };
 void     ft_draw_river(const uint8_t *terrain, int32_t cols, int32_t rows, float half_w, float half_h);
 
 /* Rear vertex of the playable tile rectangle, with a blocked rim on every side. */

@@ -92,6 +92,72 @@ test "eastern ford spans rows 13 through 18 between dry banks facing the Bastion
     assert w.cell(27u64, 17u64).build is .Wall
 }
 
+test "seed one shifts the deep crossing east one tile and the flat ford two tiles" {
+    let w = World.new_zone1_demo_seeded(1u64)
+    for x in 32u64..=36u64 {
+        assert w.place(x, 12u64, .RollerTrough, .East)
+        assert w.cell(x, 12u64).is_bridge == (x >= 33u64 && x <= 35u64)
+    }
+    for x in 33u64..=37u64 {
+        assert (w.cell(x, 15u64).terrain is .Ford) == (x >= 34u64 && x <= 36u64)
+        assert w.place(x, 15u64, .RollerTrough, .East)
+        assert !w.cell(x, 15u64).is_bridge
+    }
+}
+
+test "seeded bends repeat exactly and leave the truss, factory and terrain outside the bend alone" {
+    let original = World.new_zone1_demo()
+    assert World.new_zone1_demo_seeded(0u64).cells == original.cells
+    let east = World.new_zone1_demo_seeded(1u64)
+    let west = World.new_zone1_demo_seeded(2u64)
+    assert west.cell(30u64, 15u64).terrain is .Ford
+    assert east.cells != World.new_zone1_demo_seeded(3u64).cells
+    let seeds: Vec<u64> = [1u64, 2u64, 3u64, 42u64, std.u64.MAX]
+    for seed in seeds {
+        let w = World.new_zone1_demo_seeded(seed)
+        assert w.cells == World.new_zone1_demo_seeded(seed).cells
+        for y in 0..w.height {
+            for x in 0..w.width {
+                if y < 12u64 || y > 20u64 || x < 30u64 || x > 36u64 {
+                    assert w.cell(x, y) == original.cell(x, y)
+                }
+            }
+        }
+    }
+}
+
+test "every bend keeps a continuous three-tile channel with dry banks and an open Bastion crossing" {
+    for seed in 0u64..=18u64 {
+        let w = World.new_zone1_demo_seeded(seed)
+        let previous = 32u64
+        for y in 12u64..=21u64 {
+            let first = 0u64
+            let width = 0u64
+            let shallow = y >= 13u64 && y <= 18u64
+            for x in 29u64..=37u64 {
+                let c = w.cell(x, y)
+                if c.terrain is .Ground { continue }
+                if width == 0u64 { first = x }
+                assert x == first + width
+                width += 1u64
+                assert c.terrain == (if shallow { TileKind.Ford } else { TileKind.River })
+                assert c.elevation == (if shallow { 1u8 } else { 0u8 })
+            }
+            assert width == 3u64
+            assert first >= 30u64 && first <= 34u64
+            assert first <= previous + 1u64 && previous <= first + 1u64
+            previous = first
+        }
+        for y in 15u64..=16u64 {
+            for x in 27u64..w.width {
+                let c = w.cell(x, y)
+                assert c.build is .Empty
+                assert c.terrain is .Ground || c.terrain is .Ford
+            }
+        }
+    }
+}
+
 test "demo quarry has eight belt-only tiles and sixteen blocked sides and corners" {
     let w = World.new_zone1_demo()
     assert w.plateaus.len() == 1u64
