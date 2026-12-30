@@ -58,7 +58,7 @@ The main agent only coordinates with the user, directs the work and verifies the
 
 The user approved the [opening quarry](../design/renders/quarry.png) at 1280×720 for its visual direction, scale, live belt art and HUD styling. Visual QA confirmed that all four splitter previews and placed splitters show both outputs, smoke starts at the chimney mouths even on mirrored smelters and the build dock clears the entire outgoing belt.
 
-Use the [two-smelter study](../design/renders/compare-B-25d-sprites.png) and [eight-sprite kit](../design/assets/starter-kit-review.html) as references for material and lighting. Keep these details readable at gameplay zoom when reviewing the first small modular terrain sample.
+Use the [two-smelter study](../design/renders/compare-B-25d-sprites.png) and [eight-sprite kit](../design/assets/starter-kit-review.html) as references for material and lighting. Keep these details readable at gameplay zoom as the [visually approved cliff study](../design/assets/terrain-study/README.md) moves into the playable quarry.
 
 - Follow the ore from the [quarry miner](../design/assets/quarry-crusher.png) through the splitter to both furnaces. The hopper, toothed drums and discharge chute should distinguish the miner from the twin-stack smelters even at normal zoom.
 - Look for a flush circular deck at a [90° turn](../design/assets/quarry-turn.png) and a brass Y on the [dual splitter](../design/assets/quarry-splitter.png). Both should sit level with the straight apron. Check that ore remains visible across the joints when moving and backed up.

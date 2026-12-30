@@ -55,4 +55,4 @@ blood build --dev app.main -o factorytower
 | **`Space`** · **`M`** · **`Esc`** | Pause · Mute audio · Quit |
 
 ## Next Up
-Review one small [modular terrain](docs/procedural-terrain-research.md) sample beside the quarry machinery at gameplay zoom.
+The [4×2 cliff study](design/assets/terrain-study/README.md) is approved for its look. The [next step](docs/STATUS.md#ordered-roadmap) is to refine the temporary join. The playable quarry still uses the painted backdrop.

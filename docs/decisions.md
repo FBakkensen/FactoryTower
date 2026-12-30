@@ -107,7 +107,7 @@ A chronological record of design decisions, why we made them, and what we intent
 
 Review one small playable scene at a time. The user approved the [live opening quarry](visual-direction.md#opening-scene-review) for its visual direction, scale, belt art and HUD styling. Visual QA confirmed the fixes to splitter orientation, chimney smoke alignment and build dock clearance.
 
-Next, review one small modular terrain sample alongside the approved machinery at gameplay zoom.
+The user approved the look of the [4×2 cliff study](../design/assets/terrain-study/README.md) beside the quarry machinery at gameplay zoom. Playable integration remains open.
 
 ## D-025 · Delegate execution to Codex subagents
 
@@ -120,3 +120,9 @@ Art subagents use ChatGPT's built-in image generation for new artwork and visual
 We iterate directly on `main`. After tests and before presenting technical changes, a fresh read-only Codex `gpt-6.3-astra` `$review-agent` reviews the iteration against its starting state. This keeps earlier pending work out of the review. The main agent verifies findings and personally checks required visual QA.
 
 Each user approval automatically triggers a regular local commit of exactly the approved portion. The rest stays pending. Review only subsequent changes to approved work. See the [local workflow](../AGENTS.md#local-review-and-approval-on-main-d-026).
+
+## D-027 · Review one small working change at a time
+
+Decide reversible details within scope and iterate on art, UI and gameplay together where practical. Routine approvals of concepts, mockups and individual assets can lead to repeated decisions once the pieces interact. Ask early only when the user's judgment could materially change direction or avoid costly rework.
+
+After the checks in D-022 and D-026, aim for one focused decision on the tested result before expanding. The user can explicitly approve a subset. Use [hands-on review](../AGENTS.md#hands-on-review-in-factorytower-d-027) when trying the change helps that decision. A still or clip may be enough. Never force a launch, rush integration or add an approval stage for a demonstration.

@@ -41,9 +41,11 @@ After seeing the [opening view](../design/renders/quarry.png) at 1280×720, the 
 
 ## Ordered Roadmap
 
-### Next · Review one modular terrain sample (D-023)
+### Next · Refine the quarry cliff join and check belt placement (D-023)
 
-Compare one small patch of modular terrain with the approved quarry at gameplay zoom. Check how the painted style holds up and how the terrain edges match the placement grid. Get visual approval before expanding the kit.
+The user approved the look of the [4×2 cliff study](../design/assets/terrain-study/README.md) at gameplay zoom. The temporary scene used a mirrored outcrop to join two 2×2 pieces, reversing the lighting and repeating the rocks. The playable quarry still uses the painted backdrop.
+
+Replace the mirror with a dedicated connector. When feasible, review the small patch in the quarry before expanding the kit. Does the join look natural and make it clear where belts can be placed along the cliff?
 
 ### Later · Milestone 1.5 · Seeded Procedural Worlds & Modular 2.5D Terrain Assets
 See the [terrain research](procedural-terrain-research.md).

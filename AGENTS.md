@@ -17,7 +17,7 @@
 ---
 
 ## 2. Working Style & Delegation Rules
-- **Visual-First, Narrow-First Pacing:** The user is a visual person. Iterate one narrow step at a time, visually approve art/gameplay slices before scaling wide, and never rush ahead without alignment.
+- **Keep changes small** — Decide reversible details within scope. When practical, develop the art, UI and gameplay together in one small working change. Skip routine approvals of concepts, mockups and individual assets. Ask early only when the user's judgment could materially change direction or avoid costly rework.
 - **Main agent (D-025)** — Stay available to coordinate with the user, guide progress and independently verify results. Delegate all execution, including coding, research, art, testing and documentation, to Codex `gpt-6.3-astra` subagents.
 - **Subagents** — Complete assigned work yourself. Never delegate further.
 - **Availability** — If the required model or tool is unavailable, report it to the user. Do not substitute another model or tool.
@@ -29,6 +29,12 @@
 - **After tests and before handoff** — For game logic, rendering, UI and interaction, integration or tooling, the main agent starts a fresh, independent, read-only Codex `gpt-6.3-astra` `$review-agent` via T3 `delegate_task`. The reviewer reads applicable instructions and checks the complete iteration diff against that baseline, including new files. Exclude unrelated work and previously reviewed changes that remain unchanged. Skip code review for routine docs, discussions and standalone art exploration. Still review art visually.
 - **Before presenting** — The main agent verifies findings, delegates fixes and retesting, requests fresh review as warranted and personally checks the required visuals and video (D-022). Name the reviewing model. If review fails, disclose it and never substitute.
 - **On user approval** — Automatically delegate a regular local commit of exactly the approved work, whole or partial. Select paths or hunks, preserve unrelated staged and unstaged work, and verify both the selected diff and resulting commit. Keep the committed baseline working without unapproved dependencies. Ask only if scope or dependencies genuinely need the user's judgment. Leave everything else pending. Reopen committed work for review only if it changes. No pushes or pull requests.
+
+### Hands-on review in FactoryTower (D-027)
+
+- **One decision** — After required QA, independent review and main agent verification (D-022, D-026), aim for one focused approval question about the tested result before expanding. The user can explicitly approve just part of it.
+- **When playing helps** — If trying the change in game naturally helps that decision, have a subagent run the tested `./factorytower` on the user's desktop using the Hyprland rule below. Bring the change into view where possible, leave the game open and briefly explain where to look and which controls to use.
+- **Other formats** — Use a still or clip when useful and say what remains unplayable. Never force a launch, rush integration or add an approval step just to show progress.
 
 ---
 
@@ -81,4 +87,4 @@ Before presenting ANY playable build or engine change to the user:
 ---
 
 ## 5. Exact Where-We-Are & Next Up
-The [opening quarry and HUD](docs/visual-direction.md#opening-scene-review) are approved. Visual QA confirmed the splitter, chimney smoke and build dock fixes. Next, review one small [modular terrain](docs/procedural-terrain-research.md) sample at gameplay zoom. See [current status](docs/STATUS.md) for limitations and the roadmap.
+The [opening quarry and HUD](docs/visual-direction.md#opening-scene-review) are approved. Visual QA confirmed the splitter, chimney smoke and build dock fixes. The [4×2 cliff study](design/assets/terrain-study/README.md) has visual approval only. The mirrored join is temporary and the cliff is still outside the playable quarry. See [current status](docs/STATUS.md) for the next step.
