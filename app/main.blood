@@ -75,6 +75,7 @@ priv fn render_frame_readback(
 ) -> bool needs { GpuHost } {
     let vw = INIT_W.to_f32()
     let vh = INIT_H.to_f32()
+    let preview_dir = ui.preview_dir(world)
     GpuHost.begin_frame(ui.cam.x, ui.cam.y, ui.cam.zoom, time_sec)
     submit_world_25d(
         world,
@@ -84,7 +85,7 @@ priv fn render_frame_readback(
             gx: ui.hover_gx,
             gy: ui.hover_gy,
             tool: ui.tool,
-            dir: ui.place_dir,
+            dir: preview_dir,
             show_ghost: show_ghost,
         },
     )
@@ -95,7 +96,7 @@ priv fn render_frame_readback(
             vh: vh,
             cam: ui.cam,
             tool: ui.tool,
-            place_dir: ui.place_dir,
+            place_dir: preview_dir,
             paused: ui.paused,
             muted: ui.muted,
             hover_active: ui.hover_active,
@@ -684,11 +685,14 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
         let p = surface_screen_center(edge_world, x, y, edge_ui.cam, vw, vh)
         if i == 7u64 {
             step_ui_interaction(mut edge_world, mut edge_ui, make_qa_input(tip.x, tip.y, 0, 0, 1), dt)
-            let preview = make_qa_input(p.x, p.y, 0, 0, 0)
-            preview.rotate_pressed = 1
-            step_ui_interaction(mut edge_world, mut edge_ui, preview, dt)
+            // Point the seventh belt north, then hover over the one remaining gap.
+            let rotate_tip = make_qa_input(tip.x, tip.y, 1, 1, 0)
+            rotate_tip.rotate_pressed = 1
+            step_ui_interaction(mut edge_world, mut edge_ui, rotate_tip, dt)
+            step_ui_interaction(mut edge_world, mut edge_ui, make_qa_input(tip.x, tip.y, 0, 0, 1), dt)
+            step_ui_interaction(mut edge_world, mut edge_ui, make_qa_input(p.x, p.y, 0, 0, 0), dt)
             if !qa_hover_matches(edge_ui, x, y) || !(edge_world.cell(x, y).build is .Empty) ||
-               !edge_world.can_place(x, y, edge_ui.tool) || edge_ui.place_dir != .North { summit_ok = false }
+               !edge_world.can_place(x, y, edge_ui.tool) || edge_ui.preview_dir(edge_world) != .East { summit_ok = false }
             if !capture_shot(edge_world, edge_ui, 0.0, true, p.x, p.y, "${out_dir}/ux_08_plateau_last.png", mut pixels) {
                 return 3u8
             }
@@ -706,11 +710,11 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
         }
     }
     step_ui_interaction(mut edge_world, mut edge_ui, make_qa_input(tip.x, tip.y, 0, 0, 1), dt)
-    let directions: Vec<sim.Dir> = [.East, .East, .South, .West, .West, .West, .North, .North]
+    let directions: Vec<sim.Dir> = [.East, .East, .South, .West, .West, .West, .North, .East]
     let turn = true
     for i in 0..route_x.len() {
         let c = edge_world.cell(route_x[i], route_y[i])
-        let corner = i == 2u64 || i == 3u64 || i == 6u64
+        let corner = i == 2u64 || i == 3u64 || i == 6u64 || i == 7u64
         if c.dir != directions[i] || is_belt_corner(edge_world, route_x[i], route_y[i], c.dir) != corner { turn = false }
     }
     for x in 12u64..16u64 {
@@ -728,6 +732,12 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
         return 3u8
     }
     if !check_belt_visibility("plateau", edge_world, edge_ui, 0.0, pixels, mut ref_pixels) { all_ok = false }
+    let lap = true
+    for step in 1u64..=route_x.len() {
+        for _ in 0..(sim.TILE_UNITS / sim.T1_BELT_SPEED) { edge_world.step_tick() }
+        let at = (4u64 + step) % route_x.len()
+        if !(edge_world.cell(route_x[at], route_y[at]).item is .IronOre) { lap = false }
+    }
     step_ui_interaction(mut edge_world, mut edge_ui, FtInput { mouse_x: face.x, mouse_y: face.y, mouse_right_pressed: 1 }, dt)
     let intact = qa_hover_matches(edge_ui, 14u64, 5u64) && (edge_world.cell(14u64, 4u64).item is .IronOre) &&
                  (edge_world.cell(14u64, 6u64).build is .RollerTrough)
@@ -736,8 +746,8 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
                   (edge_world.cell(14u64, 4u64).item is .None) && (edge_world.cell(14u64, 6u64).build is .RollerTrough)
     step_ui_interaction(mut edge_world, mut edge_ui, FtInput { mouse_x: ground.x, mouse_y: ground.y, mouse_right_pressed: 1 }, dt)
     let removed = intact && cleared && qa_hover_matches(edge_ui, 14u64, 6u64) && (edge_world.cell(14u64, 6u64).build is .Empty)
-    let edge_ok = ghost && blocked && summit_ok && turn && removed && base_ok
-    qa_log("QA_CHECK quarry_plateau: ghost=$ghost blocked=$blocked summit=$summit_ok turn=$turn removed=$removed base=$base_ok -> ${if edge_ok { "PASS" } else { "FAIL" }}")
+    let edge_ok = ghost && blocked && summit_ok && turn && lap && removed && base_ok
+    qa_log("QA_CHECK quarry_plateau: ghost=$ghost blocked=$blocked summit=$summit_ok turn=$turn lap=$lap removed=$removed base=$base_ok -> ${if edge_ok { "PASS" } else { "FAIL" }}")
     if !edge_ok { all_ok = false }
 
     // =========================================================================
@@ -876,6 +886,7 @@ priv fn run_live() -> u8 needs { GpuHost, std.sys.Stdio } {
         let vh = inp.win_h.to_f32()
 
         // Render 2.5D GPU frame
+        let preview_dir = ui.preview_dir(world)
         GpuHost.begin_frame(ui.cam.x, ui.cam.y, ui.cam.zoom, time_sec)
         submit_world_25d(
             world,
@@ -885,7 +896,7 @@ priv fn run_live() -> u8 needs { GpuHost, std.sys.Stdio } {
                 gx: ui.hover_gx,
                 gy: ui.hover_gy,
                 tool: ui.tool,
-                dir: ui.place_dir,
+                dir: preview_dir,
                 show_ghost: true,
             },
         )
@@ -896,7 +907,7 @@ priv fn run_live() -> u8 needs { GpuHost, std.sys.Stdio } {
                 vh: vh,
                 cam: ui.cam,
                 tool: ui.tool,
-                place_dir: ui.place_dir,
+                place_dir: preview_dir,
                 paused: ui.paused,
                 muted: ui.muted,
                 hover_active: ui.hover_active,

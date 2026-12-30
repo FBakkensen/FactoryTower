@@ -54,7 +54,12 @@ blood build --dev app.main -o factorytower
 | **`R`** (or Dock `Dir` slot) | Rotate placement direction |
 | **`Space`** · **`M`** · **`Esc`** | Pause · Mute audio · Quit |
 
-## Try the quarry ledge
-The ledge above the smelters [awaits in-game review](docs/STATUS.md#ordered-roadmap). Press **`1`** and drag a belt along the flat 4×2 top. Only belts fit there. Release and move the pointer one tile past the edge. The preview should show that the cliff blocks placement all the way around, including the corners.
+## Try the belt loops
+Press **`1`** and drag a single belt path without branches. When the last belt sits beside the open start, it points back to the start automatically. Release there to finish the loop or keep dragging onto empty ground to extend the path. Moving back one tile during the same drag leaves the flow unchanged. To set the direction yourself, press **`R`** before clicking.
 
-Start a separate belt on the ground just beyond the cliff. Items cannot move between levels. Right-click a belt to remove it. Terrain elsewhere still uses the painted backdrop.
+Try either of the [two approved routes](docs/STATUS.md#ordered-roadmap).
+
+- **Lower left · 12 belts.** Trace a 4×3 rectangle on open ground. On one long side, detour between its two middle tiles. Step one tile outward, one across and one back in.
+- **Quarry summit · 8 belts.** Drag along one row of the 4×2 ledge above the smelters and back along the other. Look for four turns.
+
+Only belts fit on top. The one-tile rim blocks placement, and you can start a separate belt at the base. Items cannot move between levels, so the top loop stays empty in normal play. Only the QA harness supplies cargo there. Right-click a belt to remove it.

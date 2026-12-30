@@ -107,7 +107,7 @@ A chronological record of design decisions, why we made them, and what we intent
 
 Review one small playable scene at a time. The user approved the [live opening quarry](visual-direction.md#opening-scene-review) for its visual direction, scale, belt art and HUD styling. Visual QA confirmed the fixes to splitter orientation, chimney smoke alignment and build dock clearance.
 
-The user approved the look of the [4×2 cliff study](../design/assets/terrain-study/README.md) beside the quarry machinery at gameplay zoom. Playable integration remains open.
+The user approved the [4×2 cliff study](../design/assets/terrain-study/README.md) and the taller playable ledge with its belt-only top, one-tile blocked rim and usable ground at the base. The user also approved [belt routing around both loops](STATUS.md#ordered-roadmap) in play.
 
 ## D-025 · Delegate execution to Codex subagents
 

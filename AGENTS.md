@@ -92,4 +92,4 @@ Before presenting ANY playable build or engine change to the user:
 ---
 
 ## 5. Exact Where-We-Are & Next Up
-The [opening quarry and HUD](docs/visual-direction.md#opening-scene-review) are approved. Visual QA confirmed the splitter, chimney smoke and build dock fixes. The [4×2 cliff study](design/assets/terrain-study/README.md) has visual approval only. In the earlier demo, the user placed belts at the base and confirmed the sides block placement. The [one-tile cliff border and belt placement](docs/STATUS.md#ordered-roadmap) await in-game review.
+The [opening quarry and HUD](docs/visual-direction.md#opening-scene-review) and the taller quarry ledge are approved. The ledge has a 4×2 belt-only top, a one-tile blocked rim and usable ground at the base. The user confirmed in game that [belt routing](docs/STATUS.md#ordered-roadmap) works around the irregular 12-tile loop at the lower left and the 8-tile loop on the summit.

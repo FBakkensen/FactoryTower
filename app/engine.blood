@@ -323,53 +323,125 @@ pub fn sim_drag_dir(prev_x: i64, prev_y: i64, cur_x: i64, cur_y: i64) -> Option<
     }
 }
 
-/// Turns the previous belt tile to face the newly dragged tile and places the new belt.
-/// Returns true if the world changed (used to trigger placement SFX).
+/// Does a neighbor send cargo into this tile along the given travel direction?
+priv fn has_feeder(w: sim.World, x: i64, y: i64, d: sim.Dir) -> bool {
+    let nx = x - d.dx()
+    let ny = y - d.dy()
+    if !sim.in_bounds(w.width, w.height, nx, ny) { return false }
+    let src = w.cell(nx.to_u64(), ny.to_u64())
+    if !sim.same_transport_level(src, w.cell(x.to_u64(), y.to_u64())) { return false }
+    match src.build {
+        .RollerTrough | .Miner | .Smelter => src.dir == d,
+        .Splitter => src.dir == d || src.dir.right() == d,
+        _ => false,
+    }
+}
+
+/// A connected belt keeps its outlet even when the receiver is backed up.
+priv fn belt_outlet(w: sim.World, pos: TilePos, belt: sim.Cell) -> Option<TilePos> {
+    if !(belt.build is .RollerTrough) { return .None }
+    let to = TilePos { x: pos.x + belt.dir.dx(), y: pos.y + belt.dir.dy() }
+    if !sim.in_bounds(w.width, w.height, to.x, to.y) { return .None }
+    let dst = w.cell(to.x.to_u64(), to.y.to_u64())
+    if !sim.same_transport_level(belt, dst) { return .None }
+    match dst.build {
+        .RollerTrough | .Splitter | .Smelter | .Core => .Some(to),
+        _ => .None,
+    }
+}
+
+priv fn belt_loop_dir(w: sim.World, x: u64, y: u64) -> Option<sim.Dir> {
+    trace_belt_loop(w, x, y, .None)
+}
+
+/// Follow the unique input back to a free start. Evaluate the proposed drag
+/// before editing either belt: the tile we leave now feeds only the gap,
+/// and the gap has no output until we choose one.
+priv fn trace_belt_loop(w: sim.World, x: u64, y: u64, drag_from: Option<TilePos>) -> Option<sim.Dir> {
+    let gap = w.cell(x, y)
+    if gap.terrain is .River || !(gap.build is .Empty || gap.build is .RollerTrough) { return .None }
+    let endpoint = TilePos { x: x.to_i64(), y: y.to_i64() }
+    let outlet = belt_outlet(w, endpoint, gap)
+    let tx = endpoint.x
+    let ty = endpoint.y
+    for depth in 0..w.cells.len() {
+        // An old output into the traced path can safely become a turn.
+        if outlet == .Some(TilePos { x: tx, y: ty }) { outlet = .None }
+        let feeder: Option<sim.Dir> = .None
+        let d = sim.Dir.East
+        for _ in 0..4u64 {
+            let source = TilePos { x: tx - d.dx(), y: ty - d.dy() }
+            let feeds = if drag_from == .Some(source) {
+                depth == 0u64
+            } else {
+                source != endpoint && has_feeder(w, tx, ty, d)
+            }
+            if feeds {
+                if feeder is .Some(_) { return .None }
+                feeder = .Some(d)
+            }
+            d = d.cw()
+        }
+        let .Some(dir) = feeder else {
+            // The shortest loop has three belts plus the gap.
+            if depth < 3u64 || outlet.is_some() { return .None }
+            return sim_drag_dir(endpoint.x, endpoint.y, tx, ty)
+        }
+        tx -= dir.dx()
+        ty -= dir.dy()
+        let c = w.cell(tx.to_u64(), ty.to_u64())
+        if !(c.build is .RollerTrough) || c.is_bridge { return .None }
+    }
+    .None
+}
+
+/// Turning a belt in place preserves cargo, movement progress and bridge state.
+priv fn place_belt(mut w: sim.World, x: u64, y: u64, dir: sim.Dir) -> bool {
+    let c = w.cell(x, y)
+    if !(c.build is .RollerTrough) { return w.place(x, y, .RollerTrough, dir) }
+    if c.dir == dir { return false }
+    c.dir = dir
+    w.cells[sim.cell_idx(w.width, x, y)] = c
+    true
+}
+
+/// Dragging chooses the output of the tile we leave. On arrival keep an
+/// existing outlet unless we close the path or explicitly reverse an input.
 pub fn apply_belt_drag_step(
     mut world: sim.World,
     prev_x: i64, prev_y: i64,
     cur_x: i64, cur_y: i64,
     mut place_dir: sim.Dir,
 ) -> bool {
-    if !sim.in_bounds(world.width, world.height, cur_x, cur_y) { return false }
+    if !sim.in_bounds(world.width, world.height, cur_x, cur_y) ||
+       !sim.in_bounds(world.width, world.height, prev_x, prev_y) { return false }
+    if cur_x == prev_x && cur_y == prev_y { return false }
     let cx = cur_x.to_u64()
     let cy = cur_y.to_u64()
-    let cc = world.cell(cx, cy)
-    // A Core can receive cargo even though world.place protects it from replacement.
-    if cc.terrain is .Cliff { return false }
-    if sim.in_bounds(world.width, world.height, prev_x, prev_y) &&
-       !sim.same_transport_level(world.cell(prev_x.to_u64(), prev_y.to_u64()), cc) { return false }
-    let changed = false
+    let px = prev_x.to_u64()
+    let py = prev_y.to_u64()
+    let current = world.cell(cx, cy)
+    let prev = world.cell(px, py)
+    if !sim.same_transport_level(prev, current) { return false }
 
-    match sim_drag_dir(prev_x, prev_y, cur_x, cur_y) {
-        .Some(turn_dir) => {
-            place_dir = turn_dir
-            if sim.in_bounds(world.width, world.height, prev_x, prev_y) {
-                let pidx = sim.cell_idx(world.width, prev_x.to_u64(), prev_y.to_u64())
-                let pc = world.cells[pidx]
-                if (pc.build is .RollerTrough) && pc.dir != turn_dir {
-                    pc.dir = turn_dir
-                    world.cells[pidx] = pc
-                    changed = true
-                }
+    let changed = false
+    let output: Option<sim.Dir> = .None
+    if sim_drag_dir(prev_x, prev_y, cur_x, cur_y) is .Some(turn) {
+        place_dir = turn
+        if prev.build is .RollerTrough {
+            output = trace_belt_loop(world, cx, cy, .Some(TilePos { x: prev_x, y: prev_y }))
+            if output is .None && has_feeder(world, prev_x, prev_y, turn.cw().cw()) {
+                if !(current.build is .RollerTrough) { return false }
+                output = .Some(turn)
             }
-            if !((cc.build is .RollerTrough) && cc.dir == turn_dir) {
-                if world.place(cx, cy, .RollerTrough, turn_dir) {
-                    changed = true
-                }
-            }
-        }
-        .None => {
-            if cur_x != prev_x || cur_y != prev_y {
-                if !((cc.build is .RollerTrough) && cc.dir == place_dir) {
-                    if world.place(cx, cy, .RollerTrough, place_dir) {
-                        changed = true
-                    }
-                }
-            }
+            changed = place_belt(mut world, px, py, turn)
         }
     }
-    changed
+
+    if current.build is .RollerTrough { place_dir = current.dir }
+    if output is .Some(dir) { place_dir = dir }
+    if !(current.build is .Empty || current.build is .RollerTrough) { return changed }
+    place_belt(mut world, cx, cy, place_dir) || changed
 }
 
 @derive(Copy)
@@ -434,11 +506,13 @@ pub struct UiState {
     pub cam: Camera25D,
     pub tool: sim.BuildKind = .RollerTrough,
     pub place_dir: sim.Dir = .East,
+    pub belt_rotated: bool = false,
     pub paused: bool = false,
     pub muted: bool = false,
     pub drag_has_prev: bool = false,
     pub drag_prev_x: i64 = 0,
     pub drag_prev_y: i64 = 0,
+    pub drag_tiles: Vec<TilePos> = [],
     pub remove_origin: Option<TilePos> = .None,
     pub hover_active: bool = false,
     pub hover_gx: u64 = 0u64,
@@ -449,6 +523,14 @@ pub fn UiState.new_default() -> UiState {
     UiState {
         cam: Camera25D.zone1_default(),
     }
+}
+
+pub fn UiState.preview_dir(ui: UiState, w: sim.World) -> sim.Dir {
+    if ui.hover_active && ui.tool is .RollerTrough && !ui.belt_rotated &&
+       w.cell(ui.hover_gx, ui.hover_gy).build is .Empty {
+        return belt_loop_dir(w, ui.hover_gx, ui.hover_gy) ?? ui.place_dir
+    }
+    ui.place_dir
 }
 
 /// Shared UI/UX interaction step used identically by live gameplay and headless `--qa` journeys.
@@ -467,10 +549,7 @@ pub fn step_ui_interaction(
     if inp.tool_pressed == 3 { ui.tool = .Miner; GpuHost.audio_sfx(SFX_CLICK) }
     if inp.tool_pressed == 4 { ui.tool = .Smelter; GpuHost.audio_sfx(SFX_CLICK) }
     if inp.tool_pressed == 5 { ui.tool = .Wall; GpuHost.audio_sfx(SFX_CLICK) }
-    if inp.rotate_pressed != 0 {
-        ui.place_dir = ui.place_dir.cw()
-        GpuHost.audio_sfx(SFX_CLICK)
-    }
+    let rotate = inp.rotate_pressed != 0
     if inp.pause_pressed != 0 {
         ui.paused = !ui.paused
         GpuHost.audio_sfx(SFX_CLICK)
@@ -489,7 +568,7 @@ pub fn step_ui_interaction(
             .Some(2) => { ui.tool = .Miner; GpuHost.audio_sfx(SFX_CLICK) }
             .Some(3) => { ui.tool = .Smelter; GpuHost.audio_sfx(SFX_CLICK) }
             .Some(4) => { ui.tool = .Wall; GpuHost.audio_sfx(SFX_CLICK) }
-            .Some(5) => { ui.place_dir = ui.place_dir.cw(); GpuHost.audio_sfx(SFX_CLICK) }
+            .Some(5) => { rotate = true }
             _ => {}
         }
         ui.drag_has_prev = false
@@ -513,6 +592,12 @@ pub fn step_ui_interaction(
     ui.hover_gx = hover_ux
     ui.hover_gy = hover_uy
 
+    if rotate {
+        ui.place_dir = ui.preview_dir(world).cw()
+        ui.belt_rotated = ui.tool is .RollerTrough
+        GpuHost.audio_sfx(SFX_CLICK)
+    }
+
     // A cliff is a real hover target, but never a drag anchor or a turn.
     if hover_active && world.cell(hover_ux, hover_uy).terrain is .Cliff { return }
     // A fast drag can skip the ring. Don't offer a green ghost on the other level.
@@ -527,16 +612,26 @@ pub fn step_ui_interaction(
         if ui.tool is .RollerTrough {
             if inp.mouse_left_pressed != 0 || inp.mouse_left_down != 0 {
                 if !ui.drag_has_prev {
-                    let cur = world.cell(hover_ux, hover_uy)
-                    let already_same = (cur.build is .RollerTrough) && cur.dir == ui.place_dir
-                    if !already_same && world.place(hover_ux, hover_uy, .RollerTrough, ui.place_dir) {
+                    ui.drag_tiles.clear()
+                    ui.drag_tiles.push(tp)
+                    ui.place_dir = ui.preview_dir(world)
+                    if place_belt(mut world, hover_ux, hover_uy, ui.place_dir) {
                         GpuHost.audio_sfx(SFX_PLACE)
                     }
                 } else if tp.x != ui.drag_prev_x || tp.y != ui.drag_prev_y {
-                    if apply_belt_drag_step(mut world, ui.drag_prev_x, ui.drag_prev_y, tp.x, tp.y, mut ui.place_dir) {
+                    // Retracing an input in this stroke leaves both ends alone.
+                    // A fresh stroke over the same input can reverse the line.
+                    let visited = ui.drag_tiles.contains(tp)
+                    if !visited { ui.drag_tiles.push(tp) }
+                    let prev = TilePos { x: ui.drag_prev_x, y: ui.drag_prev_y }
+                    let current = world.cell(hover_ux, hover_uy)
+                    if visited && belt_outlet(world, tp, current) == .Some(prev) {
+                        ui.place_dir = current.dir
+                    } else if apply_belt_drag_step(mut world, ui.drag_prev_x, ui.drag_prev_y, tp.x, tp.y, mut ui.place_dir) {
                         GpuHost.audio_sfx(SFX_PLACE)
                     }
                 }
+                ui.belt_rotated = false
                 ui.drag_has_prev = true
                 ui.drag_prev_x = tp.x
                 ui.drag_prev_y = tp.y
@@ -573,65 +668,21 @@ pub fn step_ui_interaction(
 // Belt Connectivity, Corner Detection & Hot Plate Cooling Helpers
 // =========================================================================
 
-priv fn cell_outputs_to(w: sim.World, nx: i64, ny: i64, tx: i64, ty: i64) -> Option<sim.Dir> {
-    if !sim.in_bounds(w.width, w.height, nx, ny) { return .None }
-    let c = w.cell(nx.to_u64(), ny.to_u64())
-    if !sim.same_transport_level(c, w.cell(tx.to_u64(), ty.to_u64())) { return .None }
-    match c.build {
-        .RollerTrough | .Miner | .Smelter => {
-            if nx + c.dir.dx() == tx && ny + c.dir.dy() == ty {
-                .Some(c.dir)
-            } else {
-                .None
-            }
-        }
-        .Splitter => {
-            if nx + c.dir.dx() == tx && ny + c.dir.dy() == ty {
-                .Some(c.dir)
-            } else if nx + c.dir.right().dx() == tx && ny + c.dir.right().dy() == ty {
-                .Some(c.dir.right())
-            } else {
-                .None
-            }
-        }
-        _ => .None,
-    }
-}
-
-/// Detect incoming belt flow direction into `(x, y)` for seamless corners & curved item gliding.
+/// Prefer straight travel at merges, then check both perpendicular inputs.
 pub fn belt_incoming_dir(w: sim.World, x: u64, y: u64, out_dir: sim.Dir) -> Option<sim.Dir> {
     let xi = x.to_i64()
     let yi = y.to_i64()
-    // 1. Check straight-behind first
-    let bx = xi - out_dir.dx()
-    let by = yi - out_dir.dy()
-    let straight = cell_outputs_to(w, bx, by, xi, yi)
-    // 2. Check left and right perpendicular neighbors
-    let ld = out_dir.ccw()
-    let rd = out_dir.cw()
-    let from_left = cell_outputs_to(w, xi - ld.dx(), yi - ld.dy(), xi, yi)
-    let from_right = cell_outputs_to(w, xi - rd.dx(), yi - rd.dy(), xi, yi)
-
-    if straight is .Some(_) {
-        straight
-    } else if from_left is .Some(_) {
-        from_left
-    } else if from_right is .Some(_) {
-        from_right
-    } else {
-        .None
-    }
+    if has_feeder(w, xi, yi, out_dir) { return .Some(out_dir) }
+    if has_feeder(w, xi, yi, out_dir.ccw()) { return .Some(out_dir.ccw()) }
+    if has_feeder(w, xi, yi, out_dir.cw()) { return .Some(out_dir.cw()) }
+    .None
 }
 
-/// Returns true when `(x, y)` has a perpendicular feeder (90-degree bend or T-merge!).
+/// A bend or T-merge has a perpendicular feeder.
 pub fn is_belt_corner(w: sim.World, x: u64, y: u64, out_dir: sim.Dir) -> bool {
     let xi = x.to_i64()
     let yi = y.to_i64()
-    let ld = out_dir.ccw()
-    let rd = out_dir.cw()
-    let has_left = cell_outputs_to(w, xi - ld.dx(), yi - ld.dy(), xi, yi) is .Some(_)
-    let has_right = cell_outputs_to(w, xi - rd.dx(), yi - rd.dy(), xi, yi) is .Some(_)
-    has_left || has_right
+    has_feeder(w, xi, yi, out_dir.ccw()) || has_feeder(w, xi, yi, out_dir.cw())
 }
 
 /// Exact world-space render position (including quadratic Bezier curve & belt slat lift)
@@ -1245,7 +1296,8 @@ pub fn submit_world_25d(
 
             draw_tile_frame(hp, gr, gg, gb, 0.82)
             let is_br = (tool is .RollerTrough) && (hc.terrain is .River)
-            draw_building_sprite(tool, place_dir, is_br, false, hp.x, hp.y, gr, gg, gb, 0.62)
+            let corner = (tool is .RollerTrough) && !is_br && is_belt_corner(w, hover_gx, hover_gy, place_dir)
+            draw_building_sprite(tool, place_dir, is_br, corner, hp.x, hp.y, gr, gg, gb, 0.62)
 
             // Crisp Glowing Cyan Input & Warm-Amber Output Chevrons!
             let out_ang = dir_to_iso_angle(place_dir)
@@ -1254,15 +1306,16 @@ pub fn submit_world_25d(
             let span: f32 = if tool is .Smelter || tool is .Miner { 0.98 } else { 0.54 }
 
             if has_in {
+                let incoming = if corner { belt_incoming_dir(w, hover_gx, hover_gy, place_dir) ?? place_dir } else { place_dir }
                 let ip = surface_to_world(w,
-                    hover_gx.to_f32() + 0.5 - place_dir.dx().to_f32() * span,
-                    hover_gy.to_f32() + 0.5 - place_dir.dy().to_f32() * span,
+                    hover_gx.to_f32() + 0.5 - incoming.dx().to_f32() * span,
+                    hover_gy.to_f32() + 0.5 - incoming.dy().to_f32() * span,
                 )
                 GpuHost.draw_world_quad(
                     TEX_ARROW, BLEND_ADDITIVE,
                     ip.x, ip.y - 6.0, 34.0, 34.0,
                     0.0, 0.0, 1.0, 1.0,
-                    out_ang, 0,
+                    dir_to_iso_angle(incoming), 0,
                     0.22, 0.92, 1.0, 0.95,
                 )
             }

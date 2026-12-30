@@ -37,19 +37,20 @@ Run [`./scripts/qa_verify.sh`](../scripts/qa_verify.sh) and inspect the results 
 - [World sheet](../design/qa/sheet_world.png) — inspect the opening, western Core, eastern river and overview for gaps, seams and stretched cliffs.
 - [Belt sheet](../design/qa/sheet_belts.png) — compare cargo on straight sections, turns, splitters and bridges during motion and under backpressure.
 - [Interaction sheet](../design/qa/sheet_ux.png) — inspect valid and invalid previews, drag routing, automatic bridging and the brownout alert.
-- **Quarry ledge** — check the preview after zooming (`ux_06_plateau_ghost.png`) and both belt runs (`ux_07_plateau_belts.png`). Any ore on top is supplied by the QA harness. Compare the last usable tile (`ux_08_plateau_last.png`) with the blocked cliff beside it (`ux_09_plateau_side.png`).
+- **Quarry ledge** — check the preview after zooming (`ux_06_plateau_ghost.png`) and the summit loop above the separate belt at the base (`ux_07_plateau_belts.png`). Only the QA harness supplies ore on top. Compare the suggested turn in the last gap (`ux_08_plateau_last.png`) with the blocked cliff preview (`ux_09_plateau_side.png`).
 - **Miner hover** — the [QA harness](../app/main.blood) sends pointer input to (10, 9) at the default camera. It checks visibility, selection of the miner and mined ore on (11, 9) or (12, 9). Inspect `design/qa/ux_05_miner_hover.png` for the QUARRY MINER panel and crushing cycle.
 - [Gameplay clip](../design/qa/gameplay_clip.mp4) — watch the live pan for item visibility, belt connections and HUD readability.
 
 ## Ordered Roadmap
 
-### Next · Review the playable quarry ledge and belt placement (D-023)
+### Approved in play · Belt routing around both loops
 
-The user approved the look of the [4×2 cliff study](../design/assets/terrain-study/README.md) at gameplay zoom. In the earlier demo, the user placed belts along the base and confirmed the sides block placement. The revised ledge and its placement grid await in-game review.
+The user approved the taller quarry ledge and confirmed that [belt routing](../README.md#try-the-belt-loops) works in game. Try either route in either direction. On a single path without branches, the last belt points back to the open start as soon as the two are side by side.
 
-1. Press **`1`** and drag a belt across the top from (12, 4) to (15, 4). Release.
-2. Hover over the rock face at (15, 5) and the corner at (16, 5). Both previews should show blocked tiles.
-3. Drag a separate belt from (12, 6) to (15, 6) at the base. Check that the rock face stays visible between the two runs. Right-click to remove a belt.
+- **Lower left · 12 belts.** On the irregular loop, move back one tile before releasing. The last turn stays in place and the flow keeps its direction.
+- **Quarry summit · 8 belts.** Release beside the start. All four turns connect, even without dragging onto the first belt. Only QA supplies cargo on top.
+
+Keep dragging onto an empty tile to extend the path instead. To override the suggested direction when filling a gap, press **`R`** before clicking.
 
 ### Later · Milestone 1.5 · Seeded Procedural Worlds & Modular 2.5D Terrain Assets
 See the [terrain research](procedural-terrain-research.md).

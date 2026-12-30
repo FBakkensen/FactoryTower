@@ -57,6 +57,291 @@ test "apply_belt_drag_step auto-turns previous belt corner seamlessly" {
     assert(is_belt_corner(w, 16u64, 15u64, .South))
 }
 
+priv fn check_belt_cycle(
+    xs: [u64], ys: [u64], cam: Camera25D, start: u64, stride: u64, finish: u64,
+) needs { GpuHost } {
+    let n = xs.len()
+    let w = sim.World.new_zone1_demo()
+    let ui = UiState.new_default()
+    ui.cam = cam
+    let dt: f32 = 1.0 / 60.0
+    let tip = Vec2 { x: 0.0, y: 0.0 }
+    let samples = if finish == n - 1u64 { n } else { n + 1u64 }
+    for step in 0..samples {
+        let offset = if step == n { finish } else { step }
+        let i = (start + offset * stride) % n
+        tip = surface_screen_center(w, xs[i], ys[i], ui.cam, 1280.0, 720.0)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(tip.x, tip.y, 1, if step == 0u64 { 1 } else { 0 }, 0), dt)
+        assert(ui.hover_active && ui.hover_gx == xs[i] && ui.hover_gy == ys[i])
+        // Even a temporary U closes while held. The next move can still extend it.
+        if step >= 3u64 && step < n {
+            if sim_drag_dir(xs[i].to_i64(), ys[i].to_i64(), xs[start].to_i64(), ys[start].to_i64()) is .Some(back) {
+                assert(ui.place_dir == back && w.cell(xs[i], ys[i]).dir == back)
+            }
+        }
+    }
+    step_ui_interaction(mut w, mut ui, qa_mouse_input(tip.x, tip.y, 0, 0, 1), dt)
+    assert(!ui.drag_has_prev)
+
+    // The ordered tiles specify both the output edge and whether the two neighbors lie on a diagonal.
+    for i in 0..n {
+        let prev = (i + n - stride) % n
+        let next = (i + stride) % n
+        let c = w.cell(xs[i], ys[i])
+        assert(c.build is .RollerTrough)
+        assert(xs[i].to_i64() + c.dir.dx() == xs[next].to_i64())
+        assert(ys[i].to_i64() + c.dir.dy() == ys[next].to_i64())
+        let turn = xs[prev] != xs[next] && ys[prev] != ys[next]
+        assert(is_belt_corner(w, xs[i], ys[i], c.dir) == turn)
+    }
+    set_belt_progress(mut w, xs[start], ys[start], 0u64)
+    for step in 1u64..=n {
+        for _ in 0..(sim.TILE_UNITS / sim.T1_BELT_SPEED) { w.step_tick() }
+        let i = (start + step * stride) % n
+        assert(w.cell(xs[i], ys[i]).item is .IronOre)
+    }
+}
+
+priv fn check_belt_drags(xs: [u64], ys: [u64], cam: Camera25D) needs { GpuHost } {
+    let n = xs.len()
+    for start in 0..n {
+        for stride in [1u64, n - 1u64] {
+            // Release at the end, one tile back, or on the start of the same stroke.
+            for finish in [n - 1u64, n - 2u64, n] {
+                check_belt_cycle(xs, ys, cam, start, stride, finish)
+            }
+        }
+    }
+}
+
+test "ground belt loop carries ore from every start in both directions even after retracing" {
+    provide { GpuHost } {
+        // Starting at (14,15) and drifting from (13,15) to (13,16) used to lose the last turn.
+        let xs = [14u64, 15u64, 16u64, 16u64, 16u64, 15u64, 15u64, 14u64, 14u64, 13u64, 13u64, 13u64]
+        let ys = [15u64, 15u64, 15u64, 16u64, 17u64, 17u64, 18u64, 18u64, 17u64, 17u64, 16u64, 15u64]
+        let cam = Camera25D { x: 146.0, y: 912.0, zoom: 0.99 }
+        check_belt_drags(xs, ys, cam)
+        // Reflect the missed turn across the diagonal to exercise horizontal retracing.
+        check_belt_cycle(ys, xs, cam, 0u64, 1u64, xs.len() - 2u64)
+    }
+}
+
+test "summit belt loop carries ore from every start in both directions even after retracing" {
+    provide { GpuHost } {
+        let xs = [13u64, 14u64, 15u64, 15u64, 14u64, 13u64, 12u64, 12u64]
+        let ys = [3u64, 3u64, 3u64, 4u64, 4u64, 4u64, 4u64, 3u64]
+        check_belt_drags(xs, ys, Camera25D.zone1_default())
+    }
+}
+
+test "filling the last belt gap follows the preview unless manually rotated" {
+    provide { GpuHost } {
+        let w = sim.World.new_zone1_demo()
+        let ui = UiState.new_default()
+        let dt: f32 = 1.0 / 60.0
+        for x in 13u64..16u64 {
+            assert(w.place(x, 3u64, .RollerTrough, if x == 15u64 { .South } else { .East }))
+            assert(w.place(x, 4u64, .RollerTrough, .West))
+        }
+        assert(w.place(12u64, 4u64, .RollerTrough, .North))
+        ui.place_dir = .North
+        let p = surface_screen_center(w, 12u64, 3u64, ui.cam, 1280.0, 720.0)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(p.x, p.y, 0, 0, 0), dt)
+        assert(ui.preview_dir(w) == .East && ui.place_dir == .North)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(p.x, p.y, 1, 1, 0), dt)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(p.x, p.y, 0, 0, 1), dt)
+        assert(w.cell(12u64, 3u64).dir == .East)
+        assert(w.remove(12u64, 3u64))
+        let rotate = qa_mouse_input(p.x, p.y, 0, 0, 0)
+        rotate.rotate_pressed = 1
+        step_ui_interaction(mut w, mut ui, rotate, dt)
+        assert(ui.preview_dir(w) == .South)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(p.x, p.y, 1, 1, 0), dt)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(p.x, p.y, 0, 0, 1), dt)
+        assert(w.cell(12u64, 3u64).dir == .South)
+    }
+}
+
+test "open ground gap previews its turn and rotating the placed belt preserves cargo" {
+    provide { GpuHost } {
+        let w = sim.World.new_zone1_empty()
+        assert(w.place(16u64, 15u64, .RollerTrough, .South))
+        assert(w.place(16u64, 16u64, .RollerTrough, .West))
+        assert(w.place(15u64, 16u64, .RollerTrough, .North))
+        let ui = UiState.new_default()
+        ui.cam = Camera25D { x: 146.0, y: 912.0, zoom: 0.99 }
+        ui.place_dir = .North
+        let dt: f32 = 1.0 / 60.0
+        let p = surface_screen_center(w, 15u64, 15u64, ui.cam, 1280.0, 720.0)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(p.x, p.y, 0, 0, 0), dt)
+        assert(ui.preview_dir(w) == .East && ui.place_dir == .North)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(p.x, p.y, 1, 1, 0), dt)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(p.x, p.y, 0, 0, 1), dt)
+        assert(w.cell(15u64, 15u64).dir == .East)
+        set_belt_progress(mut w, 15u64, 15u64, 72u64)
+        let rotate = qa_mouse_input(p.x, p.y, 1, 1, 0)
+        rotate.rotate_pressed = 1
+        step_ui_interaction(mut w, mut ui, rotate, dt)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(p.x, p.y, 0, 0, 1), dt)
+        let c = w.cell(15u64, 15u64)
+        assert(c.dir == .South && c.item is .IronOre && c.progress == 72u64)
+    }
+}
+
+test "open ground U closes immediately and passing onto its loaded start changes nothing" {
+    let w = sim.World.new_zone1_empty()
+    let dir = sim.Dir.East
+    assert(w.place(15u64, 15u64, .RollerTrough, dir))
+    set_belt_progress(mut w, 15u64, 15u64, 72u64)
+    assert(apply_belt_drag_step(mut w, 15, 15, 16, 15, mut dir))
+    assert(dir == .East)
+    assert(apply_belt_drag_step(mut w, 16, 15, 16, 16, mut dir))
+    assert(apply_belt_drag_step(mut w, 16, 16, 15, 16, mut dir))
+    assert(dir == .North && w.cell(15u64, 16u64).dir == .North)
+    assert(!apply_belt_drag_step(mut w, 15, 16, 15, 15, mut dir))
+    let start = w.cell(15u64, 15u64)
+    assert(w.cell(15u64, 16u64).dir == .North && start.dir == .East)
+    assert(start.item is .IronOre && start.progress == 72u64)
+}
+
+test "belt loop avoids merges and machine feeds and yields to continued dragging" {
+    let w = sim.World.new_zone1_empty()
+    assert(w.place(16u64, 15u64, .RollerTrough, .East))
+    assert(w.place(17u64, 15u64, .RollerTrough, .South))
+    assert(w.place(17u64, 16u64, .RollerTrough, .West))
+    assert(w.place(16u64, 16u64, .RollerTrough, .West))
+    assert(w.place(15u64, 16u64, .RollerTrough, .North))
+    assert(w.place(14u64, 15u64, .RollerTrough, .East))
+    assert(belt_loop_dir(w, 15u64, 15u64) == .None)
+    assert(w.remove(14u64, 15u64))
+    assert(w.place(16u64, 14u64, .Splitter, .East))
+    assert(belt_loop_dir(w, 15u64, 15u64) == .None)
+    assert(w.remove(16u64, 14u64))
+    assert(w.place(16u64, 15u64, .Smelter, .East))
+    assert(belt_loop_dir(w, 15u64, 15u64) == .None)
+    // The adjacent northbound line is unrelated to the belt feeding the gap.
+    assert(w.place(16u64, 15u64, .RollerTrough, .North))
+    assert(belt_loop_dir(w, 15u64, 15u64) == .None)
+    assert(w.place(16u64, 15u64, .RollerTrough, .East))
+    let dir = sim.Dir.North
+    assert(apply_belt_drag_step(mut w, 15, 16, 15, 15, mut dir))
+    assert(dir == .East)
+    set_belt_progress(mut w, 15u64, 15u64, 108u64)
+    assert(apply_belt_drag_step(mut w, 15, 15, 15, 14, mut dir))
+    let c = w.cell(15u64, 15u64)
+    assert(c.dir == .North && w.cell(15u64, 14u64).dir == .North)
+    assert(c.item is .IronOre && c.progress == 108u64)
+}
+
+test "a bridge cannot be the start of an automatic loop" {
+    let w = sim.World.new_zone1_empty()
+    assert(w.place(32u64, 12u64, .RollerTrough, .South))
+    assert(w.cell(32u64, 12u64).is_bridge)
+    assert(w.place(32u64, 13u64, .RollerTrough, .West))
+    assert(w.place(31u64, 13u64, .RollerTrough, .North))
+    assert(belt_loop_dir(w, 31u64, 12u64) == .None)
+}
+
+test "dragging into a machine or unrelated loaded belt leaves the destination intact" {
+    let w = sim.World.new_zone1_empty()
+    for kind in [sim.BuildKind.Smelter, sim.BuildKind.Splitter, sim.BuildKind.RollerTrough] {
+        assert(w.place(15u64, 15u64, .RollerTrough, .North))
+        assert(w.place(16u64, 15u64, kind, .North))
+        if kind is .RollerTrough { set_belt_progress(mut w, 16u64, 15u64, 72u64) }
+        let before = w.cell(16u64, 15u64)
+        let dir = sim.Dir.North
+        assert(apply_belt_drag_step(mut w, 15, 15, 16, 15, mut dir))
+        assert(w.cell(15u64, 15u64).dir == .East)
+        assert(w.cell(16u64, 15u64) == before)
+    }
+}
+
+priv fn drag_belts(mut w: sim.World, mut ui: UiState, xs: [u64], ys: [u64]) needs { GpuHost } {
+    let dt: f32 = 1.0 / 60.0
+    let tip = Vec2 { x: 0.0, y: 0.0 }
+    for i in 0..xs.len() {
+        tip = surface_screen_center(w, xs[i], ys[i], ui.cam, 1280.0, 720.0)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(tip.x, tip.y, 1, if i == 0u64 { 1 } else { 0 }, 0), dt)
+        assert(ui.hover_active && ui.hover_gx == xs[i] && ui.hover_gy == ys[i])
+    }
+    step_ui_interaction(mut w, mut ui, qa_mouse_input(tip.x, tip.y, 0, 0, 1), dt)
+}
+
+test "a U joining a loaded delivery belt keeps its route to the Core" {
+    provide { GpuHost } {
+        for receiver in [sim.BuildKind.Core, sim.BuildKind.Smelter, sim.BuildKind.Splitter, sim.BuildKind.RollerTrough] {
+            let w = sim.World.new_zone1_empty()
+            let ui = UiState.new_default()
+            ui.cam = Camera25D { x: -580.0, y: 780.0, zoom: 0.78 }
+            // Deliver directly to the Core at (4,15), or via one intermediate receiver.
+            let x = if receiver is .Core { 5u64 } else { 6u64 }
+            if !(receiver is .Core) { assert(w.place(5u64, 15u64, receiver, .West)) }
+            assert(w.place(x, 15u64, .RollerTrough, .West))
+            set_belt_progress(mut w, x, 15u64, 72u64)
+            let before = w.cell(x, 15u64)
+            drag_belts(mut w, mut ui, [x, x + 1u64, x + 1u64, x], [16u64, 16u64, 15u64, 15u64])
+            assert(w.cell(x, 15u64) == before)
+            assert(is_belt_corner(w, x + 1u64, 16u64, .North))
+            assert(is_belt_corner(w, x + 1u64, 15u64, .West))
+            set_belt_progress(mut w, x, 16u64, 0u64)
+            for _ in 0..(4u64 * sim.TILE_UNITS / sim.T1_BELT_SPEED + sim.SMELTER_PERIOD_TICKS) { w.step_tick() }
+            assert(w.total_items_delivered == 2u64)
+        }
+    }
+}
+
+test "a U can still turn an opposing loaded endpoint into its last corner" {
+    provide { GpuHost } {
+        let w = sim.World.new_zone1_empty()
+        let ui = UiState.new_default()
+        ui.cam = Camera25D { x: -580.0, y: 780.0, zoom: 0.78 }
+        assert(w.place(5u64, 15u64, .RollerTrough, .East))
+        set_belt_progress(mut w, 5u64, 15u64, 72u64)
+        drag_belts(mut w, mut ui, [5u64, 6u64, 6u64, 5u64], [16u64, 16u64, 15u64, 15u64])
+        let end = w.cell(5u64, 15u64)
+        assert(end.dir == .South && end.item is .IronOre && end.progress == 72u64)
+        assert(is_belt_corner(w, 5u64, 15u64, end.dir))
+        for _ in 0..(sim.TILE_UNITS / sim.T1_BELT_SPEED) { w.step_tick() }
+        assert(w.cell(5u64, 16u64).item is .IronOre)
+    }
+}
+
+test "retracing an open line before release keeps the original direction" {
+    provide { GpuHost } {
+        let w = sim.World.new_zone1_empty()
+        let ui = UiState.new_default()
+        ui.cam = Camera25D { x: 146.0, y: 912.0, zoom: 0.99 }
+        drag_belts(mut w, mut ui, [15u64, 16u64, 17u64, 16u64, 15u64], [15u64, 15u64, 15u64, 15u64, 15u64])
+        for x in 15u64..=17u64 {
+            let c = w.cell(x, 15u64)
+            assert(c.build is .RollerTrough && c.dir == .East)
+        }
+    }
+}
+
+test "a fresh westward drag reverses the whole eastbound line with its cargo" {
+    provide { GpuHost } {
+        let w = sim.World.new_zone1_empty()
+        let ui = UiState.new_default()
+        ui.cam = Camera25D { x: 146.0, y: 912.0, zoom: 0.99 }
+        let row = [15u64, 15u64, 15u64]
+        drag_belts(mut w, mut ui, [15u64, 16u64, 17u64], row)
+        for x in 15u64..=17u64 { assert(w.cell(x, 15u64).dir == .East) }
+        set_belt_progress(mut w, 17u64, 15u64, 72u64)
+        let p = surface_screen_center(w, 17u64, 15u64, ui.cam, 1280.0, 720.0)
+        let rotate = qa_mouse_input(p.x, p.y, 0, 0, 0)
+        rotate.rotate_pressed = 1
+        for _ in 0..2u64 { step_ui_interaction(mut w, mut ui, rotate, 1.0 / 60.0) }
+        assert(ui.place_dir == .West)
+        drag_belts(mut w, mut ui, [17u64, 16u64, 15u64], row)
+        for x in 15u64..=17u64 { assert(w.cell(x, 15u64).dir == .West) }
+        let start = w.cell(17u64, 15u64)
+        assert(start.item is .IronOre && start.progress == 72u64)
+        for _ in 0..(2u64 * sim.TILE_UNITS / sim.T1_BELT_SPEED) { w.step_tick() }
+        assert(w.cell(15u64, 15u64).item is .IronOre)
+    }
+}
+
 test "dragging onto the Core turns the last belt and delivers ore without replacing the Core" {
     provide { GpuHost } {
         let w = sim.World.new_zone1_empty()
