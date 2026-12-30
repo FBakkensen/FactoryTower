@@ -22,7 +22,6 @@ pub const TEX_ORE_VEIN: i32 = 18
 pub const TEX_BOLT_ICON: i32 = 19
 pub const TEX_GROUND_TILE: i32 = 21
 pub const TEX_SPLITTER_SOUTH: i32 = 22
-
 pub const BLEND_ALPHA: i32 = 0
 pub const BLEND_ADDITIVE: i32 = 1
 
@@ -91,6 +90,8 @@ pub extern service GpuHost {
     fn poll_input(mut out: FtInput) -> i32 = "ft_poll_input"
 
     fn begin_frame(cam_x: f32, cam_y: f32, cam_zoom: f32, time_sec: f32) = "ft_begin_frame"
+
+    fn draw_cliff_terrain(origin_x: f32, origin_y: f32, cols: i32, rows: i32, border: i32) = "ft_draw_cliff_terrain"
 
     fn draw_world_quad(
         tex_id: i32,
@@ -288,6 +289,13 @@ pub fn apply_belt_drag_step(
     mut place_dir: sim.Dir,
 ) -> bool {
     if !sim.in_bounds(world.width, world.height, cur_x, cur_y) { return false }
+    let cx = cur_x.to_u64()
+    let cy = cur_y.to_u64()
+    let cc = world.cell(cx, cy)
+    // A Core can receive cargo even though world.place protects it from replacement.
+    if cc.terrain is .Cliff { return false }
+    if sim.in_bounds(world.width, world.height, prev_x, prev_y) &&
+       !sim.same_transport_level(world.cell(prev_x.to_u64(), prev_y.to_u64()), cc) { return false }
     let changed = false
 
     match sim_drag_dir(prev_x, prev_y, cur_x, cur_y) {
@@ -302,9 +310,6 @@ pub fn apply_belt_drag_step(
                     changed = true
                 }
             }
-            let cx = cur_x.to_u64()
-            let cy = cur_y.to_u64()
-            let cc = world.cell(cx, cy)
             if !((cc.build is .RollerTrough) && cc.dir == turn_dir) {
                 if world.place(cx, cy, .RollerTrough, turn_dir) {
                     changed = true
@@ -313,9 +318,6 @@ pub fn apply_belt_drag_step(
         }
         .None => {
             if cur_x != prev_x || cur_y != prev_y {
-                let cx = cur_x.to_u64()
-                let cy = cur_y.to_u64()
-                let cc = world.cell(cx, cy)
                 if !((cc.build is .RollerTrough) && cc.dir == place_dir) {
                     if world.place(cx, cy, .RollerTrough, place_dir) {
                         changed = true
@@ -385,7 +387,6 @@ pub fn dock_hit_slot(mx: f32, my: f32, vw: f32, vh: f32) -> Option<i32> {
     .None
 }
 
-@derive(Copy)
 pub struct UiState {
     pub cam: Camera25D,
     pub tool: sim.BuildKind = .RollerTrough,
@@ -395,6 +396,7 @@ pub struct UiState {
     pub drag_has_prev: bool = false,
     pub drag_prev_x: i64 = 0,
     pub drag_prev_y: i64 = 0,
+    pub remove_origin: Option<TilePos> = .None,
     pub hover_active: bool = false,
     pub hover_gx: u64 = 0u64,
     pub hover_gy: u64 = 0u64,
@@ -453,7 +455,13 @@ pub fn step_ui_interaction(
     // Smooth camera pan & cursor-centered zoom
     ui.cam.apply_controls(inp, dt)
 
-    // Exact closed-form screen_to_tile hover pick
+    if inp.mouse_left_down == 0 || inp.mouse_left_released != 0 || inp.mouse_left_pressed != 0 {
+        ui.drag_has_prev = false
+    }
+    if inp.mouse_right_down == 0 || inp.mouse_right_pressed != 0 {
+        ui.remove_origin = .None
+    }
+    let dragging = ui.drag_has_prev && ui.tool is .RollerTrough
     let tp = screen_to_tile(inp.mouse_x, inp.mouse_y, ui.cam, vw, vh)
     let hover_active = !over_dock && sim.in_bounds(world.width, world.height, tp.x, tp.y)
     let hover_ux = if hover_active { tp.x.to_u64() } else { 0u64 }
@@ -462,41 +470,33 @@ pub fn step_ui_interaction(
     ui.hover_gx = hover_ux
     ui.hover_gy = hover_uy
 
-    if inp.mouse_left_down == 0 || inp.mouse_left_released != 0 {
-        ui.drag_has_prev = false
+    // A cliff is a real hover target, but never a drag anchor or a turn.
+    if hover_active && world.cell(hover_ux, hover_uy).terrain is .Cliff { return }
+    // A fast drag can skip the ring. Don't offer a green ghost on the other level.
+    if hover_active && dragging &&
+       !sim.same_transport_level(world.cell(ui.drag_prev_x.to_u64(), ui.drag_prev_y.to_u64()), world.cell(hover_ux, hover_uy)) {
+        ui.hover_active = false
+        return
     }
 
     // Build & Remove interaction (with smart auto-turning belt drag-routing!)
     if hover_active {
         if ui.tool is .RollerTrough {
-            if inp.mouse_left_pressed != 0 {
-                let cur = world.cell(hover_ux, hover_uy)
-                let already_same = (cur.build is .RollerTrough) && cur.dir == ui.place_dir
-                if !already_same && world.place(hover_ux, hover_uy, .RollerTrough, ui.place_dir) {
-                    GpuHost.audio_sfx(SFX_PLACE)
-                }
-                ui.drag_has_prev = true
-                ui.drag_prev_x = tp.x
-                ui.drag_prev_y = tp.y
-            } else if inp.mouse_left_down != 0 {
-                if ui.drag_has_prev {
-                    if tp.x != ui.drag_prev_x || tp.y != ui.drag_prev_y {
-                        if apply_belt_drag_step(mut world, ui.drag_prev_x, ui.drag_prev_y, tp.x, tp.y, mut ui.place_dir) {
-                            GpuHost.audio_sfx(SFX_PLACE)
-                        }
-                        ui.drag_prev_x = tp.x
-                        ui.drag_prev_y = tp.y
-                    }
-                } else {
+            if inp.mouse_left_pressed != 0 || inp.mouse_left_down != 0 {
+                if !ui.drag_has_prev {
                     let cur = world.cell(hover_ux, hover_uy)
                     let already_same = (cur.build is .RollerTrough) && cur.dir == ui.place_dir
                     if !already_same && world.place(hover_ux, hover_uy, .RollerTrough, ui.place_dir) {
                         GpuHost.audio_sfx(SFX_PLACE)
                     }
-                    ui.drag_has_prev = true
-                    ui.drag_prev_x = tp.x
-                    ui.drag_prev_y = tp.y
+                } else if tp.x != ui.drag_prev_x || tp.y != ui.drag_prev_y {
+                    if apply_belt_drag_step(mut world, ui.drag_prev_x, ui.drag_prev_y, tp.x, tp.y, mut ui.place_dir) {
+                        GpuHost.audio_sfx(SFX_PLACE)
+                    }
                 }
+                ui.drag_has_prev = true
+                ui.drag_prev_x = tp.x
+                ui.drag_prev_y = tp.y
             }
         } else {
             let drag_wall = (ui.tool is .Wall) && inp.mouse_left_down != 0
@@ -511,6 +511,14 @@ pub fn step_ui_interaction(
 
         // Right-click / Right-drag or X removes smoothly
         if inp.mouse_right_down != 0 || inp.mouse_right_pressed != 0 || inp.remove_pressed != 0 {
+            // Keep a continuous erase stroke on its starting level.
+            if inp.mouse_right_down != 0 {
+                if ui.remove_origin is .Some(origin) {
+                    if !sim.same_transport_level(world.cell(origin.x.to_u64(), origin.y.to_u64()), world.cell(hover_ux, hover_uy)) { return }
+                } else {
+                    ui.remove_origin = .Some(tp)
+                }
+            }
             if world.remove(hover_ux, hover_uy) {
                 GpuHost.audio_sfx(SFX_REMOVE)
             }
@@ -525,6 +533,7 @@ pub fn step_ui_interaction(
 priv fn cell_outputs_to(w: sim.World, nx: i64, ny: i64, tx: i64, ty: i64) -> Option<sim.Dir> {
     if !sim.in_bounds(w.width, w.height, nx, ny) { return .None }
     let c = w.cell(nx.to_u64(), ny.to_u64())
+    if !sim.same_transport_level(c, w.cell(tx.to_u64(), ty.to_u64())) { return .None }
     match c.build {
         .RollerTrough | .Miner | .Smelter => {
             if nx + c.dir.dx() == tx && ny + c.dir.dy() == ty {
@@ -607,6 +616,8 @@ pub fn belt_item_world_pos(w: sim.World, x: u64, y: u64) -> Vec2 {
 
 /// Computes heat in `[0.0, 1.0]` for an Iron Plate based on upstream distance from a Smelter chute.
 priv fn plate_heat(w: sim.World, x: u64, y: u64, dir: sim.Dir, progress_t: f32) -> f32 {
+    // Smelters cannot feed the raised deck.
+    if w.cell(x, y).terrain is .Plateau { return 0.0 }
     let xi = x.to_i64()
     let yi = y.to_i64()
     // Check 1 tile upstream along opposite of dir (or all 4 neighbors for immediate chute discharge)
@@ -816,6 +827,135 @@ pub struct WorldHover {
 // Full 2.5D Isometric World Render (Painter's Order + Additive Glows)
 // =========================================================================
 
+// The procedural diamond's stroke is centered at 92% of the texture radius.
+// Scale that stroke to the tile vertices used by screen_to_tile.
+priv fn draw_tile_frame(p: Vec2, r: f32, g: f32, b: f32, a: f32) needs { GpuHost } {
+    draw_world_sprite(TEX_ISO_DIAMOND, BLEND_ALPHA, p.x, p.y,
+                      2.0 * HALF_W / 0.92, 2.0 * HALF_H / 0.92, 0, r, g, b, a)
+}
+
+priv fn draw_blocked_tile(p: Vec2) needs { GpuHost } {
+    draw_tile_frame(p, 1.0, 0.22, 0.16, 1.0)
+    for angle in [dir_to_iso_angle(.East), dir_to_iso_angle(.North)] {
+        GpuHost.draw_world_quad(TEX_WHITE, BLEND_ALPHA, p.x, p.y, 26.0, 3.0,
+                                0.0, 0.0, 1.0, 1.0, angle, 0, 1.0, 0.28, 0.20, 0.96)
+    }
+}
+
+priv fn show_plateau_grid(hv: WorldHover, stamp: sim.PlateauStamp) -> bool {
+    // Include the first ground tile outside the unbuildable ring.
+    hv.active && hv.show_ghost && hv.tool is .RollerTrough &&
+    hv.gx + 1u64 >= stamp.x - stamp.border && hv.gx <= stamp.x + stamp.width + stamp.border &&
+    hv.gy + 1u64 >= stamp.y - stamp.border && hv.gy <= stamp.y + stamp.height + stamp.border
+}
+
+priv fn draw_plateau_grid(w: sim.World, stamp: sim.PlateauStamp) needs { GpuHost } {
+    for y in (stamp.y - stamp.border)..(stamp.y + stamp.height + stamp.border) {
+        for x in (stamp.x - stamp.border)..(stamp.x + stamp.width + stamp.border) {
+            let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
+            let c = w.cell(x, y)
+            if c.terrain is .Cliff {
+                draw_tile_frame(p, 1.0, 0.47, 0.31, 0.32)
+            } else {
+                draw_tile_frame(p, 0.66, 0.98, 1.0, if c.build is .Empty { 0.53 } else { 0.18 })
+            }
+        }
+    }
+
+    // Trace the four shared edges between the playable top and the rock.
+    let x = stamp.x.to_f32()
+    let y = stamp.y.to_f32()
+    let cols = stamp.width.to_f32()
+    let rows = stamp.height.to_f32()
+    let edge = std.f32.sqrt(HALF_W * HALF_W + HALF_H * HALF_H)
+    for side in [0.0f32, 1.0] {
+        let a = tile_to_world(x + cols * 0.5, y + rows * side)
+        let b = tile_to_world(x + cols * side, y + rows * 0.5)
+        GpuHost.draw_world_quad(TEX_WHITE, BLEND_ALPHA, a.x, a.y, edge * cols, 2.0,
+                                0.0, 0.0, 1.0, 1.0, dir_to_iso_angle(.East), 0, 0.66, 0.98, 1.0, 0.76)
+        GpuHost.draw_world_quad(TEX_WHITE, BLEND_ALPHA, b.x, b.y, edge * rows, 2.0,
+                                0.0, 0.0, 1.0, 1.0, dir_to_iso_angle(.South), 0, 0.66, 0.98, 1.0, 0.76)
+    }
+}
+
+priv fn draw_surface_grid(w: sim.World, hv: WorldHover) needs { GpuHost } {
+    if !hv.active || hv.gx >= w.width || hv.gy >= w.height { return }
+    let hc = w.cell(hv.gx, hv.gy)
+    if hv.show_ghost && !(hc.terrain is .Plateau && hv.tool is .RollerTrough) {
+        let hxi = hv.gx.to_i64()
+        let hyi = hv.gy.to_i64()
+        let dy: i64 = -2
+        while dy <= 2 {
+            let dx: i64 = -2
+            while dx <= 2 {
+                let gx = hxi + dx
+                let gy = hyi + dy
+                if sim.in_bounds(w.width, w.height, gx, gy) {
+                    let dist = (if dx < 0 { -dx } else { dx }) + (if dy < 0 { -dy } else { dy })
+                    if dist > 0 && dist <= 2 {
+                        let c = w.cell(gx.to_u64(), gy.to_u64())
+                        if sim.same_transport_level(c, hc) {
+                            let p = tile_to_world(gx.to_f32() + 0.5, gy.to_f32() + 0.5)
+                            let ga: f32 = if dist == 1 { 0.18 } else { 0.08 }
+                            draw_tile_frame(p, 0.85, 0.90, 0.95, ga)
+                        }
+                    }
+                }
+                dx += 1
+            }
+            dy += 1
+        }
+    }
+
+    if !(hc.build is .Empty) {
+        let hp = tile_to_world(hv.gx.to_f32() + 0.5, hv.gy.to_f32() + 0.5)
+        let sc: f32 = if hc.build is .Core { 2.7 } else if hc.build is .Smelter || hc.build is .Miner { 2.05 } else { 1.08 }
+        draw_world_sprite(TEX_ISO_DIAMOND, BLEND_ALPHA, hp.x, hp.y, 112.0 * sc, 60.0 * sc, 0, 0.98, 0.74, 0.24, 0.72)
+    }
+}
+
+priv fn draw_belt_shadow(p: Vec2) needs { GpuHost } {
+    draw_world_sprite(TEX_SHADOW, BLEND_ALPHA, p.x + 4.0, p.y + 13.0, 124.0, 66.0, 0, 1.0, 1.0, 1.0, 0.48)
+}
+
+priv fn draw_transport(w: sim.World, x: u64, y: u64, c: sim.Cell) needs { GpuHost } {
+    if c.build is .RollerTrough || c.build is .Splitter {
+        let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
+        let corner = (c.build is .RollerTrough) && !c.is_bridge && is_belt_corner(w, x, y, c.dir)
+        draw_building_sprite(c.build, c.dir, c.is_bridge, corner, p.x, p.y, 1.0, 1.0, 1.0, 1.0)
+    }
+}
+
+priv fn draw_cargo(w: sim.World, x: u64, y: u64, c: sim.Cell) needs { GpuHost } {
+    if !(c.build is .RollerTrough || c.build is .Splitter) { return }
+    if c.item is .None { return }
+
+    let t = clamp_f32(c.progress.to_f32() / sim.TILE_UNITS.to_f32(), 0.0, 1.0)
+    let pos = belt_item_world_pos(w, x, y)
+
+    match c.item {
+        .IronOre => {
+            draw_world_sprite(TEX_ITEM_ORE, BLEND_ALPHA, pos.x, pos.y, 34.0, 34.0, 0, 1.0, 1.0, 1.0, 1.0)
+        }
+        .Coal => {
+            draw_world_sprite(TEX_ITEM_COAL, BLEND_ALPHA, pos.x, pos.y, 32.0, 32.0, 0, 1.0, 1.0, 1.0, 1.0)
+        }
+        .IronPlate => {
+            let heat = plate_heat(w, x, y, c.dir, t)
+            if heat > 0.05 {
+                // Subtle additive warm molten glow around freshly discharged hot plates!
+                draw_world_sprite(TEX_GLOW, BLEND_ADDITIVE, pos.x, pos.y + 2.0, 64.0, 44.0, 0, 1.0, 0.44, 0.08, heat * 0.74)
+            }
+            // Smoothly cools from molten amber-orange -> bright gleaming metallic silver!
+            let pr = 1.0
+            let pg = 1.0 - heat * 0.46
+            let pb = 1.0 - heat * 0.78
+            draw_world_sprite(TEX_ITEM_PLATE, BLEND_ALPHA, pos.x, pos.y, 36.0, 36.0, 0, pr, pg, pb, 1.0)
+        }
+        .None => {}
+    }
+}
+
 pub fn submit_world_25d(
     w: sim.World,
     time_sec: f32,
@@ -869,42 +1009,12 @@ pub fn submit_world_25d(
         }
     }
 
-    // 3. Subtle Hover-Proximity Isometric Grid Diamonds (ultra-clean default, precise when building!)
-    if hover_active && hover_gx < w.width && hover_gy < w.height && show_ghost {
-        let hxi = hover_gx.to_i64()
-        let hyi = hover_gy.to_i64()
-        let dy: i64 = -2
-        while dy <= 2 {
-            let dx: i64 = -2
-            while dx <= 2 {
-                let gx = hxi + dx
-                let gy = hyi + dy
-                if sim.in_bounds(w.width, w.height, gx, gy) {
-                    let dist = (if dx < 0 { -dx } else { dx }) + (if dy < 0 { -dy } else { dy })
-                    if dist > 0 && dist <= 2 {
-                        let c = w.cell(gx.to_u64(), gy.to_u64())
-                        if !(c.terrain is .Cliff) {
-                            let p = tile_to_world(gx.to_f32() + 0.5, gy.to_f32() + 0.5)
-                            let ga: f32 = if dist == 1 { 0.18 } else { 0.08 }
-                            draw_world_sprite(TEX_ISO_DIAMOND, BLEND_ALPHA, p.x, p.y, 112.0, 60.0, 0, 0.85, 0.90, 0.95, ga)
-                        }
-                    }
-                }
-                dx += 1
-            }
-            dy += 1
-        }
+    // 3. The rock, placement grid, shadows and belts all share one projection.
+    for stamp in w.plateaus {
+        let origin = tile_to_world(stamp.x.to_f32(), stamp.y.to_f32())
+        GpuHost.draw_cliff_terrain(origin.x, origin.y, stamp.width.to_i32(), stamp.height.to_i32(), stamp.border.to_i32())
     }
-
-    // 3b. Ground Selection Diamond under inspected building (cleanly underneath building sprite!)
-    if hover_active && hover_gx < w.width && hover_gy < w.height {
-        let hc = w.cell(hover_gx, hover_gy)
-        if !(hc.build is .Empty) {
-            let hp = tile_to_world(hover_gx.to_f32() + 0.5, hover_gy.to_f32() + 0.5)
-            let sc: f32 = if hc.build is .Core { 2.7 } else if hc.build is .Smelter || hc.build is .Miner { 2.05 } else { 1.08 }
-            draw_world_sprite(TEX_ISO_DIAMOND, BLEND_ALPHA, hp.x, hp.y, 112.0 * sc, 60.0 * sc, 0, 0.98, 0.74, 0.24, 0.72)
-        }
-    }
+    draw_surface_grid(w, hv)
 
     // 4. Two-Layer Grounding Contact AO & Directional Cast Shadows under all buildings/belts
     for y in 0..w.height {
@@ -931,7 +1041,7 @@ pub fn submit_world_25d(
                 }
                 .RollerTrough | .Splitter => {
                     if !c.is_bridge {
-                        draw_world_sprite(TEX_SHADOW, BLEND_ALPHA, p.x + 4.0, p.y + 13.0, 124.0, 66.0, 0, 1.0, 1.0, 1.0, 0.48)
+                        draw_belt_shadow(p)
                     }
                 }
                 .Empty => {}
@@ -976,11 +1086,7 @@ pub fn submit_world_25d(
             for x in x_start..x_end {
                 let y = depth - x
                 let c = w.cell(x, y)
-                if c.build is .RollerTrough || c.build is .Splitter {
-                    let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
-                    let corner = (c.build is .RollerTrough) && !c.is_bridge && is_belt_corner(w, x, y, c.dir)
-                    draw_building_sprite(c.build, c.dir, c.is_bridge, corner, p.x, p.y, 1.0, 1.0, 1.0, 1.0)
-                }
+                draw_transport(w, x, y, c)
             }
         }
 
@@ -992,33 +1098,7 @@ pub fn submit_world_25d(
             for x in ix_start..ix_end {
                 let y = item_depth - x
                 let c = w.cell(x, y)
-                if !(c.build is .RollerTrough || c.build is .Splitter) { continue }
-                if c.item is .None { continue }
-
-                let t = clamp_f32(c.progress.to_f32() / sim.TILE_UNITS.to_f32(), 0.0, 1.0)
-                let pos = belt_item_world_pos(w, x, y)
-
-                match c.item {
-                    .IronOre => {
-                        draw_world_sprite(TEX_ITEM_ORE, BLEND_ALPHA, pos.x, pos.y, 34.0, 34.0, 0, 1.0, 1.0, 1.0, 1.0)
-                    }
-                    .Coal => {
-                        draw_world_sprite(TEX_ITEM_COAL, BLEND_ALPHA, pos.x, pos.y, 32.0, 32.0, 0, 1.0, 1.0, 1.0, 1.0)
-                    }
-                    .IronPlate => {
-                        let heat = plate_heat(w, x, y, c.dir, t)
-                        if heat > 0.05 {
-                            // Subtle additive warm molten glow around freshly discharged hot plates!
-                            draw_world_sprite(TEX_GLOW, BLEND_ADDITIVE, pos.x, pos.y + 2.0, 64.0, 44.0, 0, 1.0, 0.44, 0.08, heat * 0.74)
-                        }
-                        // Smoothly cools from molten amber-orange -> bright gleaming metallic silver!
-                        let pr = 1.0
-                        let pg = 1.0 - heat * 0.46
-                        let pb = 1.0 - heat * 0.78
-                        draw_world_sprite(TEX_ITEM_PLATE, BLEND_ALPHA, pos.x, pos.y, 36.0, 36.0, 0, pr, pg, pb, 1.0)
-                    }
-                    .None => {}
-                }
+                draw_cargo(w, x, y, c)
             }
         }
 
@@ -1070,6 +1150,11 @@ pub fn submit_world_25d(
         }
     }
 
+    // Keep the last free tile readable even behind a row of conveyors.
+    for stamp in w.plateaus {
+        if show_plateau_grid(hv, stamp) { draw_plateau_grid(w, stamp) }
+    }
+
     // 8. Real Translucent Sprite Placement Ghost + Glowing I/O Chevrons (empty/buildable hover)
     if hover_active && hover_gx < w.width && hover_gy < w.height {
         let hc = w.cell(hover_gx, hover_gy)
@@ -1077,12 +1162,16 @@ pub fn submit_world_25d(
         let inspecting = !(hc.build is .Empty)
 
         if !inspecting && show_ghost {
+            if hc.terrain is .Cliff {
+                draw_blocked_tile(hp)
+                return
+            }
             let valid = w.can_place(hover_gx, hover_gy, tool)
             let gr: f32 = if valid { 0.42 } else { 1.00 }
             let gg: f32 = if valid { 1.00 } else { 0.34 }
             let gb: f32 = if valid { 0.62 } else { 0.30 }
 
-            draw_world_sprite(TEX_ISO_DIAMOND, BLEND_ALPHA, hp.x, hp.y, 114.0, 62.0, 0, gr, gg, gb, 0.82)
+            draw_tile_frame(hp, gr, gg, gb, 0.82)
             let is_br = (tool is .RollerTrough) && (hc.terrain is .River)
             draw_building_sprite(tool, place_dir, is_br, false, hp.x, hp.y, gr, gg, gb, 0.62)
 
@@ -1604,7 +1693,8 @@ pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
 
             // Subtle amber/status leader line connecting popup to hovered building
             let b_wp = tile_to_world(hs.hover_gx.to_f32() + 0.5, hs.hover_gy.to_f32() + 0.5)
-            let b_sp = world_to_screen(b_wp.x, b_wp.y - 44.0, hs.cam, vw, vh)
+            let anchor: f32 = if hc.build is .RollerTrough { 10.0 } else { 44.0 }
+            let b_sp = world_to_screen(b_wp.x, b_wp.y - anchor, hs.cam, vw, vh)
             if b_sp.x > 40.0 && b_sp.x < px - 12.0 && b_sp.y > 40.0 && b_sp.y < vh - 96.0 {
                 let knee_x = px - 20.0
                 let knee_y = py + 42.0

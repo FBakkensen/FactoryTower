@@ -78,7 +78,7 @@ Before presenting ANY playable build or engine change to the user:
 | `workspace.blood` | Blood workspace manifest (`members: ["sim", "app"]`) |
 | `sim/` | Pure deterministic 60 TPS simulation (`caps: []`), Base-12/60 rates, `TILE_UNITS = 240`, integer power math, tests (`world_tests.blood`) |
 | `app/` | Native Vulkan 2.5D isometric sprite engine (`gpu25d.c/h`, `audio3d.c/h`, `engine.blood`, `main.blood`, `engine_tests.blood`) + `--qa` harness |
-| `assets/sprites/` | Custom RGBA sprites (`core.png`, `smelter.png`, `miner.png`, `wall.png`, `bridge.png`, `belt_apron.png`, `belt_turn.png`, `splitter.png`) and terrain backdrop (`terrain_zone1.jpg`) |
+| `assets/sprites/` | Eight starter sprites (`core.png`, `smelter.png`, `miner.png`, `wall.png`, `bridge.png`, `belt_apron.png`, `belt_turn.png`, `splitter.png`), quarry ledge (`cliff.png`, `cliff_join.png`) and terrain backdrop (`terrain_zone1.jpg`) |
 | `scripts/qa_verify.sh` | One-command check/lint/test/build/headless-QA/contact-sheet/MP4 gate |
 | `docs/` | Living design spec, decision log (`decisions.md`), current status (`STATUS.md`), and engineering research |
 | `design/` | Approved concept art, raw custom asset sources, interactive design diagrams, renders, and QA contact sheets/video |
@@ -87,4 +87,4 @@ Before presenting ANY playable build or engine change to the user:
 ---
 
 ## 5. Exact Where-We-Are & Next Up
-The [opening quarry and HUD](docs/visual-direction.md#opening-scene-review) are approved. Visual QA confirmed the splitter, chimney smoke and build dock fixes. The [4×2 cliff study](design/assets/terrain-study/README.md) has visual approval only. The mirrored join is temporary and the cliff is still outside the playable quarry. See [current status](docs/STATUS.md) for the next step.
+The [opening quarry and HUD](docs/visual-direction.md#opening-scene-review) are approved. Visual QA confirmed the splitter, chimney smoke and build dock fixes. The [4×2 cliff study](design/assets/terrain-study/README.md) has visual approval only. In the earlier demo, the user placed belts at the base and confirmed the sides block placement. The [one-tile cliff border and belt placement](docs/STATUS.md#ordered-roadmap) await in-game review.

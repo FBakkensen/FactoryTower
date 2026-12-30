@@ -54,5 +54,7 @@ blood build --dev app.main -o factorytower
 | **`R`** (or Dock `Dir` slot) | Rotate placement direction |
 | **`Space`** · **`M`** · **`Esc`** | Pause · Mute audio · Quit |
 
-## Next Up
-The [4×2 cliff study](design/assets/terrain-study/README.md) is approved for its look. The [next step](docs/STATUS.md#ordered-roadmap) is to refine the temporary join. The playable quarry still uses the painted backdrop.
+## Try the quarry ledge
+The ledge above the smelters [awaits in-game review](docs/STATUS.md#ordered-roadmap). Press **`1`** and drag a belt along the flat 4×2 top. Only belts fit there. Release and move the pointer one tile past the edge. The preview should show that the cliff blocks placement all the way around, including the corners.
+
+Start a separate belt on the ground just beyond the cliff. Items cannot move between levels. Right-click a belt to remove it. Terrain elsewhere still uses the painted backdrop.

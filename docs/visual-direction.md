@@ -39,6 +39,7 @@ To avoid looking like a Factorio copy (both for strong original identity and cle
 
 - **Rendering pipeline (D-020).** The native Vulkan engine (`wgpu-native` + `SDL3`) composites custom straight-alpha RGBA PNG sprites over Alpine-Canyon terrain. The engine adds directional cast shadows, molten-orange and cyan light spill, rising smoke and FreeType HUD text.
 - **Logical Grid:** Strict **90° orthogonal tile grid** (`x, y, elevation`) projected at a locked crisp 2.5D isometric camera angle so factory alignment, mirroring, exact ratio layouts, and late-game blueprinting feel fast and snappy.
+- **Plateau edges.** Reserve a fixed width in whole tiles for the blocked cliff border, including corners. The Zone 1 ledge uses one tile. Use the same projected tiles for the rock faces, grid, cursor and placement preview. Moving or resizing the plateau should keep every usable tile visible and selectable without special offsets.
 - **Visual scale.** Keep apron conveyors, turns, splitters and walls low beside the wider miner and tall blast smelters. The design targets are `1×1` for logistics and walls, `2×2` for miners, blast smelters, assemblers and turrets, and `3×3` for the Central Core.
 - **Automatic bridges.** Dragging an apron conveyor across a river places steel truss bridge tiles.
 - **Zoom Readability (`Scale 1 → Scale 3`):**
@@ -58,11 +59,12 @@ The main agent only coordinates with the user, directs the work and verifies the
 
 The user approved the [opening quarry](../design/renders/quarry.png) at 1280×720 for its visual direction, scale, live belt art and HUD styling. Visual QA confirmed that all four splitter previews and placed splitters show both outputs, smoke starts at the chimney mouths even on mirrored smelters and the build dock clears the entire outgoing belt.
 
-Use the [two-smelter study](../design/renders/compare-B-25d-sprites.png) and [eight-sprite kit](../design/assets/starter-kit-review.html) as references for material and lighting. Keep these details readable at gameplay zoom as the [visually approved cliff study](../design/assets/terrain-study/README.md) moves into the playable quarry.
+Use the [two-smelter study](../design/renders/compare-B-25d-sprites.png) and [eight-sprite kit](../design/assets/starter-kit-review.html) as references for material and lighting. Keep these details readable at gameplay zoom.
 
 - Follow the ore from the [quarry miner](../design/assets/quarry-crusher.png) through the splitter to both furnaces. The hopper, toothed drums and discharge chute should distinguish the miner from the twin-stack smelters even at normal zoom.
 - Look for a flush circular deck at a [90° turn](../design/assets/quarry-turn.png) and a brass Y on the [dual splitter](../design/assets/quarry-splitter.png). Both should sit level with the straight apron. Check that ore remains visible across the joints when moving and backed up.
 - Keep the working line on dry ground, with cliff faces and a turquoise river visible in the opening view. Check contact shadows and belt connections in motion.
+- **Zone 1 ledge review pending.** Compare the rock and lighting with the [visually approved cliff study](../design/assets/terrain-study/README.md). Check that the preview changes from valid to blocked exactly where the 4×2 top meets the rock face. The [two belt runs](STATUS.md#ordered-roadmap) should sit flush on the top and the ground below, with one tile of rock visible between them.
 - Use dark translucent panels with restrained amber accents. Hover over the miner and a smelter, place a building and trigger an overload. The cycle, status text and selected tool should stay legible without hiding the flow of items.
 
 ## HUD Philosophy (Ultra-Clean Default)

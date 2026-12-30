@@ -73,6 +73,151 @@ test "auto-bridge allowed on river while buildings are rejected on river and cli
     assert !w.can_place(10u64, 1u64, .RollerTrough)
 }
 
+test "demo quarry has eight belt-only tiles and sixteen blocked sides and corners" {
+    let w = World.new_zone1_demo()
+    assert w.plateaus.len() == 1u64
+    let quarry = w.plateaus[0]
+    assert quarry.x == 12u64 && quarry.y == 3u64
+    assert quarry.width == 4u64 && quarry.height == 2u64 && quarry.border == 1u64
+    let tools: Vec<BuildKind> = [.Empty, .Core, .Miner, .Smelter, .RollerTrough, .Splitter, .Wall]
+    for y in 2u64..=5u64 {
+        for x in 11u64..=16u64 {
+            let c = w.cell(x, y)
+            assert c.elevation == 2u8
+            assert c.build is .Empty
+            if x == 11u64 || x == 16u64 || y == 2u64 || y == 5u64 {
+                assert c.terrain is .Cliff
+                for kind in tools {
+                    assert !w.can_place(x, y, kind)
+                    assert !w.place(x, y, kind, .North)
+                }
+                assert !w.remove(x, y)
+                assert !same_transport_level(c, w.cell(10u64, 4u64))
+                assert !same_transport_level(w.cell(12u64, 4u64), c)
+            } else {
+                assert c.terrain is .Plateau
+                assert w.place(x, y, .RollerTrough, .East)
+                assert !w.cell(x, y).is_bridge
+                assert !w.can_place(x, y, .Core)
+                assert !w.can_place(x, y, .Miner)
+                assert !w.can_place(x, y, .Splitter)
+                assert !w.can_place(x, y, .Wall)
+                assert !w.place(x, y, .Smelter, .East)
+                assert w.remove(x, y)
+            }
+            assert w.cell(x, y) == c
+        }
+    }
+}
+
+test "quarry preserves the empty map and leaves the first ground tiles beyond the rim buildable" {
+    let w = World.new_zone1_demo()
+    let empty = World.new_zone1_empty()
+    for y in 1u64..=6u64 {
+        for x in 10u64..=17u64 {
+            if y < 4u64 {
+                assert empty.cell(x, y).terrain is .Cliff
+            } else {
+                assert empty.cell(x, y).terrain is .Ground
+            }
+            if x > 10u64 && x < 17u64 && y > 1u64 && y < 6u64 { continue }
+            assert w.cell(x, y) == empty.cell(x, y)
+            if y < 4u64 { continue }
+            assert w.place(x, y, .RollerTrough, .East)
+            assert w.remove(x, y)
+            assert w.place(x, y, .Smelter, .East)
+        }
+    }
+}
+
+test "plateau stamp surrounds a narrow top at another position with the requested border" {
+    let w = World.new_zone1_empty()
+    let original = World.new_zone1_empty()
+    assert w.plateaus.is_empty()
+    assert stamp_plateau(mut w, 20u64, 14u64, 1u64, 3u64, 2u64)
+    // Sharing just the corner (18, 12) of the existing rim must reject the entire stamp.
+    assert !stamp_plateau(mut w, 17u64, 11u64, 1u64, 1u64, 1u64)
+    assert !stamp_plateau(mut w, 20u64, 14u64, 1u64, 3u64, 2u64)
+    assert !stamp_plateau(mut w, 3u64, 14u64, 1u64, 1u64, 1u64) // Starter Core in rim
+    assert !stamp_plateau(mut w, 0u64, 14u64, 1u64, 1u64, 1u64)
+    assert !stamp_plateau(mut w, 20u64, 25u64, std.u64.MAX, 1u64, 1u64)
+    assert w.plateaus.len() == 1u64
+    let p = w.plateaus[0]
+    assert p.x == 20u64 && p.y == 14u64
+    assert p.width == 1u64 && p.height == 3u64 && p.border == 2u64
+    for y in 0..w.height {
+        for x in 0..w.width {
+            if x == 20u64 && y >= 14u64 && y <= 16u64 {
+                assert w.cell(x, y).terrain is .Plateau
+            } else if x >= 18u64 && x <= 22u64 && y >= 12u64 && y <= 18u64 {
+                assert w.cell(x, y).terrain is .Cliff
+            } else {
+                assert w.cell(x, y) == original.cell(x, y)
+            }
+        }
+    }
+    // Adjacent footprints with no shared cells are independent.
+    assert stamp_plateau(mut w, 24u64, 14u64, 1u64, 1u64, 1u64)
+    assert w.plateaus.len() == 2u64
+    assert w.plateaus[1].x == 24u64
+    assert w.cell(24u64, 14u64).terrain is .Plateau
+}
+
+priv fn seed_ore(mut w: World, x: u64, y: u64) {
+    let c = w.cell(x, y)
+    c.item = .IronOre
+    w.cells[cell_idx(w.width, x, y)] = c
+}
+
+test "ore travels across the plateau but stops at both uphill and downhill edges" {
+    let w = World.new_zone1_demo()
+    assert w.place(10u64, 4u64, .RollerTrough, .East)
+    for x in 12u64..=15u64 { assert w.place(x, 4u64, .RollerTrough, .East) }
+    assert w.place(17u64, 4u64, .RollerTrough, .East)
+    seed_ore(mut w, 10u64, 4u64)
+    seed_ore(mut w, 12u64, 4u64)
+    for _ in 0..(4u64 * TICKS_PER_SEC) { w.step_tick() }
+    assert w.cell(10u64, 4u64).item is .IronOre
+    assert w.cell(10u64, 4u64).progress == TILE_UNITS
+    assert w.cell(12u64, 4u64).item is .None
+    assert w.cell(15u64, 4u64).item is .IronOre
+    assert w.cell(15u64, 4u64).progress == TILE_UNITS
+    assert w.cell(17u64, 4u64).item is .None
+}
+
+test "ground splitter and smelter cannot exchange items across the plateau edge" {
+    let w = World.new_zone1_empty()
+    // Put the levels directly next to each other to test transport independently of the rim.
+    for x in 13u64..=15u64 {
+        w.cells[cell_idx(w.width, x, 5u64)] = Cell { terrain: .Plateau, elevation: 2u8 }
+        assert w.place(x, 5u64, .RollerTrough, .South)
+    }
+    assert w.place(13u64, 6u64, .Splitter, .North)
+    assert w.place(14u64, 6u64, .RollerTrough, .East)
+    assert w.place(15u64, 6u64, .Smelter, .North)
+    seed_ore(mut w, 13u64, 6u64)
+    seed_ore(mut w, 15u64, 5u64)
+    for _ in 0..TICKS_PER_SEC { w.step_tick() }
+    // The splitter falls back to its ground branch. The smelter cannot take ore from above.
+    assert w.cell(13u64, 5u64).item is .None
+    assert w.cell(14u64, 6u64).item is .IronOre
+    assert w.cell(15u64, 5u64).item is .IronOre
+    assert w.cell(15u64, 6u64).in_count == 0u64
+    // Clear the upper belt and let the smelter process the ground branch's ore.
+    assert w.place(15u64, 5u64, .RollerTrough, .East)
+    for _ in 0..(TICKS_PER_SEC + SMELTER_PERIOD_TICKS) { w.step_tick() }
+    assert w.cell(15u64, 6u64).out_item is .IronPlate
+    assert w.cell(15u64, 5u64).item is .None
+}
+
+test "demo river bridge carries ore between banks and into the Core" {
+    let w = World.new_zone1_demo()
+    assert w.place(36u64, 11u64, .Core, .East)
+    seed_ore(mut w, 31u64, 11u64)
+    for _ in 0..(5u64 * TICKS_PER_SEC) { w.step_tick() }
+    assert w.total_items_delivered == 1u64
+}
+
 test "simulation is strictly deterministic across runs" {
     let a = World.new_zone1_demo()
     let b = World.new_zone1_demo()

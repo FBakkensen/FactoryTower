@@ -57,6 +57,156 @@ test "apply_belt_drag_step auto-turns previous belt corner seamlessly" {
     assert(is_belt_corner(w, 16u64, 15u64, .South))
 }
 
+test "dragging onto the Core turns the last belt and delivers ore without replacing the Core" {
+    provide { GpuHost } {
+        let w = sim.World.new_zone1_empty()
+        let ui = UiState.new_default()
+        ui.cam = Camera25D { x: -580.0, y: 780.0, zoom: 0.78 }
+        let dt: f32 = 1.0 / 60.0
+        let start = qa_tile_center(6u64, 14u64, ui.cam, 1280.0, 720.0)
+        let middle = qa_tile_center(5u64, 14u64, ui.cam, 1280.0, 720.0)
+        let corner = qa_tile_center(4u64, 14u64, ui.cam, 1280.0, 720.0)
+        let core = qa_tile_center(4u64, 15u64, ui.cam, 1280.0, 720.0)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(start.x, start.y, 1, 1, 0), dt)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(middle.x, middle.y, 1, 0, 0), dt)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(corner.x, corner.y, 1, 0, 0), dt)
+        assert(w.cell(4u64, 14u64).dir == .West)
+
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(core.x, core.y, 1, 0, 0), dt)
+        assert(w.cell(4u64, 14u64).dir == .South)
+        assert(w.cell(4u64, 15u64).build is .Core)
+        assert(ui.place_dir == .South && ui.drag_has_prev && ui.drag_prev_x == 4 && ui.drag_prev_y == 15)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(core.x, core.y, 0, 0, 1), dt)
+
+        set_belt_progress(mut w, 6u64, 14u64, 0u64)
+        for _ in 0..(3u64 * sim.TILE_UNITS / sim.T1_BELT_SPEED) { w.step_tick() }
+        assert(w.total_items_delivered == 1u64)
+    }
+}
+
+test "placement grid follows each generated plateau and the first tile outside its rim" {
+    let w = sim.World.new_zone1_empty()
+    assert(w.plateaus.is_empty())
+    assert(sim.stamp_plateau(mut w, 20u64, 14u64, 2u64, 3u64, 1u64))
+    let stamp = w.plateaus[0u64]
+    let hv = WorldHover { active: true, show_ghost: true, gx: 20u64, gy: 14u64 }
+    assert(show_plateau_grid(hv, stamp))
+    hv.gx = 19u64
+    hv.gy = 17u64
+    assert(show_plateau_grid(hv, stamp))
+    hv.gx = 18u64
+    hv.gy = 18u64
+    assert(show_plateau_grid(hv, stamp))
+    hv.gx = 17u64
+    assert(!show_plateau_grid(hv, stamp))
+    hv.gx = 23u64
+    assert(show_plateau_grid(hv, stamp))
+    hv.show_ghost = false
+    assert(!show_plateau_grid(hv, stamp))
+    hv.show_ghost = true
+    hv.active = false
+    assert(!show_plateau_grid(hv, stamp))
+    hv.active = true
+    hv.tool = .Wall
+    assert(!show_plateau_grid(hv, stamp))
+}
+
+priv fn check_belt_pick(
+    mut w: sim.World, mut ui: UiState, tx: f32, ty: f32, x: u64, y: u64, buildable: bool,
+) needs { GpuHost } {
+    let dt: f32 = 1.0 / 60.0
+    let wp = tile_to_world(tx, ty)
+    let p = world_to_screen(wp.x, wp.y, ui.cam, 1280.0, 720.0)
+    assert(p.x > 0.0 && p.x < 1280.0 && p.y > 0.0 && p.y < 720.0)
+    step_ui_interaction(mut w, mut ui, qa_mouse_input(p.x, p.y, 0, 0, 0), dt)
+    assert(ui.hover_active && ui.hover_gx == x && ui.hover_gy == y)
+    assert(w.can_place(x, y, ui.tool) == buildable)
+    step_ui_interaction(mut w, mut ui, qa_mouse_input(p.x, p.y, 1, 1, 0), dt)
+    assert(ui.hover_active && ui.hover_gx == x && ui.hover_gy == y)
+    assert((w.cell(x, y).build is .RollerTrough) == buildable)
+    assert(ui.drag_has_prev == buildable)
+    step_ui_interaction(mut w, mut ui, FtInput { mouse_x: p.x, mouse_y: p.y, mouse_right_pressed: 1 }, dt)
+    assert(ui.hover_active && ui.hover_gx == x && ui.hover_gy == y)
+    assert(w.cell(x, y).build is .Empty)
+}
+
+test "quarry hover, place and remove agree across the top, ring and foot at every zoom" {
+    provide { GpuHost } {
+        let w = sim.World.new_zone1_demo()
+        let ui = UiState.new_default()
+        let cams = [Camera25D.zone1_default(), Camera25D { x: 620.0, y: 534.0, zoom: CAM_MIN_ZOOM },
+                    Camera25D { x: 560.0, y: 540.0, zoom: CAM_MAX_ZOOM }]
+        for cam in cams {
+            ui.cam = cam
+            for y in 2u64..6u64 {
+                for x in 11u64..17u64 {
+                    let top = x >= 12u64 && x < 16u64 && y >= 3u64 && y < 5u64
+                    check_belt_pick(mut w, mut ui, x.to_f32() + 0.5, y.to_f32() + 0.5, x, y, top)
+                }
+            }
+            // Either side of each projected edge, including the two ends of the front lip.
+            check_belt_pick(mut w, mut ui, 11.96, 3.5, 11u64, 3u64, false)
+            check_belt_pick(mut w, mut ui, 12.04, 3.5, 12u64, 3u64, true)
+            check_belt_pick(mut w, mut ui, 15.96, 4.5, 15u64, 4u64, true)
+            check_belt_pick(mut w, mut ui, 16.04, 4.5, 16u64, 4u64, false)
+            check_belt_pick(mut w, mut ui, 14.5, 2.96, 14u64, 2u64, false)
+            check_belt_pick(mut w, mut ui, 14.5, 3.04, 14u64, 3u64, true)
+            check_belt_pick(mut w, mut ui, 12.04, 4.96, 12u64, 4u64, true)
+            check_belt_pick(mut w, mut ui, 12.04, 5.04, 12u64, 5u64, false)
+            check_belt_pick(mut w, mut ui, 15.96, 5.96, 15u64, 5u64, false)
+            check_belt_pick(mut w, mut ui, 15.96, 6.04, 15u64, 6u64, true)
+        }
+    }
+}
+
+test "ground and top drags stop at the cliff, keep the last turn and resume on their own side" {
+    provide { GpuHost } {
+        let dt: f32 = 1.0 / 60.0
+        for y in [4u64, 6u64] {
+            let w = sim.World.new_zone1_demo()
+            let ui = UiState.new_default()
+            let start = qa_tile_center(13u64, y, ui.cam, 1280.0, 720.0)
+            let edge = qa_tile_center(14u64, y, ui.cam, 1280.0, 720.0)
+            let rock = qa_tile_center(14u64, 5u64, ui.cam, 1280.0, 720.0)
+            let other = qa_tile_center(14u64, 10u64 - y, ui.cam, 1280.0, 720.0)
+            let next = qa_tile_center(15u64, y, ui.cam, 1280.0, 720.0)
+            step_ui_interaction(mut w, mut ui, qa_mouse_input(start.x, start.y, 1, 1, 0), dt)
+            step_ui_interaction(mut w, mut ui, qa_mouse_input(edge.x, edge.y, 1, 0, 0), dt)
+            step_ui_interaction(mut w, mut ui, qa_mouse_input(rock.x, rock.y, 1, 0, 0), dt)
+            assert(ui.hover_active && ui.hover_gx == 14u64 && ui.hover_gy == 5u64)
+            assert(w.cell(14u64, 5u64).build is .Empty)
+            assert(w.cell(14u64, y).dir == .East && ui.place_dir == .East)
+
+            step_ui_interaction(mut w, mut ui, qa_mouse_input(other.x, other.y, 1, 0, 0), dt)
+            assert(w.cell(14u64, 10u64 - y).build is .Empty)
+            assert(ui.drag_prev_x == 14 && ui.drag_prev_y == y.to_i64())
+            step_ui_interaction(mut w, mut ui, qa_mouse_input(next.x, next.y, 1, 0, 0), dt)
+            assert(w.cell(15u64, y).build is .RollerTrough && ui.place_dir == .East)
+            step_ui_interaction(mut w, mut ui, FtInput { mouse_x: rock.x, mouse_y: rock.y, mouse_right_pressed: 1 }, dt)
+            assert(w.cell(14u64, y).build is .RollerTrough)
+        }
+    }
+}
+
+test "cargo crosses the plateau at normal belt height and stops before the cliff" {
+    let w = sim.World.new_zone1_demo()
+    assert(w.place(13u64, 4u64, .RollerTrough, .East))
+    assert(w.place(14u64, 4u64, .RollerTrough, .South))
+    assert(w.place(14u64, 6u64, .RollerTrough, .East))
+    assert(is_belt_corner(w, 14u64, 4u64, .South))
+    assert(!is_belt_corner(w, 14u64, 6u64, .East))
+    let dir: sim.Dir = .East
+    assert(!apply_belt_drag_step(mut w, 14, 4, 14, 6, mut dir))
+    assert(dir == .East && w.cell(14u64, 4u64).dir == .South)
+    set_belt_progress(mut w, 13u64, 4u64, sim.TILE_UNITS / 2u64)
+    let ore = belt_item_world_pos(w, 13u64, 4u64)
+    let center = tile_to_world(13.5, 4.5)
+    assert(abs_f32(ore.x - center.x) < 0.1 && abs_f32(ore.y - (center.y - 10.0)) < 0.1)
+    for _ in 0..(2u64 * sim.TILE_UNITS / sim.T1_BELT_SPEED) { w.step_tick() }
+    assert(w.cell(14u64, 4u64).item is .IronOre && w.cell(14u64, 4u64).progress == sim.TILE_UNITS)
+    assert(w.cell(14u64, 6u64).item is .None)
+}
+
 test "cursor-centered zoom preserves exact world point under mouse cursor" {
     let vw: f32 = 1280.0
     let vh: f32 = 720.0

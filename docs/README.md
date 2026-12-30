@@ -21,7 +21,7 @@
 | 13 | Visual Showdown · A2 (Live 3D) vs. B (2.5D Sprites) | **Settled → B (D-020)** | [visual-direction.md](visual-direction.md#camera-90-grid--25d-isometric-sprite-engine-d-009-d-020) |
 | 14 | Milestone 1.0 · Live 2.5D Sprite Engine + Buttery Build Feel + Visual QA | **Complete** | [phase-1-slice.md](phase-1-slice.md) |
 | 15 | Live opening quarry and HUD (D-024) | **Approved · Three fixes visually verified** | [Opening scene review](visual-direction.md#opening-scene-review) |
-| 16 | Modular 2.5D terrain | **4×2 cliff study approved for appearance only · Playable integration pending** | [Cliff study](../design/assets/terrain-study/README.md) · [Terrain research](procedural-terrain-research.md) |
+| 16 | Modular 2.5D terrain | **4×2 cliff study visually approved · One-tile cliff border and belt placement await in-game review** | [Ledge review](STATUS.md#ordered-roadmap) · [Cliff study](../design/assets/terrain-study/README.md) · [Terrain research](procedural-terrain-research.md) |
 
 ## Documents
 

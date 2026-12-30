@@ -58,6 +58,7 @@ typedef struct GpuSpriteTex {
     WGPUBindGroup bg;
     uint32_t w;
     uint32_t h;
+    int32_t cols, rows, border; /* Cache key for generated cliff stamps */
 } GpuSpriteTex;
 
 typedef struct FtGlyphInfo {
@@ -142,7 +143,9 @@ typedef struct Engine25D {
     WGPURenderPipeline alpha_pipe;
     WGPURenderPipeline additive_pipe;
 
-    GpuSpriteTex textures[FT_TEX_COUNT];
+    GpuSpriteTex *textures;
+    int32_t texture_count;
+    uint8_t *cliff_rock[2], *cliff_soil;
 
     /* FreeType font metrics: ASCII 32..126 + extra Unicode glyphs (middot, arrow, times) */
     int font_ready;
@@ -993,7 +996,7 @@ static void synthesize_ground_tile(const uint8_t *src_rgba, uint32_t sw, uint32_
     }
 
     upload_sprite_texture(FT_TEX_GROUND_TILE, "tex_ground_tile", tile, S, S, 1, g_eng.repeat_mip_sampler);
-    free(tile);
+    g_eng.cliff_soil = tile;
 }
 
 /* Each pixel of the painted plateau spans 8/7 world units. Assemble the
@@ -1071,6 +1074,8 @@ static void reflect_splitter_deck(uint8_t *rgba, uint32_t w, uint32_t h) {
 static int load_disk_sprites(void) {
     struct { int id; const char *path; const char *label; } list[] = {
         { FT_TEX_TERRAIN, "assets/sprites/terrain_zone1.jpg", "tex_terrain" },
+        { FT_TEX_CLIFF,   "assets/sprites/cliff.png",         "tex_cliff" },
+        { FT_TEX_CLIFF_JOIN, "assets/sprites/cliff_join.png", "tex_cliff_join" },
         { FT_TEX_CORE,    "assets/sprites/core.png",          "tex_core" },
         { FT_TEX_SMELTER, "assets/sprites/smelter.png",       "tex_smelter" },
         { FT_TEX_MINER,   "assets/sprites/miner.png",         "tex_miner" },
@@ -1098,7 +1103,11 @@ static int load_disk_sprites(void) {
             reflect_splitter_deck(rgba, w, h);
             upload_sprite_texture(FT_TEX_SPLITTER_SOUTH, "tex_splitter_south", rgba, w, h, 1, g_eng.linear_mip_sampler);
         }
-        free(rgba);
+        if (list[i].id == FT_TEX_CLIFF || list[i].id == FT_TEX_CLIFF_JOIN) {
+            g_eng.cliff_rock[list[i].id - FT_TEX_CLIFF] = rgba;
+        } else {
+            free(rgba);
+        }
     }
     return 1;
 }
@@ -1524,6 +1533,9 @@ int32_t ft_init(uint32_t width, uint32_t height, int32_t headless) {
         }
     }
 
+    g_eng.texture_count = FT_TEX_COUNT;
+    g_eng.textures = calloc(FT_TEX_COUNT, sizeof(GpuSpriteTex));
+    if (!g_eng.textures) return 0;
     g_eng.verts = (QuadVertex *)malloc(MAX_VERTS * sizeof(QuadVertex));
     g_eng.batches = (DrawBatch *)malloc(MAX_BATCHES * sizeof(DrawBatch));
 
@@ -1544,11 +1556,15 @@ void ft_shutdown(void) {
     if (!g_eng.initialized) return;
     ft_audio_shutdown();
 
-    for (int i = 0; i < FT_TEX_COUNT; i++) {
+    for (int i = 0; i < g_eng.texture_count; i++) {
         if (g_eng.textures[i].bg) wgpuBindGroupRelease(g_eng.textures[i].bg);
         if (g_eng.textures[i].view) wgpuTextureViewRelease(g_eng.textures[i].view);
         if (g_eng.textures[i].tex) wgpuTextureRelease(g_eng.textures[i].tex);
     }
+    free(g_eng.textures);
+    free(g_eng.cliff_soil);
+    free(g_eng.cliff_rock[0]);
+    free(g_eng.cliff_rock[1]);
     if (g_eng.vbuf) wgpuBufferRelease(g_eng.vbuf);
     if (g_eng.uniform_buf) wgpuBufferRelease(g_eng.uniform_buf);
     if (g_eng.readback_buf) wgpuBufferRelease(g_eng.readback_buf);
@@ -1598,6 +1614,9 @@ int32_t ft_poll_input(FtInput *out) {
     if (lw > 0 && pw > 0) scale_x = (float)pw / (float)lw;
     if (lh > 0 && ph > 0) scale_y = (float)ph / (float)lh;
 
+    /* Keep a later pointer move in the same event batch from retargeting a press. */
+    float mx, my;
+    SDL_GetMouseState(&mx, &my);
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
         switch (ev.type) {
@@ -1618,12 +1637,17 @@ int32_t ft_poll_input(FtInput *out) {
                 break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
                 if (ev.button.button == SDL_BUTTON_LEFT) out->mouse_left_pressed = 1;
-                if (ev.button.button == SDL_BUTTON_RIGHT) out->mouse_right_pressed = 1;
+                else if (ev.button.button == SDL_BUTTON_RIGHT) out->mouse_right_pressed = 1;
+                else break;
+                out->mouse_x = ev.button.x * scale_x;
+                out->mouse_y = ev.button.y * scale_y;
                 break;
             case SDL_EVENT_MOUSE_BUTTON_UP:
                 if (ev.button.button == SDL_BUTTON_LEFT) out->mouse_left_released = 1;
                 break;
             case SDL_EVENT_MOUSE_MOTION:
+                mx = ev.motion.x;
+                my = ev.motion.y;
                 if (ev.motion.state & SDL_BUTTON_MMASK) {
                     out->pan_dx += ev.motion.xrel * scale_x;
                     out->pan_dy += ev.motion.yrel * scale_y;
@@ -1639,7 +1663,11 @@ int32_t ft_poll_input(FtInput *out) {
                         case SDL_SCANCODE_4: out->tool_pressed = 4; break;
                         case SDL_SCANCODE_5: out->tool_pressed = 5; break;
                         case SDL_SCANCODE_R: out->rotate_pressed = 1; break;
-                        case SDL_SCANCODE_X: out->remove_pressed = 1; break;
+                        case SDL_SCANCODE_X:
+                            out->remove_pressed = 1;
+                            out->mouse_x = mx * scale_x;
+                            out->mouse_y = my * scale_y;
+                            break;
                         case SDL_SCANCODE_SPACE: out->pause_pressed = 1; break;
                         case SDL_SCANCODE_M: out->mute_pressed = 1; break;
                         default: break;
@@ -1661,10 +1689,11 @@ int32_t ft_poll_input(FtInput *out) {
         out->key_zoom_out = (keys[SDL_SCANCODE_MINUS]  || keys[SDL_SCANCODE_KP_MINUS]) ? 1 : 0;
     }
 
-    float mx = 0.0f, my = 0.0f;
     SDL_MouseButtonFlags mb = SDL_GetMouseState(&mx, &my);
-    out->mouse_x = mx * scale_x;
-    out->mouse_y = my * scale_y;
+    if (!out->mouse_left_pressed && !out->mouse_right_pressed && !out->remove_pressed) {
+        out->mouse_x = mx * scale_x;
+        out->mouse_y = my * scale_y;
+    }
     out->mouse_left_down  = (mb & SDL_BUTTON_LMASK) ? 1 : 0;
     out->mouse_right_down = (mb & SDL_BUTTON_RMASK) ? 1 : 0;
     out->mouse_mid_down   = (mb & SDL_BUTTON_MMASK) ? 1 : 0;
@@ -1693,7 +1722,7 @@ static void push_screen_quad_pts(
     float u0, float v0, float u1, float v1,
     float r, float g, float b, float a
 ) {
-    if (tex_id < 0 || tex_id >= FT_TEX_COUNT) return;
+    if (tex_id < 0 || tex_id >= g_eng.texture_count) return;
     if (g_eng.vert_count + 6u > MAX_VERTS) return;
 
     float inv_w = 2.0f / (float)g_eng.width;
@@ -1796,6 +1825,116 @@ void ft_draw_world_quad(
         rot_rad, flip_x,
         r, g, b, a
     );
+}
+
+/* Unwrap the two painted outcrops along their rock strata. u is horizontal
+   distance from the nearest apex, d is vertical distance past the soil edge.
+   Use only broken, low shelves at the rear, darkening away from the top. */
+static const uint8_t *cliff_strata(float u, float d, int rear, int sunlit, float relief) {
+    // Stagger the joins across the painted strata, preserving vertical fissures.
+    float run = u * (rear ? 3.7f : 2.42f) + 35 * vnoise2d(u * 0.016f, rear, 30);
+    float span = rear ? 142 : 184;
+    float seam = rear ? 89 * relief + 1.4f * (d - 27) : 35 * relief;
+    int part = (int)floorf((run + seam) / span);
+    float section = run - span * part;
+    float offset = hash2d(part, sunlit, 73);
+    int id;
+    float x, y;
+    if (rear) {
+        // Centres of rocky patches on the original 600x520 canvases.
+        static const struct { int x, y, sprite; } ledges[] = {
+            {481,273,0}, {131,365,1}, {309,281,1}, {112,186,0}, {234,286,0}
+        };
+        int far = d + relief * 28 + 14 * (offset - 0.5f) > 28;
+        int patch = (part + far + sunlit + 5) % 5;
+        float along = section - span * 0.5f + 32 * (offset - 0.5f);
+        x = ledges[patch].x + along * (sunlit ? 0.56f : -0.56f);
+        y = ledges[patch].y - (d - (far ? 43 : 14)) * 2.65f + along * 0.30f;
+        id = ledges[patch].sprite;
+    } else {
+        // Keep 22 world pixels of shoulder under the outer belt supports.
+        section += (205 - span) * offset;
+        x = 300 + (sunlit ? -section : section);
+        y = (sunlit ? 282.0f : 257.0f) + (d - 22.0f) * 3.84f - section * 0.53f;
+        id = part & 1;
+    }
+    const GpuSpriteTex *tex = &g_eng.textures[FT_TEX_CLIFF + id];
+    int sx = (int)clampf(x * tex->w / 600.0f, 0, tex->w - 1);
+    int sy = (int)clampf(y * tex->h / 520.0f, 0, tex->h - 1);
+    return g_eng.cliff_rock[id] + 4 * (sy * tex->w + sx);
+}
+
+/* Inverse-project into the same 112x60 diamonds used for picking. At fixed
+   screen x, both outer boundaries sit exactly 60 * border below/above the
+   corresponding playable edges. Work at 2x so the lip stays crisp on zoom. */
+static int cliff_texture(int cols, int rows, int border) {
+    for (int i = FT_TEX_COUNT; i < g_eng.texture_count; ++i) {
+        const GpuSpriteTex *t = &g_eng.textures[i];
+        if (t->cols == cols && t->rows == rows && t->border == border) return i;
+    }
+    int length = cols + rows + 4 * border;
+    // Limit the backing texture for large rectangles without changing their footprint.
+    int scale = length <= 24 ? 2 : 1;
+    int w = 56 * length * scale, h = 30 * length * scale;
+    uint8_t *px = calloc((size_t)w * h, 4);
+    if (!px) return -1;
+    float reach = 60.0f * border;
+    for (int i = 0; i < w; ++i) {
+        float x = (i + 0.5f) / scale - (rows + 2 * border) * 56.0f;
+        float dx = x - (cols - rows) * 56.0f;
+        float back = fabsf(x) * 30.0f / 56.0f;
+        float front = (cols + rows) * 30.0f - fabsf(dx) * 30.0f / 56.0f;
+        for (int j = 0; j < h; ++j) {
+            float y = (j + 0.5f) / scale - reach;
+            float d = fmaxf(back - y, y - front);
+            if (d >= reach) continue;
+            uint8_t *p = px + 4 * (j * w + i);
+            const uint8_t *soil = g_eng.cliff_soil + 4 * ((j % 512) * 512 + i % 512);
+            if (d < -14.0f * border) {
+                memcpy(p, soil, 4);
+                continue;
+            }
+            float relief = fbm2d(x * 0.07f, y * 0.09f, 214u) - 0.47f;
+            int rear = back - y > y - front + 80.0f * relief;
+            float u = rear ? x : dx;
+            int sunlit = rear ? u > relief * 55.0f : u < relief * 12.0f;
+            float depth = d / border;
+            const uint8_t *rock = cliff_strata(fabsf(u), depth, rear, sunlit, relief);
+            float blend = smoothstepf(-5, 15, depth + 18 * relief) * (rock[3] / 255.0f);
+            float light = rear ? 1.03f - 0.36f * smoothstepf(7, 51, depth + 31 * relief) : 1.0f;
+            float edge = reach - d;
+            if (!rear) light *= 0.60f + 0.40f * smoothstepf(0, 16, edge - 25 * relief);
+            for (int k = 0; k < 3; ++k)
+                p[k] = (uint8_t)fminf(255, soil[k] * (1 - blend) + light * rock[k] * blend);
+            // Feather only the outer ten pixels. Narrow the fade where two sides meet.
+            float inset = clampf(2.5f + 23 * relief, 0, 6);
+            float fade = 1.0f - 0.6f * smoothstepf(0, reach, back - front);
+            p[3] = f2u8(smoothstepf(inset * fade, (inset + 4) * fade, edge));
+        }
+    }
+    int id = g_eng.texture_count;
+    GpuSpriteTex *textures = realloc(g_eng.textures, (id + 1) * sizeof(GpuSpriteTex));
+    if (!textures) { free(px); return -1; }
+    g_eng.textures = textures;
+    ++g_eng.texture_count;
+    upload_sprite_texture(id, "cliff_terrain", px, w, h, 1, g_eng.linear_mip_sampler);
+    free(px);
+    textures[id].cols = cols;
+    textures[id].rows = rows;
+    textures[id].border = border;
+    return id;
+}
+
+void ft_draw_cliff_terrain(float origin_x, float origin_y, int32_t cols, int32_t rows, int32_t border) {
+    if (cols <= 0 || rows <= 0 || border <= 0 ||
+        (int64_t)cols + rows + 4LL * border > 8192 / 56 || !g_eng.cliff_soil) return;
+    int tex = cliff_texture(cols, rows, border);
+    if (tex < 0) return;
+    int length = cols + rows + 4 * border;
+    ft_draw_world_quad(tex, FT_BLEND_ALPHA,
+        origin_x + (cols - rows) * 28.0f, origin_y + (cols + rows) * 15.0f,
+        56.0f * length, 30.0f * length,
+        0, 0, 1, 1, 0, 0, 1, 1, 1, 1);
 }
 
 void ft_hud_sprite(

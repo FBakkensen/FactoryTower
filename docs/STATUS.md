@@ -14,7 +14,8 @@ After seeing the [opening view](../design/renders/quarry.png) at 1280×720, the 
 
 - **Production rate.** The IRON PLATE card gives an instantaneous estimate. Each running smelter contributes 30 plates/min scaled by current power satisfaction. The two furnaces have a combined capacity of 60/min. The estimate can fall between cycles and when output backs up. The **made** count tracks completed plates.
 - **Open output belt.** The line ends at (25, 12) without a consumer. When the belt fills, both smelters eventually stop. Route plates back to the Core to clear the backlog.
-- **Painted terrain.** The renderer blends sections of [one backdrop](../assets/sprites/terrain_zone1.jpg) over tiled ground around the quarry, western Core and eastern crossing. Painted cliffs and riverbanks can diverge from the 48×32 placement grid. Use the placement ghost to check buildability. Tile-aligned terrain is planned for Milestone 1.5.
+- **Zone 1 ledge.** The eight tiles on top (`x=12..15`, `y=3..4`) accept belts only. A one-tile cliff border blocks all 16 perimeter tiles of the 6×4 rectangle (`x=11..16`, `y=2..5`), including the corners. The ground at `y=6` is usable. Items cannot move between levels.
+- **Painted terrain elsewhere.** The renderer blends sections of [one backdrop](../assets/sprites/terrain_zone1.jpg) over tiled ground around the quarry, western Core and eastern crossing. Painted cliffs and riverbanks can diverge from the 48×32 placement grid. Use the placement ghost to check buildability.
 
 ## What is implemented
 
@@ -24,28 +25,31 @@ After seeing the [opening view](../design/renders/quarry.png) at 1280×720, the 
 
 ### Native Vulkan 2.5D engine
 
-- The [renderer](../app/gpu25d.c) loads eight straight-alpha RGBA PNG sprites and builds alpha-weighted mipmaps. The [engine](../app/engine.blood) layers cargo, shadows, furnace spill, Core glow, smoke and cooling plates. SDL3 supplies industrial sound effects and ambient audio.
+- The [renderer](../app/gpu25d.c) loads custom sprites as straight-alpha RGBA PNGs and builds alpha-weighted mipmaps. The [engine](../app/engine.blood) layers cargo, shadows, furnace spill, Core glow, smoke and cooling plates. SDL3 supplies industrial sound effects and ambient audio.
 - The FreeType HUD includes grid power, a brownout warning, plate production, a hover inspector and a six-slot dock. Placement previews show a proximity grid, cyan inputs and amber outputs.
 - Drag belts around corners and across rivers to build automatic bridges. The [controls](../README.md#controls) include cursor-centered zoom (0.45×–2.20×), pan, rotate, removal, pause and mute. The project's Hyprland rule opens a centered 1280×720 floating window.
 - [Engine tests](../app/engine_tests.blood) cover projection, routing, cursor zoom, dock hit-testing, belt handoffs, bridge placement and terrain landmarks.
 
 ## Opening scene QA
 
-[`./scripts/qa_verify.sh`](../scripts/qa_verify.sh) passed (D-022). Visual review covered the three fixes, all three contact sheets and all 90 frames of the gameplay clip.
+Run [`./scripts/qa_verify.sh`](../scripts/qa_verify.sh) and inspect the results (D-022).
 
 - [World sheet](../design/qa/sheet_world.png) — inspect the opening, western Core, eastern river and overview for gaps, seams and stretched cliffs.
 - [Belt sheet](../design/qa/sheet_belts.png) — compare cargo on straight sections, turns, splitters and bridges during motion and under backpressure.
 - [Interaction sheet](../design/qa/sheet_ux.png) — inspect valid and invalid previews, drag routing, automatic bridging and the brownout alert.
+- **Quarry ledge** — check the preview after zooming (`ux_06_plateau_ghost.png`) and both belt runs (`ux_07_plateau_belts.png`). Any ore on top is supplied by the QA harness. Compare the last usable tile (`ux_08_plateau_last.png`) with the blocked cliff beside it (`ux_09_plateau_side.png`).
 - **Miner hover** — the [QA harness](../app/main.blood) sends pointer input to (10, 9) at the default camera. It checks visibility, selection of the miner and mined ore on (11, 9) or (12, 9). Inspect `design/qa/ux_05_miner_hover.png` for the QUARRY MINER panel and crushing cycle.
 - [Gameplay clip](../design/qa/gameplay_clip.mp4) — watch the live pan for item visibility, belt connections and HUD readability.
 
 ## Ordered Roadmap
 
-### Next · Refine the quarry cliff join and check belt placement (D-023)
+### Next · Review the playable quarry ledge and belt placement (D-023)
 
-The user approved the look of the [4×2 cliff study](../design/assets/terrain-study/README.md) at gameplay zoom. The temporary scene used a mirrored outcrop to join two 2×2 pieces, reversing the lighting and repeating the rocks. The playable quarry still uses the painted backdrop.
+The user approved the look of the [4×2 cliff study](../design/assets/terrain-study/README.md) at gameplay zoom. In the earlier demo, the user placed belts along the base and confirmed the sides block placement. The revised ledge and its placement grid await in-game review.
 
-Replace the mirror with a dedicated connector. When feasible, review the small patch in the quarry before expanding the kit. Does the join look natural and make it clear where belts can be placed along the cliff?
+1. Press **`1`** and drag a belt across the top from (12, 4) to (15, 4). Release.
+2. Hover over the rock face at (15, 5) and the corner at (16, 5). Both previews should show blocked tiles.
+3. Drag a separate belt from (12, 6) to (15, 6) at the base. Check that the rock face stays visible between the two runs. Right-click to remove a belt.
 
 ### Later · Milestone 1.5 · Seeded Procedural Worlds & Modular 2.5D Terrain Assets
 See the [terrain research](procedural-terrain-research.md).

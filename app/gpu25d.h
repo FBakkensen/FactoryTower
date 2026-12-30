@@ -27,7 +27,9 @@ enum {
     FT_TEX_FONT        = 20,
     FT_TEX_GROUND_TILE = 21,
     FT_TEX_SPLITTER_SOUTH = 22,
-    FT_TEX_COUNT       = 23
+    FT_TEX_CLIFF       = 23,
+    FT_TEX_CLIFF_JOIN  = 24,
+    FT_TEX_COUNT       = 25
 };
 
 enum {
@@ -74,6 +76,9 @@ void     ft_shutdown(void);
 int32_t  ft_poll_input(FtInput *out);
 
 void     ft_begin_frame(float cam_x, float cam_y, float cam_zoom, float time_sec);
+
+/* Rear vertex of the playable tile rectangle, with a blocked rim on every side. */
+void     ft_draw_cliff_terrain(float origin_x, float origin_y, int32_t cols, int32_t rows, int32_t border);
 
 /* World-space sprite quad centered at (wx, wy), size (w, h), optional rotation & horizontal flip */
 void     ft_draw_world_quad(
