@@ -92,7 +92,8 @@ A chronological record of design decisions, why we made them, and what we intent
 
 ## D-021 · Approved Starter 2.5D Sprite Kit (Outdoor Quarry Apron Belt)
 - **Decided:** Approved custom sprites for **Central Core**, **Blast Smelter**, **Bastion Wall**, **Steel Bridge**, and **Belt A · Quarry Steel-Apron Conveyor** (rejected indoor chrome warehouse rollers; saved **Belt B · Drag-Chain Trough** for potential alternate tier).
-- **Miner Note:** The initial drill rig sprite reads more like a deep oil/core drill than a surface quarry ore miner — saved cleanly as `hero-drill-concept.jpg` for future deep extraction, used temporarily as a stand-in in Milestone 1.0 until we generate a dedicated low-profile rotary quarry ore crusher sprite.
+- Approval of the **Quarry Miner**, **90° Belt Turn** and **Dual Splitter** completes the [eight-sprite starter kit](../design/assets/starter-kit-review.html). The opening scene and HUD remain under review (D-024).
+- The [deep drill](../design/assets/hero-drill-concept.jpg) was a stand-in for Milestone 1.0. The live opening now uses a [surface quarry crusher](../design/assets/quarry-crusher.md).
 
 ## D-022 · Permanent Automated Visual, UI/UX & Gameplay Video QA Gate
 - **Decided:** Build a permanent, one-command headless Vulkan QA gate (`./factorytower --qa <dir>` + `scripts/qa_verify.sh`) that runs `blood check`, `blood lint`, `blood test`, renders world pan/zoom sweeps, multi-phase + backed-up belt item visibility checks, simulated real-input UI/UX journeys, and a 3-second real-time `gameplay_clip.mp4` video — plus 3 tiled contact sheets (`sheet_world.png`, `sheet_belts.png`, `sheet_ux.png`) that the agent visually inspects before presenting any build.
@@ -110,7 +111,7 @@ Review one small playable scene at a time. Start with the [two-smelter study](..
 
 The main agent stays available to coordinate with the user, guide progress and verify results directly. It delegates all execution, including coding, research, art, testing and documentation, to Codex `gpt-6.3-astra` subagents. Each subagent does its own work without further delegation. Report any unavailable model or required tool to the user and never substitute another.
 
-Art subagents use ChatGPT's built-in image generation for new artwork and visual edits, then prepare and export sprites themselves. Never use a separate image API. Keep original sources with the runtime exports. The quarry miner shows how to match the reference machine's perspective, lighting and materials.
+Art subagents use ChatGPT's built-in image generation for new artwork and visual edits, then prepare and export sprites themselves. Never use a separate image API. Keep original sources with the runtime exports. The [quarry miner](../design/assets/quarry-crusher.md) shows how to match the reference machine's perspective, lighting and materials.
 
 ## D-026 · Review locally and commit each approval
 

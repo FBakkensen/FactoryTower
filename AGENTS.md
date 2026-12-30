@@ -72,7 +72,7 @@ Before presenting ANY playable build or engine change to the user:
 | `workspace.blood` | Blood workspace manifest (`members: ["sim", "app"]`) |
 | `sim/` | Pure deterministic 60 TPS simulation (`caps: []`), Base-12/60 rates, `TILE_UNITS = 240`, integer power math, tests (`world_tests.blood`) |
 | `app/` | Native Vulkan 2.5D isometric sprite engine (`gpu25d.c/h`, `audio3d.c/h`, `engine.blood`, `main.blood`, `engine_tests.blood`) + `--qa` harness |
-| `assets/sprites/` | Custom agent-generated, premultiplied-alpha matted game sprites (`core.png`, `smelter.png`, `miner.png`, `wall.png`, `bridge.png`, `belt_apron.png`, `terrain_zone1.jpg`) |
+| `assets/sprites/` | Custom RGBA sprites (`core.png`, `smelter.png`, `miner.png`, `wall.png`, `bridge.png`, `belt_apron.png`, `belt_turn.png`, `splitter.png`) and terrain backdrop (`terrain_zone1.jpg`) |
 | `scripts/qa_verify.sh` | One-command check/lint/test/build/headless-QA/contact-sheet/MP4 gate |
 | `docs/` | Living design spec, decision log (`decisions.md`), current status (`STATUS.md`), and engineering research |
 | `design/` | Approved concept art, raw custom asset sources, interactive design diagrams, renders, and QA contact sheets/video |

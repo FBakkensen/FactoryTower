@@ -669,9 +669,9 @@ priv fn draw_building_sprite(
             draw_world_sprite(TEX_SMELTER, BLEND_ALPHA, wx, cy, w, h, fx, r, g, b, a)
         }
         .Miner => {
-            // Monumental 2.05-tile wide Industrial Drill Rig (512x478)
-            let w: f32 = 228.0
-            let h: f32 = 213.0
+            // Monumental Open-Hopper Twin-Roller Ore Crusher Miner (512x448 exact 8:7 ratio)
+            let w: f32 = 232.0
+            let h: f32 = 203.0
             let cy = wy + w * 0.268 - h * 0.5
             draw_world_sprite(TEX_MINER, BLEND_ALPHA, wx, cy, w, h, fx, r, g, b, a)
         }
@@ -1364,7 +1364,7 @@ pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
     )
     draw_dock_slot(
         sx0 + 2.0 * (DOCK_SLOT_W + DOCK_GAP), sy, "3", "Miner",
-        TEX_MINER, 42.0, 39.0,
+        TEX_MINER, 44.0, 38.5,
         hs.tool is .Miner, hov_slot == .Some(2),
     )
     draw_dock_slot(
