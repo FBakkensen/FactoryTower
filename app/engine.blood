@@ -557,15 +557,25 @@ pub struct DemoSession {
     priv other_seed: u64 = 0u64,
 }
 
+priv fn river_camera(world: sim.World) -> Camera25D {
+    // When the Bastion gap faces deep water, include the gap and the downstream ford.
+    for x in 0..world.width {
+        if world.cell(x, 15u64).terrain is .River {
+            let center = tile_to_world(33.25, 17.25)
+            return Camera25D { x: center.x, y: center.y, zoom: 0.90 }
+        }
+    }
+    let crossing = tile_to_world(34.5, 14.0)
+    Camera25D { x: crossing.x, y: crossing.y, zoom: Camera25D.zone1_default().zoom }
+}
+
 pub fn DemoSession.new(river_seed: Option<u64>) -> DemoSession {
     let ui = UiState.new_default()
     if river_seed is .Some(seed) {
-        let crossing = tile_to_world(34.5, 14.0)
-        ui.cam.x = crossing.x
-        ui.cam.y = crossing.y
         ui.river_seed = river_seed
         let other_seed = if seed == 0u64 { 1u64 } else { 0u64 }
         let world = sim.World.new_zone1_demo_seeded(seed)
+        ui.cam = river_camera(world)
         let other_world = sim.World.new_zone1_demo_seeded(other_seed)
         // The painted gorge follows the original channel in both views.
         let reference = if seed == 0u64 { world.cells.view_of() } else { other_world.cells.view_of() }

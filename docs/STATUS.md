@@ -4,6 +4,15 @@
 
 **[Open the visual roadmap](roadmap.html)** for the [next milestone](roadmap.html#next), [first playable run](roadmap.html#first-run), [later ideas](roadmap.html#later) and [approved work](roadmap.html#complete). Priorities can change with playtesting.
 
+## Moving ford
+
+**Approved in play · 2026-12-30.** Run `./factorytower --seed 19` and press **1**. Reach the far bank on flat belts. Start in the **gap between the long yellow-topped wall on the left and the short section just above it**.
+
+- **Seed 19 · A flat detour.** Drag down-right toward the river, down-left along the near bank and down-right across the gravel. Going straight from the gap would build three steel spans.
+- **Seed 0 · A flat straight line.** Press **Tab** and drag down-right from the same gap across the gravel. Press **Tab** again to see the detour you built.
+
+Seed 19 keeps seed 1’s bend and shifts the gravel four rows downstream, from rows 13–18 to 17–22. The approved crossings on seeds 0 and 1 are unchanged.
+
 ## Seeded river bend
 
 **Approved in play · 2026-12-30.** Run `./factorytower --river-test` to start at the bend on seed 1. Press **Tab** to switch to the approved crossing on seed 0 and back. The camera stays put. Each factory keeps its own belts in memory until you quit. Only the visible factory runs.
@@ -13,7 +22,7 @@ On seed 1, press **1** and drag down-right, parallel to the starter bridge.
 - **Three steel spans over deep water.** Drag from (32, 12) to (36, 12). The spans shift one tile east compared with seed 0.
 - **Five flat belts across gravel.** Drag from (33, 15) to (37, 15). The ford shifts two tiles east.
 
-`./factorytower --seed N` opens the river test on the chosen unsigned integer seed. Its comparison seed is 0, or 1 when starting on 0. Only the direction and length of the bend vary within rows 12–20. Layouts repeat. The ford stays on rows 13–18 and the rest of the 48×32 quarry stays fixed.
+`./factorytower --seed N` opens the river test on the chosen unsigned integer seed. Its comparison seed is 0, or 1 when starting on 0. The bend varies within rows 12–20 and the ford occupies rows 13–18 or 17–22. Layouts repeat. The rest of the 48×32 quarry stays fixed.
 
 ## Eastern crossing
 
@@ -59,6 +68,7 @@ Run [`./scripts/qa_verify.sh`](../scripts/qa_verify.sh) and inspect the results 
 - [World sheet](../design/qa/sheet_world.png) — inspect the opening, western Core, eastern river and overview for gaps, seams and stretched cliffs.
 - **Eastern crossing** — compare `05_crossings_before.png` and `06_crossings_after.png` in the QA output. The harness checks water motion at tile centers and drags both belts using pointer input. The playtest checks whether you can predict the spans by sight.
 - **Seeded bend** — automated QA passed on both seeds. Compare the before and after shots for `07_seed_1` and `07_seed_0`. The harness checks water motion, visible gravel, span positions and a returning bridge after two Tab switches.
+- **Moving ford** — compare the before and after shots for `08_seed_19` and `08_seed_0` with `08_seed_19_direct`. The harness checks both flat routes, the three spans on the direct crossing and belt persistence after switching seeds.
 - [Belt sheet](../design/qa/sheet_belts.png) — compare cargo on straight sections, turns, splitters and bridges during motion and under backpressure.
 - [Interaction sheet](../design/qa/sheet_ux.png) — inspect valid and invalid previews, drag routing, automatic bridging and the brownout alert.
 - **Quarry ledge** — check the preview after zooming (`ux_06_plateau_ghost.png`) and the summit loop above the separate belt at the base (`ux_07_plateau_belts.png`). Only the QA harness supplies ore on top. Compare the suggested turn in the last gap (`ux_08_plateau_last.png`) with the blocked cliff preview (`ux_09_plateau_side.png`).

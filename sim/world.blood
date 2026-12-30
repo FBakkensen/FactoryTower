@@ -38,6 +38,8 @@ priv fn zone1_river_center(y: u64, seed: u64) -> i64 {
 }
 
 priv fn build_zone1_terrain(w: u64, h: u64, seed: u64) -> Vec<Cell> {
+    // Alternate the six-row ford after each full cycle of 2 × 3 × 3 bends.
+    let ford_start = if (seed / 18u64) % 2u64 == 0u64 { 13u64 } else { 17u64 }
     let cells: Vec<Cell> = Vec.with_capacity(w * h)
     for y in 0..h {
         let river_center = zone1_river_center(y, seed)
@@ -64,7 +66,7 @@ priv fn build_zone1_terrain(w: u64, h: u64, seed: u64) -> Vec<Cell> {
                 c.terrain = .Cliff
                 c.elevation = 2u8
             } else if xi >= river_center - 1 && xi <= river_center + 1 {
-                if y >= 13u64 && y <= 18u64 {
+                if y >= ford_start && y < ford_start + 6u64 {
                     c.terrain = .Ford
                     c.elevation = 1u8
                 } else {
@@ -163,7 +165,7 @@ pub fn World.new_zone1_demo() -> World {
     World.new_zone1_demo_seeded(0u64)
 }
 
-/// Seed zero keeps the original quarry. Other seeds bend only the river around the ford.
+/// Seed zero keeps the original layout. Other seeds vary the river bend and ford position.
 pub fn World.new_zone1_demo_seeded(seed: u64) -> World {
     let w = World.new_zone1_empty_seeded(seed)
     let stamped = stamp_plateau(mut w, QUARRY_CLIFF_X, QUARRY_CLIFF_Y, QUARRY_CLIFF_WIDTH, QUARRY_CLIFF_HEIGHT, QUARRY_CLIFF_BORDER)

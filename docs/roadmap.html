@@ -298,21 +298,14 @@
       <a href="#overview">All milestones ↑</a>
     </div>
     <h2 id="terrain">Build playable terrain from a seed</h2>
-    <p>The seeded bend is approved. The ford still occupies rows 13–18 on every seed, so a belt from the Bastion gate can always go straight across.</p>
+    <p>The river bend and moving ford are approved. The Core still starts in the same place on every seed.</p>
     <ol class="steps" role="list">
       <li>
         <div>
-          <h3>Next · Move the ford</h3>
-          <p>Keep the Bastion gate at (27, 15). Leave the ford in line with it on seed 0 and shift the gravel along the river on seed 1 until row 15 crosses deep water.</p>
+          <h3>Next · Generate the Core site in a 48×32 valley</h3>
+          <p>Start with a flat 3×3 Core pad and three clear tiles around it. Reserve a belt route to the Bastion gap, keep the ford accessible and leave eastern spawn points open.</p>
         </div>
-        <p class="check"><strong>Straight on seed 0, a turn on seed 1</strong>Drag a belt from the gate across the gravel. Press <strong>Tab</strong> and repeat. Only seed 1 should need a turn along the bank. Both routes should stay flat.</p>
-      </li>
-      <li>
-        <div>
-          <h3>Generate a 48×32 starting valley</h3>
-          <p>Reserve a flat 3×3 Core pad with three clear tiles around it, room for the main belt line and open eastern spawn points. Bend the river around a guaranteed ford.</p>
-        </div>
-        <p class="check"><strong>A repeatable start</strong>Reload a seed and find the same crossing. Change seeds and still have space for two smelters and their belts.</p>
+        <p class="check"><strong>Room for a factory on both seeds</strong>On seeds 0 and 19, place two smelters beside the Core and run a belt to the Bastion gap. Reload each seed to find the same Core site again.</p>
       </li>
       <li>
         <div>
@@ -427,13 +420,14 @@
       <p>The opening view, HUD and taller ledge are in place. Split ore between two smelters and belt plates to the Core. Both the 12-belt ground loop and 8-belt summit loop close.</p>
       <p>At the approved eastern crossing, a five-tile belt across deep water on row 12 makes three steel spans. All five belts stay flat on the gravel ford on row 15.</p>
       <p>In <code>./factorytower --river-test</code>, seed 1 shifts the spans one tile east and the ford two tiles east. Press <strong>Tab</strong> to compare with seed 0. Each layout keeps its belts until you quit.</p>
+      <p>Run <code>./factorytower --seed 19</code> to see seed 1’s bend with the ford four rows farther downstream. A flat belt from the Bastion gap follows the bank to the gravel. Going straight builds three steel spans.</p>
     </div>
     <div class="machine" aria-hidden="true"></div>
   </section>
 
   <aside aria-labelledby="review">
-    <h2 id="review">Why move the ford next?</h2>
-    <p>The seeded bend passed playtesting. Moving the ford while the gate stays fixed will show whether players can spot a new flat route by sight before the rest of the valley changes.</p>
+    <h2 id="review">Why test the Core site next?</h2>
+    <p>Seed 19’s detour passed playtesting. With both routes across the river approved, the next question is whether players can build a factory and reach the gap from a generated starting site.</p>
   </aside>
   <footer>
     <time datetime="2026-12-30">Reviewed 30 Dec 2026</time>

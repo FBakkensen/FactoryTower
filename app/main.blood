@@ -460,6 +460,103 @@ priv fn check_river_view(
     ok
 }
 
+// Keep entire route and ford diamonds between the top cards and build dock.
+priv fn crossing_in_view(pt: Vec2, cam: Camera25D) -> bool {
+    let vw = INIT_W.to_f32()
+    let vh = INIT_H.to_f32()
+    pt.x > HALF_W * cam.zoom && pt.x < vw - HALF_W * cam.zoom &&
+    pt.y > 88.0 + HALF_H * cam.zoom && pt.y < dock_layout(vw, vh).y - HALF_H * cam.zoom
+}
+
+priv fn check_gap_route(world: sim.World, path: [TilePos], detour: bool, bridge: bool) -> bool needs { std.sys.Stdio } {
+    let gravel = 0u64
+    for tile in path {
+        let x = tile.x.to_u64()
+        let y = tile.y.to_u64()
+        let c = world.cell(x, y)
+        let dir = if detour && x == 31u64 && y < 19u64 { sim.Dir.South } else { sim.Dir.East }
+        let turn = detour && x == 31u64 && (y == 15u64 || y == 19u64)
+        let span = bridge && x >= 34u64 && x <= 36u64
+        if c.terrain is .Ford { gravel += 1u64 }
+        if !(c.build is .RollerTrough) || c.dir != dir || c.is_bridge != span || is_belt_corner(world, x, y, dir) != turn {
+            qa_log("moving_ford ($x,$y): expected $dir turn=$turn bridge=$span")
+            return false
+        }
+    }
+    gravel == (if bridge { 0u64 } else { 3u64 })
+}
+
+priv fn drag_gap_route(
+    mut demo: DemoSession, path: [TilePos], prefix: str, mut before: Vec<u8>, mut after: Vec<u8>,
+) -> bool needs { GpuHost, std.sys.Stdio } {
+    let cam = demo.ui.cam
+    let dt: f32 = 1.0 / 60.0
+    demo.ui.hover_active = false
+    if !capture_shot(demo.world, demo.ui, 0.0, false, 0.0, 0.0, "${prefix}_before.png", mut before) { return false }
+    for i in 0..path.len() {
+        let x = path[i].x.to_u64()
+        let y = path[i].y.to_u64()
+        let p = tile_screen_center(x, y, cam, INIT_W.to_f32(), INIT_H.to_f32())
+        if !crossing_in_view(p, cam) || !(demo.world.cell(x, y).build is .Empty) { return false }
+        demo.step(make_qa_input(p.x, p.y, 1, if i == 0u64 { 1 } else { 0 }, 0), dt)
+        if !qa_hover_matches(demo.ui, x, y) { return false }
+        if i + 1u64 == path.len() { demo.step(make_qa_input(p.x, p.y, 0, 0, 1), dt) }
+    }
+    demo.ui.hover_active = false
+    if !capture_shot(demo.world, demo.ui, 0.0, false, 0.0, 0.0, "${prefix}_after.png", mut after) { return false }
+    for tile in path {
+        let p = tile_screen_center(tile.x.to_u64(), tile.y.to_u64(), cam, INIT_W.to_f32(), INIT_H.to_f32())
+        if terrain_pixel_diff(before, after, p, 10u64) < 16u64 {
+            qa_log("moving_ford $prefix (${tile.x},${tile.y}): missing visible belt")
+            return false
+        }
+    }
+    true
+}
+
+priv fn check_moving_ford(out_dir: str, mut pixels: Vec<u8>, mut later: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    let detour: Vec<TilePos> = []
+    let straight: Vec<TilePos> = []
+    for x in 27..=31 { detour.push(TilePos { x: x.to_i64(), y: 15 }) }
+    for y in 16..=19 { detour.push(TilePos { x: 31, y: y.to_i64() }) }
+    for x in 32..=37 { detour.push(TilePos { x: x.to_i64(), y: 19 }) }
+    for x in 27..=37 { straight.push(TilePos { x: x.to_i64(), y: 15 }) }
+
+    let demo = DemoSession.new(.Some(19u64))
+    let cam = demo.ui.cam
+    // Sample the whole shifted crossing before drawing belts over it. The
+    // channel opposite the gap must move while the gravel downstream stays still.
+    if !render_frame_readback(demo.world, demo.ui, 0.0, false, 0.0, 0.0, mut pixels) ||
+       !render_frame_readback(demo.world, demo.ui, 0.5, false, 0.0, 0.0, mut later) { return false }
+    for y in 15u64..=22u64 {
+        for x in 32u64..=36u64 {
+            let terrain = demo.world.cell(x, y).terrain
+            if !(terrain is .Ford || terrain is .River) { continue }
+            let pt = tile_screen_center(x, y, cam, INIT_W.to_f32(), INIT_H.to_f32())
+            if !crossing_in_view(pt, cam) { return false }
+            let changed = terrain_pixel_diff(pixels, later, pt, 2u64)
+            if (terrain is .River && changed < 4u64) || (terrain is .Ford && changed > 0u64) {
+                qa_log("moving_ford ($x,$y): $terrain changed=$changed/81")
+                return false
+            }
+        }
+    }
+    // Drag once per world, then revisit both via Tab without rebuilding.
+    for visit in 0..4u64 {
+        let shifted = visit % 2u64 == 0u64
+        let seed = if shifted { 19u64 } else { 0u64 }
+        if visit > 0u64 { demo.step(FtInput { tab_pressed: 1 }, 1.0 / 60.0) }
+        if demo.ui.river_seed != .Some(seed) || demo.ui.cam.x != cam.x || demo.ui.cam.y != cam.y || demo.ui.cam.zoom != cam.zoom { return false }
+        let path = if shifted { detour.view_of() } else { straight.view_of() }
+        if visit < 2u64 && !drag_gap_route(mut demo, path, "${out_dir}/08_seed_$seed", mut pixels, mut later) { return false }
+        if !check_gap_route(demo.world, path, shifted, false) { return false }
+    }
+
+    let direct = DemoSession.new(.Some(19u64))
+    drag_gap_route(mut direct, straight, "${out_dir}/08_seed_19_direct", mut pixels, mut later) &&
+    check_gap_route(direct.world, straight, false, true)
+}
+
 priv fn check_cliff_rim(mut pixels: Vec<u8>, mut bare: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
     let w = sim.World.new_zone1_empty()
     let ui = UiState.new_default()
@@ -616,6 +713,9 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
     // SUITE 3: Interactive UI/UX Journeys (Driven Through Real step_ui_interaction!)
     // =========================================================================
     if !check_river_crossings(out_dir, mut pixels, mut ref_pixels) { all_ok = false }
+    let ford_ok = check_moving_ford(out_dir, mut pixels, mut ref_pixels)
+    qa_log("QA_CHECK moving_ford -> ${if ford_ok { "PASS" } else { "FAIL" }}")
+    if !ford_ok { all_ok = false }
     let ux_world = sim.World.new_zone1_demo()
     for _ in 0u64..780u64 {
         ux_world.step_tick()
