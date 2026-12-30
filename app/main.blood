@@ -81,26 +81,34 @@ priv fn submit_scene(
             dir: preview_dir,
             show_ghost: show_ghost,
         },
-        ui.painted_channel,
+        ui,
+        vw,
+        vh,
     )
-    submit_hud_25d(
-        world,
-        HudState {
-            vw: vw,
-            vh: vh,
-            river_seed: ui.river_seed,
-            cam: ui.cam,
-            tool: ui.tool,
-            place_dir: preview_dir,
-            paused: ui.paused,
-            muted: ui.muted,
-            hover_active: ui.hover_active,
-            hover_gx: ui.hover_gx,
-            hover_gy: ui.hover_gy,
-            mouse_x: mouse_x,
-            mouse_y: mouse_y,
-        },
-    )
+    // On narrow windows the wrapped dock sits directly under the panel.
+    if !ui.settings_panel.open || vw >= 860.0 {
+        submit_hud_25d(
+            world,
+            HudState {
+                vw: vw,
+                vh: vh,
+                comparison_seed: ui.comparison_seed,
+                cam: ui.cam,
+                tool: ui.tool,
+                place_dir: preview_dir,
+                paused: ui.paused,
+                muted: ui.muted,
+                hover_active: ui.hover_active,
+                hover_gx: ui.hover_gx,
+                hover_gy: ui.hover_gy,
+                mouse_x: if ui.settings_panel.open { -1.0 } else { mouse_x },
+                mouse_y: if ui.settings_panel.open { -1.0 } else { mouse_y },
+            },
+        )
+    }
+    if ui.settings_panel.open {
+        ui.settings_panel.draw(vw, vh, mouse_x, mouse_y)
+    }
 }
 
 priv fn render_frame_readback(
@@ -113,10 +121,14 @@ priv fn render_frame_readback(
     mut pixels: Vec<u8>,
 ) -> bool needs { GpuHost } {
     submit_scene(world, ui, time_sec, show_ghost, mouse_x, mouse_y, INIT_W.to_f32(), INIT_H.to_f32())
+    read_frame(mut pixels)
+}
+
+priv fn read_frame(mut pixels: Vec<u8>) -> bool needs { GpuHost } {
     if GpuHost.render_frame() == 0 {
         return false
     }
-    let nbytes: u64 = INIT_W.to_u64() * INIT_H.to_u64() * 4u64
+    let nbytes = pixels.len()
     let got = {
         let slice = pixels.view_of_mut()
         GpuHost.readback_rgba(mut slice, nbytes.to_u32())
@@ -202,6 +214,9 @@ priv fn world_without_belt_items(w: sim.World) -> sim.World {
         tick: w.tick,
         cells: move cells,
         plateaus: w.plateaus.slice(0u64, w.plateaus.len()),
+        core_site: w.core_site,
+        settings: w.settings,
+        balance: w.balance,
         total_ore_mined: w.total_ore_mined,
         total_plates_smelted: w.total_plates_smelted,
         total_items_delivered: w.total_items_delivered,
@@ -244,7 +259,7 @@ priv fn check_belt_visibility(
             let nx = x.to_i64() + c.dir.dx()
             let ny = y.to_i64() + c.dir.dy()
             if sim.in_bounds(world.width, world.height, nx, ny) {
-                let nc = world.cell(nx.to_u64(), ny.to_u64())
+                let nc = world.building_cell(nx.to_u64(), ny.to_u64())
                 let enters_back = (c.dir is .East) || (c.dir is .South)
                 if enters_back && (nc.build is .Smelter || nc.build is .Core || nc.build is .Miner) {
                     continue
@@ -347,28 +362,47 @@ priv fn qa_hover_matches(ui: UiState, x: u64, y: u64) -> bool {
 
 // Count changed pixels in a 9x9 patch around a projected terrain sample.
 priv fn terrain_pixel_diff(a: Vec<u8>, b: Vec<u8>, s: Vec2, threshold: u64) -> u64 {
+    sample_pixel_diff(a, b, s, threshold, false)
+}
+
+// A cast shadow can only darken the underlying ground. Each channel must
+// retain the same fraction of its value, allowing for 8-bit rounding.
+priv fn shadow_only(shaded: Vec<u8>, bare: Vec<u8>, off: u64) -> bool {
+    let r = shaded[off].to_f32()
+    let base = bare[off].to_f32()
+    for channel in off..(off + 3u64) {
+        let a = shaded[channel].to_f32()
+        let b = bare[channel].to_f32()
+        if a > b || a < 0.5 * b || std.f32.abs(a * base - b * r) > 2.0 * base { return false }
+    }
+    true
+}
+
+priv fn sample_pixel_diff(a: Vec<u8>, b: Vec<u8>, s: Vec2, threshold: u64, ignore_shadows: bool) -> u64 {
     let changed = 0u64
     for dy in 0u64..9u64 {
         for dx in 0u64..9u64 {
             let off = ((s.y.to_u64() + dy - 4u64) * INIT_W.to_u64() + s.x.to_u64() + dx - 4u64) * 4u64
             if abs_diff_u8(a[off], b[off]) > threshold ||
                abs_diff_u8(a[off + 1u64], b[off + 1u64]) > threshold ||
-               abs_diff_u8(a[off + 2u64], b[off + 2u64]) > threshold { changed += 1u64 }
+               abs_diff_u8(a[off + 2u64], b[off + 2u64]) > threshold {
+                if !ignore_shadows || !shadow_only(a, b, off) { changed += 1u64 }
+            }
         }
     }
     changed
 }
 
 priv fn check_river_crossings(out_dir: str, mut pixels: Vec<u8>, mut later: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
-    // Preserve the original pan from the normal opening for one second.
-    let opening = DemoSession.new(.None)
+    // Preserve the original one-second pan across the prebuilt quarry.
+    let opening = DemoSession.new_quarry_fixture()
     opening.ui.cam.apply_controls(FtInput { key_d: 1, key_s: 1 }, 1.0)
     let ok = check_river_view(mut opening, "${out_dir}/05_crossings_before.png", "${out_dir}/06_crossings_after.png", mut pixels, mut later)
 
     // Use the live Tab path so both terrain and player edits are captured at identical zoom and pan.
     let demo = DemoSession.new(.Some(1u64))
     for seed in [1u64, 0u64] {
-        if demo.ui.river_seed != .Some(seed) { return false }
+        if demo.ui.comparison_seed != .Some(seed) { return false }
         let prefix = "${out_dir}/07_seed_$seed"
         if !check_river_view(mut demo, "${prefix}_before.png", "${prefix}_after.png", mut pixels, mut later) { ok = false }
         demo.step(FtInput { tab_pressed: 1 }, 1.0 / 60.0)
@@ -393,12 +427,12 @@ priv fn check_river_view(
     let ok = true
     // The opening pan covers the narrow northern channel. The comparison
     // camera covers both banks of the bend below the existing bridge.
-    let rows: Vec<u64> = if demo.ui.river_seed.is_some() {
+    let rows: Vec<u64> = if demo.ui.comparison_seed.is_some() {
         [12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 19u64]
     } else {
         [6u64, 7u64, 8u64, 9u64, 10u64, 12u64, 13u64, 15u64, 18u64, 19u64]
     }
-    let last_x = if demo.ui.river_seed.is_some() { 37u64 } else { 35u64 }
+    let last_x = if demo.ui.comparison_seed.is_some() { 37u64 } else { 35u64 }
     for y in rows {
         for x in 31u64..=last_x {
             let pt = tile_screen_center(x, y, demo.ui.cam, vw, vh)
@@ -417,7 +451,7 @@ priv fn check_river_view(
 
     // Stillness alone cannot distinguish the gravel ford from plain dirt.
     // Render the same view with the ford removed and compare each ford tile.
-    let seed = demo.ui.river_seed ?? 0u64
+    let seed = demo.ui.comparison_seed ?? 0u64
     let dry = sim.World.new_zone1_demo_seeded(seed)
     for i in 0..dry.cells.len() {
         if dry.cells[i].terrain is .Ford { dry.cells[i].terrain = .Ground }
@@ -546,7 +580,7 @@ priv fn check_moving_ford(out_dir: str, mut pixels: Vec<u8>, mut later: Vec<u8>)
         let shifted = visit % 2u64 == 0u64
         let seed = if shifted { 19u64 } else { 0u64 }
         if visit > 0u64 { demo.step(FtInput { tab_pressed: 1 }, 1.0 / 60.0) }
-        if demo.ui.river_seed != .Some(seed) || demo.ui.cam.x != cam.x || demo.ui.cam.y != cam.y || demo.ui.cam.zoom != cam.zoom { return false }
+        if demo.ui.comparison_seed != .Some(seed) || demo.ui.cam.x != cam.x || demo.ui.cam.y != cam.y || demo.ui.cam.zoom != cam.zoom { return false }
         let path = if shifted { detour.view_of() } else { straight.view_of() }
         if visit < 2u64 && !drag_gap_route(mut demo, path, "${out_dir}/08_seed_$seed", mut pixels, mut later) { return false }
         if !check_gap_route(demo.world, path, shifted, false) { return false }
@@ -555,6 +589,505 @@ priv fn check_moving_ford(out_dir: str, mut pixels: Vec<u8>, mut later: Vec<u8>)
     let direct = DemoSession.new(.Some(19u64))
     drag_gap_route(mut direct, straight, "${out_dir}/08_seed_19_direct", mut pixels, mut later) &&
     check_gap_route(direct.world, straight, false, true)
+}
+
+priv fn qa_click(mut demo: DemoSession, p: Vec2) needs { GpuHost } {
+    demo.step(make_qa_input(p.x, p.y, 1, 1, 0), 1.0 / 60.0)
+    demo.step(make_qa_input(p.x, p.y, 0, 0, 1), 1.0 / 60.0)
+}
+
+priv fn check_quarry_grid(mut before: Vec<u8>, mut after: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    let vw = INIT_W.to_f32()
+    let vh = INIT_H.to_f32()
+    let demo = DemoSession.new_quarry_fixture()
+    let grid = settings_control_center(.Grid, vw, vh)
+    demo.step(FtInput { debug_pressed: 1 }, 0.0)
+    if !render_frame_readback(demo.world, demo.ui, 0.0, true, grid.x, grid.y, mut before) { return false }
+    qa_click(mut demo, grid)
+    if !render_frame_readback(demo.world, demo.ui, 0.0, true, grid.x, grid.y, mut after) { return false }
+    // The grid must update under the open panel, on the top, front slope and ground.
+    for p in [Vec2 { x: 13.5, y: 4.0 }, Vec2 { x: 13.0, y: 5.5 }, Vec2 { x: 15.0, y: 15.5 }] {
+        let wp = surface_to_world(demo.world, p.x, p.y)
+        let s = world_to_screen(wp.x, wp.y, demo.ui.cam, vw, vh)
+        if terrain_pixel_diff(before, after, s, 10u64) < 5u64 {
+            qa_log("settings: missing projected grid at (${p.x},${p.y})")
+            return false
+        }
+    }
+    true
+}
+
+priv fn qa_fresh_game(demo: DemoSession, settings: sim.WorldSettings) -> bool {
+    let site = sim.zone1_core_site(settings.seed)
+    let w = demo.world
+    if demo.ui.comparison_seed.is_some() || demo.ui.settings_panel.open || w.tick != 0u64 ||
+       w.settings != .Some(settings) || w.core_site != .Some(site) || !(w.cell(site.x, site.y).build is .Core) ||
+       w.width != sim.GENERATED_W || w.height != sim.GENERATED_H ||
+       !(w.cell(sim.START_X + 27u64, sim.START_Y + 9u64).build is .Wall) || w.total_ore_mined != 0u64 ||
+       w.total_plates_smelted != 0u64 || w.total_items_delivered != 0u64 || w.power_demand_mw != 0u64 { return false }
+    for c in w.cells {
+        if !(c.build is .Empty || c.build is .Core || c.build is .Wall) { return false }
+    }
+    w.cells == sim.World.generate(settings).cells
+}
+
+priv fn capture_play(demo: DemoSession, path: str, mut pixels: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    let time = demo.world.tick.to_f32() / 60.0
+    capture_shot(demo.world, demo.ui, time, true, 0.0, 0.0, path, mut pixels) &&
+    check_terrain_void(path, pixels, INIT_W, INIT_H)
+}
+
+// Replay middle-drag travel through the same bounds and picking as live input.
+priv fn qa_pan_to(mut demo: DemoSession, target: Vec2) needs { GpuHost } {
+    let cam = demo.ui.cam
+    demo.step(FtInput {
+        mouse_mid_down: 1, mouse_x: 70.0, mouse_y: 30.0,
+        pan_dx: (cam.x - target.x) * cam.zoom, pan_dy: (cam.y - target.y) * cam.zoom,
+    }, 0.0)
+}
+
+priv fn check_opening_iron(
+    demo: DemoSession, settings: sim.WorldSettings, path: str, mut pixels: Vec<u8>, mut bare: Vec<u8>,
+) -> bool needs { GpuHost, std.sys.Stdio } {
+    if !qa_fresh_game(demo, settings) || !capture_play(demo, path, mut pixels) { return false }
+    let iron = sim.starter_deposits(settings).first_iron
+    let p = tile_screen_center(iron.x, iron.y, demo.ui.cam, INIT_W.to_f32(), INIT_H.to_f32())
+    if !crossing_in_view(p, demo.ui.cam) { return false }
+    // Remove just this patch in a reference frame to catch a culled seam
+    // even if the miner still places on the invisible ore.
+    let ground = sim.World.generate(settings)
+    for y in (iron.y - 1u64)..=(iron.y + 1u64) {
+        for x in (iron.x - 1u64)..=(iron.x + 1u64) {
+            if !(demo.world.cell(x, y).terrain is .IronOre) || !demo.world.can_place(x, y, .Miner) { return false }
+            ground.cells[sim.cell_idx(ground.width, x, y)].terrain = .Ground
+        }
+    }
+    if !render_frame_readback(ground, demo.ui, 0.0, true, 0.0, 0.0, mut bare) { return false }
+    let changed = terrain_pixel_diff(pixels, bare, p, 10u64)
+    qa_log("opening iron seed=${settings.seed} (${iron.x},${iron.y}): changed=$changed/81")
+    changed >= 40u64
+}
+
+priv fn check_distant_build(mut demo: DemoSession, mut before: Vec<u8>, mut after: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    // Look beyond both old quarry edges. The terrain can change with the seed.
+    for y in (sim.START_Y + sim.MAP_H + 8u64)..demo.world.height {
+        for x in (sim.START_X + sim.MAP_W + 8u64)..demo.world.width {
+            if !(demo.world.cell(x, y).terrain is .Ground) { continue }
+            qa_pan_to(mut demo, tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5))
+            let p = tile_screen_center(x, y, demo.ui.cam, INIT_W.to_f32(), INIT_H.to_f32())
+            if !crossing_in_view(p, demo.ui.cam) ||
+               !render_frame_readback(demo.world, demo.ui, 0.0, true, 70.0, 30.0, mut before) ||
+               !check_terrain_void("distant build ($x,$y)", before, INIT_W, INIT_H) { return false }
+            qa_click(mut demo, p)
+            if !qa_hover_matches(demo.ui, x, y) || !(demo.world.cell(x, y).build is .RollerTrough) { return false }
+            demo.step(make_qa_input(70.0, 30.0, 0, 0, 0), 0.0)
+            if !render_frame_readback(demo.world, demo.ui, 0.0, true, 70.0, 30.0, mut after) { return false }
+            let changed = terrain_pixel_diff(before, after, p, 10u64)
+            qa_log("distant belt ($x,$y): changed=$changed/81")
+            return changed >= 16u64
+        }
+    }
+    false
+}
+
+priv fn check_play(out_dir: str, mut before: Vec<u8>, mut after: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    // Use normal launch and the F3 restart constructor. --seed and --core-test
+    // are comparison sessions with different cameras, controls and HUD.
+    let demo = DemoSession.new(.None)
+    let defaults = sim.WorldSettings {}
+    let settings = sim.WorldSettings { seed: 19u64, clearance: sim.MAX_CLEARANCE }
+    let alternate = DemoSession.new_game(settings, FtInput {})
+    if !check_opening_iron(demo, defaults, "${out_dir}/10_launch.png", mut before, mut after) ||
+       !check_opening_iron(alternate, settings, "${out_dir}/12_play_seed19.png", mut before, mut after) ||
+       !check_distant_build(mut alternate, mut before, mut after) { return false }
+
+    let vw = INIT_W.to_f32()
+    let vh = INIT_H.to_f32()
+    for _ in 0..3u64 { demo.step(FtInput { wheel_y: -3.0, mouse_x: vw * 0.5, mouse_y: vh * 0.5 }, 0.0) }
+    if demo.ui.cam.zoom != CAM_MIN_ZOOM || !check_distant_build(mut demo, mut before, mut after) { return false }
+    for x in [0.0f32, demo.world.width.to_f32()] {
+        for y in [0.0f32, demo.world.height.to_f32()] {
+            qa_pan_to(mut demo, tile_to_world(x, y))
+            if !render_frame_readback(demo.world, demo.ui, 0.0, true, 70.0, 30.0, mut before) ||
+               !check_terrain_void("map tip ($x,$y)", before, INIT_W, INIT_H) { return false }
+        }
+    }
+    qa_pan_to(mut demo, tile_to_world(demo.world.width.to_f32() * 0.5, demo.world.height.to_f32() * 0.5))
+    if !capture_play(demo, "${out_dir}/12_play_overview.png", mut before) { return false }
+    let river = false
+    let cliff = false
+    for i in 0..demo.world.cells.len() {
+        let x = i % demo.world.width
+        let y = i / demo.world.width
+        let terrain = demo.world.cells[i].terrain
+        if !crossing_in_view(tile_screen_center(x, y, demo.ui.cam, vw, vh), demo.ui.cam) { continue }
+        if terrain is .River { river = true }
+        if terrain is .Cliff { cliff = true }
+    }
+    if !river || !cliff {
+        qa_log("play overview: river in view=$river cliff in view=$cliff")
+        return false
+    }
+
+    // Approach the known first seam with the mouse. Compare at the same
+    // animation phase without a hover ghost, then verify the first ore is ready.
+    let site = sim.starter_deposits(defaults).first_iron
+    let x = site.x
+    let y = site.y
+    qa_pan_to(mut demo, tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5))
+    for _ in 0..5u64 {
+        let amount = (1.5 / demo.ui.cam.zoom - 1.0) / 0.14
+        if amount < 0.001 { break }
+        demo.step(FtInput { wheel_y: amount, mouse_x: vw * 0.5, mouse_y: vh * 0.5 }, 0.0)
+    }
+    let p = tile_screen_center(x, y, demo.ui.cam, vw, vh)
+    if std.f32.abs(demo.ui.cam.zoom - 1.5) > 0.001 ||
+       !qa_hover_matches(demo.ui, x, y) || !crossing_in_view(p, demo.ui.cam) { return false }
+    let ticks = demo.world.balance.miner_period()
+    qa_click(mut demo, dock_slot_center(2, vw, vh))
+    if !render_frame_readback(demo.world, demo.ui, ticks.to_f32() / 60.0, true, 0.0, 0.0, mut before) { return false }
+    qa_click(mut demo, p)
+    if !qa_hover_matches(demo.ui, x, y) { return false }
+    demo.step(make_qa_input(70.0, 30.0, 0, 0, 0), 0.0)
+    for _ in 0..ticks { demo.world.step_tick() }
+    if demo.ui.hover_active || !capture_play(demo, "${out_dir}/12_play_miner.png", mut after) { return false }
+    let miner = demo.world.cell(x, y)
+    let changed = terrain_pixel_diff(before, after, p, 10u64)
+    qa_log("play iron ($x,$y): build=${miner.build} output=${miner.out_item} changed=$changed/81")
+    miner.build is .Miner && miner.out_item is .IronOre && changed >= 16u64
+}
+
+priv fn check_settings(out_dir: str, mut before: Vec<u8>, mut after: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    if !check_quarry_grid(mut before, mut after) { return false }
+    let vw = INIT_W.to_f32()
+    let vh = INIT_H.to_f32()
+    let dt: f32 = 1.0 / 60.0
+    let demo = DemoSession.new(.None)
+    let defaults = sim.WorldSettings {}
+    if !qa_fresh_game(demo, defaults) { return false }
+    let start = sim.zone1_core_site(defaults.seed)
+    let cam = demo.ui.cam
+    demo.step(FtInput { tool_pressed: 4 }, dt)
+    qa_click(mut demo, tile_screen_center(start.x - 3u64, start.y, cam, vw, vh))
+    if !(demo.world.cell(start.x - 3u64, start.y).build is .Smelter) { return false }
+    for _ in 0..780u64 { demo.world.step_tick() }
+    let f3 = FtInput { debug_pressed: 1 }
+    let esc = FtInput { escape_pressed: 1 }
+    let grid = settings_control_center(.Grid, vw, vh)
+    let restart = settings_control_center(.Restart, vw, vh)
+    let confirm = settings_control_center(.Confirm, vw, vh)
+    let acc = 0u64
+    demo.step_live(f3, TICK_NS, mut acc)
+    if !demo.ui.settings_panel.open || demo.ui.settings_panel.view.global_grid { return false }
+    qa_click(mut demo, grid)
+    qa_click(mut demo, settings_control_center(.Seed, vw, vh))
+    for digit in [1i32, 0, 0, 1] {
+        demo.step_live(FtInput { digit_pressed: digit, tool_pressed: digit, tab_pressed: 1,
+                               pause_pressed: 1, key_s: 1, wheel_y: 1.0 }, TICK_NS, mut acc)
+    }
+    for _ in sim.MIN_CLEARANCE..sim.MAX_CLEARANCE {
+        qa_click(mut demo, settings_control_center(.SizeUp, vw, vh))
+    }
+    let settings = sim.WorldSettings { seed: 1001u64, clearance: sim.MAX_CLEARANCE }
+    if demo.ui.settings_panel.draft != settings || demo.world.settings != .Some(defaults) ||
+       demo.world.tick != 780u64 || demo.ui.paused || !(demo.ui.tool is .Smelter) ||
+       demo.ui.cam.x != cam.x || demo.ui.cam.y != cam.y || demo.ui.cam.zoom != cam.zoom || demo.ui.hover_active { return false }
+    if !capture_shot(demo.world, demo.ui, 0.0, true, restart.x, restart.y, "${out_dir}/10_settings.png", mut after) { return false }
+    qa_click(mut demo, restart)
+    if !demo.ui.settings_panel.open || demo.world.tick != 780u64 ||
+       !capture_shot(demo.world, demo.ui, 0.0, true, confirm.x, confirm.y, "${out_dir}/10_restart_confirm.png", mut before) { return false }
+    qa_click(mut demo, settings_control_center(.Cancel, vw, vh))
+    if !demo.ui.settings_panel.open || demo.ui.settings_panel.draft != settings || demo.world.settings != .Some(defaults) ||
+       demo.world.tick != 780u64 || !(demo.world.cell(start.x - 3u64, start.y).build is .Smelter) { return false }
+    qa_click(mut demo, restart)
+    qa_click(mut demo, confirm)
+    demo.step(FtInput { tab_pressed: 1, mouse_x: 70.0, mouse_y: 30.0 }, dt)
+    if !qa_fresh_game(demo, settings) || !demo.ui.settings_panel.view.global_grid || demo.ui.hover_active ||
+       !(demo.ui.tool is .RollerTrough) || !(demo.world.cell(start.x - 3u64, start.y).build is .Empty) { return false }
+    if !capture_shot(demo.world, demo.ui, 0.0, true, 70.0, 30.0, "${out_dir}/10_restarted_grid.png", mut after) { return false }
+    demo.step(f3, dt)
+    if demo.ui.settings_panel.draft != settings { return false }
+    qa_click(mut demo, settings_control_center(.Defaults, vw, vh))
+    if demo.ui.settings_panel.draft != defaults || demo.world.settings != .Some(settings) { return false }
+    qa_click(mut demo, grid)
+    if demo.should_quit(esc) { return false }
+    demo.step(esc, dt)
+    if !demo.should_quit(esc) || demo.ui.settings_panel.draft != settings || !qa_fresh_game(demo, settings) ||
+       !render_frame_readback(demo.world, demo.ui, 0.0, true, 70.0, 30.0, mut before) { return false }
+    let .Some(site) = demo.world.core_site else { return false }
+    let edge = tile_to_world(site.x.to_f32() + 0.5, (site.y - settings.start_size() / 2u64).to_f32())
+    let s = world_to_screen(edge.x, edge.y, demo.ui.cam, vw, vh)
+    terrain_pixel_diff(before, after, s, 60u64) >= 12u64
+}
+
+priv fn check_balance(out_dir: str, mut pixels: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    let vw = INIT_W.to_f32()
+    let vh = INIT_H.to_f32()
+    let f3 = FtInput { debug_pressed: 1 }
+    let pause = FtInput { pause_pressed: 1 }
+    let tab = FtInput { tab_pressed: 1 }
+    let balance_tab = settings_control_center(.BalanceTab, vw, vh)
+    let confirm = settings_control_center(.Confirm, vw, vh)
+    let demo = DemoSession.new(.Some(0u64))
+    demo.ui.cam = Camera25D.zone1_default()
+    let baseline = sim.World.new_zone1_demo()
+    for _ in 0..780u64 {
+        demo.world.step_tick()
+        baseline.step_tick()
+    }
+    let acc = 0u64
+    demo.step_live(pause, TICK_NS, mut acc)
+    demo.step_live(f3, TICK_NS, mut acc)
+    qa_click(mut demo, balance_tab)
+    for key in [sim.BalanceKey.BeltRate, .MinerRate, .SmelterRate, .SmelterBuffer, .MinerPower, .SmelterPower] {
+        qa_click(mut demo, settings_control_center(.BalanceUp(key), vw, vh))
+    }
+    let down = settings_control_center(.BalanceDown(.CorePower), vw, vh)
+    qa_click(mut demo, down)
+    let tuned = demo.world.balance
+    if tuned.value(.BeltRate) != 120u64 || tuned.value(.MinerRate) != 120u64 || tuned.value(.SmelterRate) != 60u64 ||
+       tuned.value(.SmelterBuffer) != 3u64 || demo.world.power_demand_mw != 21u64 || demo.world.power_supply_mw != 23u64 { return false }
+    demo.step_live(f3, TICK_NS, mut acc)
+    let p = tile_screen_center(16u64, 9u64, demo.ui.cam, vw, vh)
+    demo.step_live(make_qa_input(p.x, p.y, 0, 0, 0), TICK_NS, mut acc)
+    if !demo.ui.paused || !qa_hover_matches(demo.ui, 16u64, 9u64) || demo.world.tick != baseline.tick ||
+       cycle_percent(tuned, demo.world.cell(16u64, 9u64)) != 50u64 ||
+       !capture_shot(demo.world, demo.ui, 0.0, true, p.x, p.y, "${out_dir}/11_balance_rates.png", mut pixels) { return false }
+
+    // At the new speed the half-finished plate comes out in 30 ticks instead of 60.
+    for i in 0..30u64 {
+        demo.step_live(if i == 0u64 { pause } else { FtInput {} }, TICK_NS, mut acc)
+        baseline.step_tick()
+    }
+    if demo.world.tick != baseline.tick || demo.world.total_plates_smelted <= baseline.total_plates_smelted ||
+       demo.world.total_ore_mined <= baseline.total_ore_mined { return false }
+
+    // Both diagnostic views receive live changes. Restart retires both views.
+    demo.step(tab, 0.0)
+    if demo.world.balance != tuned || demo.world.tick != 0u64 || demo.world.power_supply_mw != 23u64 { return false }
+    demo.step(tab, 0.0)
+    if demo.world.tick != baseline.tick { return false }
+    demo.step(f3, 0.0)
+    qa_click(mut demo, settings_control_center(.Restart, vw, vh))
+    qa_click(mut demo, confirm)
+    demo.step(tab, 0.0)
+    if !qa_fresh_game(demo, sim.WorldSettings {}) || demo.world.balance != tuned || demo.world.power_supply_mw != 23u64 { return false }
+
+    let start = sim.zone1_core_site(0u64)
+    qa_click(mut demo, tile_screen_center(start.x - 3u64, start.y, demo.ui.cam, vw, vh))
+    demo.step_live(FtInput {}, TICK_NS, mut acc)
+    demo.step(f3, 0.0)
+    qa_click(mut demo, balance_tab)
+    qa_click(mut demo, down)
+    if demo.world.tick != 1u64 || !(demo.world.cell(start.x - 3u64, start.y).build is .RollerTrough) ||
+       !capture_shot(demo.world, demo.ui, 0.0, true, down.x, down.y, "${out_dir}/11_balance.png", mut pixels) { return false }
+    demo.step(f3, 0.0)
+    let .Some(site) = demo.world.core_site else { return false }
+    let corner = tile_screen_center(site.x + 1u64, site.y + 1u64, demo.ui.cam, vw, vh)
+    demo.step(make_qa_input(corner.x, corner.y, 0, 0, 0), 0.0)
+    let updated = tuned.stepped(.CorePower, false)
+    if demo.world.balance != updated || demo.world.power_supply_mw != 22u64 ||
+       !qa_hover_matches(demo.ui, site.x + 1u64, site.y + 1u64) ||
+       !capture_shot(demo.world, demo.ui, 0.0, true, corner.x, corner.y, "${out_dir}/11_balance_restarted.png", mut pixels) { return false }
+    demo.step(f3, 0.0)
+    qa_click(mut demo, balance_tab)
+    qa_click(mut demo, settings_control_center(.BalanceDefaults, vw, vh))
+    demo.step(f3, 0.0)
+    demo.world.balance == sim.Balance.default() && demo.world.power_supply_mw == sim.CORE_POWER_MW &&
+    demo.world.tick == 1u64 && demo.world.cell(start.x - 3u64, start.y).build is .RollerTrough
+}
+
+priv fn build_core_route(
+    mut demo: DemoSession, site: sim.CoreSite, prefix: str, mut before: Vec<u8>, mut after: Vec<u8>,
+) -> bool needs { GpuHost, std.sys.Stdio } {
+    let vw = INIT_W.to_f32()
+    let vh = INIT_H.to_f32()
+    let dt: f32 = 1.0 / 60.0
+    let cam = demo.ui.cam
+    // Park the pointer on the comparison hint to keep both captures free of ghosts.
+    let hint = Vec2 { x: 90.0, y: 34.0 }
+    let under = screen_to_surface(demo.world, hint.x, hint.y, cam, vw, vh)
+    if !sim.in_bounds(demo.world.width, demo.world.height, under.x, under.y) { return false }
+    qa_click(mut demo, hint)
+    if demo.ui.hover_active || !(demo.world.cell(under.x.to_u64(), under.y.to_u64()).build is .Empty) { return false }
+    if !check_core_cliffs(demo, mut before, mut after) { return false }
+    if !capture_shot(demo.world, demo.ui, 0.0, true, hint.x, hint.y, "${prefix}_before.png", mut before) { return false }
+
+    qa_click(mut demo, dock_slot_center(3, vw, vh))
+    for y in (site.y - 1u64)..=(site.y + 1u64) {
+        for x in (site.x - 1u64)..=(site.x + 1u64) {
+            let p = tile_screen_center(x, y, cam, vw, vh)
+            qa_click(mut demo, p)
+            if demo.world.cell(x, y).build is .Smelter { return false }
+            demo.step(FtInput { mouse_x: p.x, mouse_y: p.y, mouse_right_pressed: 1 }, dt)
+            if !qa_hover_matches(demo.ui, x, y) || !demo.world.is_core_pad(x, y) ||
+               !(demo.world.building_cell(x, y).build is .Core) || demo.world.can_place(x, y, .Smelter) { return false }
+        }
+    }
+    let corner = tile_screen_center(site.x + 1u64, site.y + 1u64, cam, vw, vh)
+    if !capture_shot(demo.world, demo.ui, 0.0, true, corner.x, corner.y, "${prefix}_pad.png", mut after) { return false }
+    let sx = site.x + 3u64
+    let gap = sim.START_X + 27u64
+    for y in [site.y - 3u64, site.y] {
+        let p = tile_screen_center(sx, y, cam, vw, vh)
+        if !crossing_in_view(p, cam) || !(demo.world.cell(sx, y).build is .Empty) { return false }
+        qa_click(mut demo, p)
+        if !qa_hover_matches(demo.ui, sx, y) || !(demo.world.cell(sx, y).build is .Smelter) { return false }
+    }
+    qa_click(mut demo, dock_slot_center(0, vw, vh))
+    for x in (sx + 1u64)..=gap {
+        let p = tile_screen_center(x, site.y, cam, vw, vh)
+        if !crossing_in_view(p, cam) || !(demo.world.cell(x, site.y).build is .Empty) { return false }
+        demo.step(make_qa_input(p.x, p.y, 1, if x == sx + 1u64 { 1 } else { 0 }, 0), dt)
+        if !qa_hover_matches(demo.ui, x, site.y) { return false }
+        if x == gap { demo.step(make_qa_input(p.x, p.y, 0, 0, 1), dt) }
+    }
+    demo.step(make_qa_input(hint.x, hint.y, 0, 0, 0), dt)
+    if !capture_shot(demo.world, demo.ui, 0.0, true, hint.x, hint.y, "${prefix}_after.png", mut after) { return false }
+    for y in [site.y - 3u64, site.y] {
+        let last = if y == site.y { gap } else { sx }
+        for x in sx..=last {
+            let p = tile_screen_center(x, y, cam, vw, vh)
+            if terrain_pixel_diff(before, after, p, 10u64) < 16u64 {
+                qa_log("core_route $prefix ($x,$y): missing visible placement")
+                return false
+            }
+        }
+    }
+    true
+}
+
+// Use the initialized FreeType metrics and a real narrow render target.
+priv fn check_core_hint(out_dir: str) -> bool needs { GpuHost } {
+    let width = 400u32
+    let height = 600u32
+    if GpuHost.init(width, height, 1) == 0 { return false }
+    defer GpuHost.shutdown()
+    let pixels = Vec.filled((width * height * 4u32).to_u64(), 0u8)
+    let demo = DemoSession.new_core_test()
+    let dt: f32 = 1.0 / 60.0
+    let input = FtInput { win_w: width.to_i32(), win_h: height.to_i32(), tab_pressed: 1 }
+    demo.step(input, dt)
+    input.tab_pressed = 0
+    for paused in [false, true] {
+        input.pause_pressed = if paused { 1 } else { 0 }
+        demo.step(input, dt)
+        input.pause_pressed = 0
+        let hint = comparison_hint(19u64, true, paused, width.to_f32(), height.to_f32())
+        let right = hint.x + hint.width
+        if demo.ui.paused != paused || demo.ui.comparison_seed != .Some(19u64) ||
+           hint.label.contains("PAUSED") != paused || !hint.label.contains("SEED 19") ||
+           hint.x < 0.0 || right > width.to_f32() { return false }
+        input.mouse_y = hint.y + COMPARISON_HINT_H * 0.5
+        input.mouse_x = right + 3.0
+        demo.step(input, dt)
+        if !demo.ui.hover_active { return false }
+        input.mouse_x = right - 3.0
+        input.mouse_left_pressed = 1
+        demo.step(input, dt)
+        input.mouse_left_pressed = 0
+        if demo.ui.hover_active || demo.ui.drag_has_prev { return false }
+        submit_scene(demo.world, demo.ui, 0.0, true, input.mouse_x, input.mouse_y, width.to_f32(), height.to_f32())
+        let state = if paused { "paused" } else { "running" }
+        if !read_frame(mut pixels) || !save_png_fast("${out_dir}/09_core_narrow_$state.png", pixels, width, height) { return false }
+    }
+    // At 400 px the hover card must fit under both production cards.
+    let vw = width.to_f32()
+    let vh = height.to_f32()
+    input.debug_pressed = 1
+    demo.step(input, dt)
+    input.debug_pressed = 0
+    for control in [SettingsControl.BalanceTab, .BalanceDown(.CorePower), .WorldTab, .Restart, .Confirm] {
+        let p = settings_control_center(control, vw, vh)
+        input.mouse_x = p.x
+        input.mouse_y = p.y
+        input.mouse_left_pressed = 1
+        demo.step(input, dt)
+        input.mouse_left_pressed = 0
+        demo.step(input, dt)
+    }
+    let .Some(site) = demo.world.core_site else { return false }
+    input.mouse_x = vw * 0.5
+    input.mouse_y = vh * 0.5
+    demo.step(input, dt)
+    if !qa_fresh_game(demo, sim.WorldSettings { seed: 19u64 }) || !demo.ui.paused || demo.world.power_supply_mw != 23u64 ||
+       !qa_hover_matches(demo.ui, site.x, site.y) { return false }
+    submit_scene(demo.world, demo.ui, 0.0, true, input.mouse_x, input.mouse_y, vw, vh)
+    read_frame(mut pixels) && save_png_fast("${out_dir}/11_balance_narrow.png", pixels, width, height)
+}
+
+priv fn check_core_cliffs(demo: DemoSession, mut pixels: Vec<u8>, mut bare: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    let .Some(seed) = demo.ui.comparison_seed else { return false }
+    let w = demo.world
+    let ground = sim.World.new_zone1_core_test(seed)
+    let ui = UiState.new_default()
+    let checked = 0u64
+    // A solid corner with clear floor to the west and north has no tree at
+    // its foot. Removing it also exposes no new east- or south-facing foot.
+    for y in 1u64..(w.height - 1u64) {
+        for x in 1u64..(w.width - 1u64) {
+            if !(w.cell(x, y).terrain is .Cliff && w.cell(x + 1u64, y).terrain is .Cliff &&
+                 w.cell(x, y + 1u64).terrain is .Cliff && w.cell(x + 1u64, y + 1u64).terrain is .Cliff) { continue }
+            let tx = x.to_f32() + 0.5
+            let ty = y.to_f32() + 0.5
+            if surface_lift(w, tx, ty, false) > 0.0 { continue }
+            let west = w.building_cell(x - 1u64, y)
+            let north = w.building_cell(x, y - 1u64)
+            if !(west.terrain is .Ground && west.build is .Empty && north.terrain is .Ground && north.build is .Empty) { continue }
+
+            let center = tile_to_world(tx, ty)
+            ui.cam = Camera25D { x: center.x, y: center.y, zoom: demo.ui.cam.zoom }
+            let index = sim.cell_idx(w.width, x, y)
+            ground.cells[index] = sim.Cell {}
+            if !render_frame_readback(w, ui, 0.0, false, 0.0, 0.0, mut pixels) ||
+               !render_frame_readback(ground, ui, 0.0, false, 0.0, 0.0, mut bare) { return false }
+            ground.cells[index] = w.cells[index]
+            for p in [Vec2 { x: tx, y: ty }, Vec2 { x: tx - 0.3, y: ty }, Vec2 { x: tx - 0.7, y: ty },
+                      Vec2 { x: tx, y: ty - 0.3 }, Vec2 { x: tx, y: ty - 0.7 }] {
+                let gx = p.x.to_u64()
+                let gy = p.y.to_u64()
+                let cliff = gx == x && gy == y
+                let wp = tile_to_world(p.x, p.y)
+                let s = world_to_screen(wp.x, wp.y, ui.cam, INIT_W.to_f32(), INIT_H.to_f32())
+                let changed = sample_pixel_diff(pixels, bare, s, 12u64, true)
+                if w.can_place(gx, gy, .RollerTrough) == cliff || (cliff && changed < 40u64) || (!cliff && changed > 0u64) {
+                    qa_log("core_cliffs seed=$seed (${p.x},${p.y}): cliff=$cliff changed=$changed/81")
+                    return false
+                }
+            }
+            checked += 1u64
+            if checked == 2u64 { return true }
+        }
+    }
+    qa_log("core_cliffs seed=$seed: found only $checked exposed rock corners")
+    false
+}
+
+priv fn check_core_sites(out_dir: str, mut before: Vec<u8>, mut after: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    let demo = DemoSession.new_core_test()
+    let cam = demo.ui.cam
+    for visit in 0..4u64 {
+        if visit > 0u64 { demo.step(FtInput { tab_pressed: 1 }, 1.0 / 60.0) }
+        let seed = if visit % 2u64 == 0u64 { 0u64 } else { 19u64 }
+        let site = sim.zone1_core_site(seed)
+        if demo.ui.comparison_seed != .Some(seed) || demo.world.core_site != .Some(site) ||
+           demo.ui.cam.x != cam.x || demo.ui.cam.y != cam.y || demo.ui.cam.zoom != cam.zoom { return false }
+        if visit < 2u64 && !build_core_route(mut demo, site, "${out_dir}/09_core_$seed", mut before, mut after) {
+            qa_log("core_route seed $seed: failed input or capture")
+            return false
+        }
+        let sx = site.x + 3u64
+        let gap = sim.START_X + 27u64
+        if !(demo.world.cell(sx, site.y - 3u64).build is .Smelter) || !(demo.world.cell(sx, site.y).build is .Smelter) { return false }
+        for x in (sx + 1u64)..=gap {
+            let c = demo.world.cell(x, site.y)
+            if !(c.terrain is .Ground && c.build is .RollerTrough && c.dir is .East) || c.is_bridge { return false }
+        }
+    }
+    demo.step(FtInput { pause_pressed: 1, mouse_x: 90.0, mouse_y: 34.0 }, 1.0 / 60.0)
+    let center = tile_to_world(demo.world.width.to_f32() * 0.5, demo.world.height.to_f32() * 0.5)
+    demo.ui.cam = Camera25D { x: center.x, y: center.y, zoom: CAM_MIN_ZOOM }
+    capture_shot(demo.world, demo.ui, 0.0, false, 90.0, 34.0, "${out_dir}/09_core_overview_paused.png", mut after)
 }
 
 priv fn check_cliff_rim(mut pixels: Vec<u8>, mut bare: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
@@ -595,12 +1128,6 @@ priv fn check_cliff_rim(mut pixels: Vec<u8>, mut bare: Vec<u8>) -> bool needs { 
 }
 
 priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.Stdio } {
-    if GpuHost.init(INIT_W, INIT_H, 1) == 0 {
-        std.sys.Stdio.eprintln("error: failed to initialize headless 2.5D wgpu engine for QA")
-        return 2u8
-    }
-    defer GpuHost.shutdown()
-
     let clip_dir = "${out_dir}/clip"
     std.sys.Fs.make_dir_all(out_dir) catch {
         _ => {
@@ -615,14 +1142,19 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
         }
     }
 
+    qa_log("=== FactoryTower 2.5D Headless Vulkan QA Suite -> $out_dir ===")
+    let all_ok = check_core_hint(out_dir)
+    qa_log("QA_CHECK core_hint -> ${if all_ok { "PASS" } else { "FAIL" }}")
+    if GpuHost.init(INIT_W, INIT_H, 1) == 0 {
+        std.sys.Stdio.eprintln("error: failed to initialize headless 2.5D wgpu engine for QA")
+        return 2u8
+    }
+    defer GpuHost.shutdown()
     let vw = INIT_W.to_f32()
     let vh = INIT_H.to_f32()
     let nbytes: u64 = INIT_W.to_u64() * INIT_H.to_u64() * 4u64
     let pixels: Vec<u8> = Vec.filled(nbytes, 0u8)
     let ref_pixels: Vec<u8> = Vec.filled(nbytes, 0u8)
-    let all_ok = true
-
-    qa_log("=== FactoryTower 2.5D Headless Vulkan QA Suite -> $out_dir ===")
 
     // =========================================================================
     // SUITE 1: World Pan & Zoom Coverage Suite
@@ -634,7 +1166,7 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
     let ui = UiState.new_default()
     let t_s1 = world.tick.to_f32() / 60.0
 
-    // 01_default_view.png: exact default camera hovering Smelter #1 (16, 9)
+    // 01_default_view.png: quarry fixture camera hovering Smelter #1 (16, 9)
     ui.cam = Camera25D.zone1_default()
     ui.hover_active = true
     ui.hover_gx = 16u64
@@ -716,6 +1248,18 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
     let ford_ok = check_moving_ford(out_dir, mut pixels, mut ref_pixels)
     qa_log("QA_CHECK moving_ford -> ${if ford_ok { "PASS" } else { "FAIL" }}")
     if !ford_ok { all_ok = false }
+    let core_ok = check_core_sites(out_dir, mut pixels, mut ref_pixels)
+    qa_log("QA_CHECK core_sites -> ${if core_ok { "PASS" } else { "FAIL" }}")
+    if !core_ok { all_ok = false }
+    let play_ok = check_play(out_dir, mut pixels, mut ref_pixels)
+    qa_log("QA_CHECK generated_play -> ${if play_ok { "PASS" } else { "FAIL" }}")
+    if !play_ok { all_ok = false }
+    let settings_ok = check_settings(out_dir, mut pixels, mut ref_pixels)
+    qa_log("QA_CHECK settings -> ${if settings_ok { "PASS" } else { "FAIL" }}")
+    if !settings_ok { all_ok = false }
+    let balance_ok = check_balance(out_dir, mut pixels)
+    qa_log("QA_CHECK balance -> ${if balance_ok { "PASS" } else { "FAIL" }}")
+    if !balance_ok { all_ok = false }
     let ux_world = sim.World.new_zone1_demo()
     for _ in 0u64..780u64 {
         ux_world.step_tick()
@@ -1007,25 +1551,19 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
     }
 }
 
-priv fn run_headless_screenshot(out_path: str, river_seed: Option<u64>) -> u8 needs { GpuHost, std.sys.Fs, std.sys.Stdio } {
+priv fn run_headless_screenshot(out_path: str, move demo: DemoSession) -> u8 needs { GpuHost, std.sys.Fs, std.sys.Stdio } {
     if GpuHost.init(INIT_W, INIT_H, 1) == 0 {
         std.sys.Stdio.eprintln("error: failed to initialize headless 2.5D wgpu engine")
         return 2u8
     }
     defer GpuHost.shutdown()
 
-    let demo = DemoSession.new(river_seed)
-    for _ in 0..WARMUP_TICKS {
-        demo.world.step_tick()
+    // Keep diagnostic comparisons at their familiar phase. Normal screenshots
+    // show the exact launch state, before any input or simulation ticks.
+    if demo.ui.comparison_seed.is_some() {
+        for _ in 0..WARMUP_TICKS { demo.world.step_tick() }
     }
-
-    if river_seed.is_none() {
-        demo.ui.tool = .Smelter
-        demo.ui.hover_active = true
-        demo.ui.hover_gx = 16u64
-        demo.ui.hover_gy = 9u64
-    }
-    let time_sec = WARMUP_TICKS.to_f32() / 60.0
+    let time_sec = demo.world.tick.to_f32() / 60.0
 
     let nbytes: u64 = INIT_W.to_u64() * INIT_H.to_u64() * 4u64
     let pixels: Vec<u8> = Vec.filled(nbytes, 0u8)
@@ -1050,14 +1588,13 @@ priv fn run_headless_screenshot(out_path: str, river_seed: Option<u64>) -> u8 ne
     0u8
 }
 
-priv fn run_live(river_seed: Option<u64>) -> u8 needs { GpuHost, std.sys.Stdio } {
+priv fn run_live(move demo: DemoSession) -> u8 needs { GpuHost, std.sys.Stdio } {
     if GpuHost.init(INIT_W, INIT_H, 0) == 0 {
         std.sys.Stdio.eprintln("error: failed to initialize 2.5D SDL3 + wgpu window")
         return 2u8
     }
     defer GpuHost.shutdown()
 
-    let demo = DemoSession.new(river_seed)
     let running = true
 
     let start_ns = GpuHost.now_ns()
@@ -1066,7 +1603,7 @@ priv fn run_live(river_seed: Option<u64>) -> u8 needs { GpuHost, std.sys.Stdio }
 
     while running {
         let inp = FtInput {}
-        if GpuHost.poll_input(mut inp) == 0 || inp.quit_requested != 0 {
+        if GpuHost.poll_input(mut inp) == 0 || demo.should_quit(inp) {
             running = false
             break
         }
@@ -1079,23 +1616,8 @@ priv fn run_live(river_seed: Option<u64>) -> u8 needs { GpuHost, std.sys.Stdio }
             TICK_NS
         }
         last_ns = now_ns
-        let dt = dt_ns.to_f32() / 1_000_000_000.0
         let time_sec = (now_ns - start_ns).to_f32() / 1_000_000_000.0
-
-        demo.step(inp, dt)
-
-        // Exact 60 TPS deterministic fixed-step simulation
-        if !demo.ui.paused {
-            acc_ns += dt_ns
-            let steps: u64 = 0u64
-            while acc_ns >= TICK_NS && steps < 4u64 {
-                demo.world.step_tick()
-                acc_ns -= TICK_NS
-                steps += 1u64
-            }
-        } else {
-            acc_ns = 0u64
-        }
+        demo.step_live(inp, dt_ns, mut acc_ns)
 
         submit_scene(demo.world, demo.ui, time_sec, true, inp.mouse_x, inp.mouse_y, inp.win_w.to_f32(), inp.win_h.to_f32())
         let _ = GpuHost.render_frame()
@@ -1123,12 +1645,21 @@ pub fn main() -> u8 {
             } else if args.contains("--river-test") {
                 river_seed = .Some(1u64)
             }
-            match parse_flag_value(args, "--qa", "--qa=") {
-                .Some(out_dir) => run_qa_suite(out_dir),
-                .None => match parse_flag_value(args, "--screenshot", "--screenshot=") {
-                    .Some(path) => run_headless_screenshot(path, river_seed),
-                    .None => run_live(river_seed),
-                },
+            if parse_flag_value(args, "--qa", "--qa=") is .Some(out_dir) {
+                return run_qa_suite(out_dir)
+            }
+            let demo = if args.contains("--core-test") {
+                if river_seed.is_some() {
+                    std.sys.Stdio.eprintln("error: --core-test uses fixed seeds and cannot be combined with --river-test or --seed")
+                    return 2u8
+                }
+                DemoSession.new_core_test()
+            } else {
+                DemoSession.new(river_seed)
+            }
+            match parse_flag_value(args, "--screenshot", "--screenshot=") {
+                .Some(path) => run_headless_screenshot(path, move demo),
+                .None => run_live(move demo),
             }
         }
     }

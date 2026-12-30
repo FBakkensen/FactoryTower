@@ -9,7 +9,8 @@ Use the roadmap for current priorities and [status](STATUS.md) for what works in
 ## Current Progress
 
 - **Built.** The [native Blood architecture](tech-notes.md#native-blood-architecture-settled--d-016-d-020) supports the deterministic simulation (Milestone 0) and live 2.5D engine, build tools and visual QA (Milestone 1.0). [Isometric sprites](visual-direction.md#camera-90-grid--25d-isometric-sprite-engine-d-009-d-020) won the comparison with live 3D (D-020).
-- **Approved in play.** The [opening quarry and HUD](visual-direction.md#opening-scene-review) passed visual review, with three fixes verified. The [cliff study](../design/assets/terrain-study/README.md) led to the approved taller ledge and [both belt loops](STATUS.md#ordered-roadmap).
+- **Generated opening approved · 2026-12-30.** [Launch and confirmed restart](STATUS.md#starting-and-restarting) give you a Core and Bastion Wall in a [128×96 world](STATUS.md#generated-core-sites) with painted cliffs. The camera frames the clearing and both iron deposits. Flat belts can reach both deposits and coal. F3 controls the seed, starting area, grid and [factory balance](STATUS.md#factory-balance).
+- **Approved in play.** The [quarry demo and HUD](visual-direction.md#opening-scene-review) passed visual review, with three fixes verified. The [cliff study](../design/assets/terrain-study/README.md) led to the approved taller ledge and [both belt loops](STATUS.md#ordered-roadmap).
 - **Design direction.** See [scale progression](game-design.md#scale-progression), [wave rhythm](game-design.md#tower-defense-rhythm), [logistics ratios](game-design.md#logistics--ratio-math), [production depth](game-design.md#production-chain-depth--open-scope), [power](game-design.md#power-grid--energy-weapons-tradeoff), [combat roles](game-design.md#combat-roles--readability) and [research and victory](game-design.md#progression-unlocks--winloss-loop).
 
 ## Design references
@@ -20,7 +21,7 @@ The original milestone numbers describe scope. The [roadmap](roadmap.html) sets 
 
 - **[Milestone 1.5 layout](procedural-terrain-research.md)** — Place Zones 1–3, the Core pad, Bastion chokepoint and winding river with guaranteed shallow fords before adding warped spot-noise ore patches.
 - **[Custom terrain kit](procedural-terrain-research.md#61-exact-minimal-custom-asset-kit-100-agent-generated-zero-stock-packs)** — About 21 textures and atlases in the 2A + 2B style. Four seamless 512×512 ground textures cover alpine grass, quarry dirt, ochre scree and river gravel. The kit includes `river_caustics.png`, a 15-sprite red-ochre Dual-Grid `cliff_atlas.png` aligned 1:1 with `.Cliff` tiles, ore veins, two pine clusters, two boulders and three ground decals.
-- **Rendering and checks** — The design uses Vulkan splat blending and Poisson-disk prop placement in `app/`. Proposed checks include breadth-first search for playability across 100+ seeds in `sim/` and side-by-side comparison of three distinct seeds with [the QA script](../scripts/qa_verify.sh).
+- **Rendering and checks** — The design calls for Vulkan splat blending and Poisson-disk prop placement in `app/`. [Terrain tests](../sim/settings_tests.blood) already search for flat routes across 100+ seeds. Use [ordinary play](visual-direction.md#generated-terrain-in-play) to judge the scenery.
 
 ### Combat and power
 
@@ -67,7 +68,8 @@ The original milestone numbers describe scope. The [roadmap](roadmap.html) sets 
   - `design/renders/compare-B-25d-sprites.png` — **Winner (Contender B):** custom agent-generated 2.5D isometric sprites + FreeType HUD
   - `design/renders/milestone-1-live-25d.png` — **Milestone 1.0:** Live Vulkan 2.5D isometric sprite engine (`wgpu-native` + `SDL3` + FreeType HUD + Quarry Apron Belts)
 - Automated Visual & Gameplay QA (`scripts/qa_verify.sh` → `design/qa/`):
-  - `design/qa/sheet_world.png` — 4-view pan & zoom sweep (Default, Central Core West, River East, Full Overview)
+  - [Ordinary play](../design/qa/sheet_play.png) — Starting views on seeds 0 and 19, a zoomed-out view and a miner on iron
+  - `design/qa/sheet_world.png` — 4-view pan & zoom sweep (Quarry Demo, Central Core West, River East, Full Overview)
   - `design/qa/sheet_belts.png` — Multi-phase belt flow + backed-up item visibility verification
   - `design/qa/sheet_ux.png` — Real-input UX suite (build ghost, auto-turn L-drag & Auto-Bridge, invalid red ghost, Brownout HUD)
   - `design/qa/gameplay_clip.mp4` — 3-second real-time 60 TPS gameplay pan clip

@@ -1,0 +1,413 @@
+namespace app
+
+// View and balance apply immediately. Only a confirmed restart uses the world draft.
+@derive(Copy, Eq)
+pub struct ViewSettings {
+    pub global_grid: bool = false,
+}
+
+@derive(Copy, Eq)
+pub enum SettingsAction { None, Restart }
+
+@derive(Copy, Eq)
+priv enum SeedFocus { Off, Selected, Editing, Overflow }
+
+@derive(Copy, Eq)
+priv enum SettingsPage { World, Balance }
+
+pub struct SettingsPanel {
+    pub open: bool = false,
+    pub draft: sim.WorldSettings = sim.WorldSettings {},
+    pub view: ViewSettings = ViewSettings {},
+    pub balance: sim.Balance = sim.Balance.default(),
+    priv page: SettingsPage = .World,
+    priv focus: SeedFocus = .Off,
+    priv pending: SettingsAction = .None,
+    priv scroll: f32 = 0.0,
+}
+
+@derive(Copy, Eq)
+pub enum SettingsControl {
+    WorldTab, BalanceTab, BalanceDown(sim.BalanceKey), BalanceUp(sim.BalanceKey), BalanceDefaults,
+    Close, Grid, Seed, SeedDown, SeedUp, SizeDown, SizeUp,
+    Defaults, Restart, Cancel, Confirm,
+}
+
+// A short list of visible widgets is the source of truth for drawing, hit
+// testing and QA. Each row owns its spacing and can be reused in another menu.
+@derive(Copy, Eq)
+priv enum WidgetStyle {
+    Title, Section, Label, Hint, Warning, Rule,
+    Tab(bool), Button, Primary, Disabled, Toggle(bool), Value, Field(SeedFocus),
+}
+
+priv struct SettingsWidget {
+    priv style: WidgetStyle,
+    priv label: str,
+    priv control: Option<SettingsControl>,
+    priv x: f32, priv y: f32, priv w: f32, priv h: f32,
+}
+
+priv fn SettingsWidget.contains(widget: SettingsWidget, mx: f32, my: f32) -> bool {
+    mx >= widget.x && mx < widget.x + widget.w && my >= widget.y && my < widget.y + widget.h
+}
+
+priv const CONTENT_W: f32 = 302.0
+priv const PANEL_PAD: f32 = 18.0
+priv const MIN_SETTINGS_HEIGHT: f32 = 360.0
+
+priv struct SettingsForm {
+    priv widgets: Vec<SettingsWidget> = [],
+    priv x: f32,
+    priv y: f32,
+    priv row: f32 = 0.0,
+}
+
+priv fn SettingsForm.add(
+    mut form: SettingsForm, style: WidgetStyle, move label: str, control: Option<SettingsControl>,
+    left: f32, top: f32, width: f32, height: f32,
+) {
+    form.widgets.push(SettingsWidget {
+        style: style, label: move label, control: control,
+        x: form.x + left, y: form.row + top, w: width, h: height,
+    })
+}
+
+priv fn SettingsForm.toggle(mut form: SettingsForm, move label: str, control: SettingsControl, on: bool) {
+    form.add(.Toggle(on), move label, .Some(control), 0.0, 0.0, CONTENT_W, 38.0)
+    form.row += 52.0
+}
+
+@derive(Copy)
+priv struct Stepper {
+    priv can_down: bool,
+    priv can_up: bool,
+    priv down: SettingsControl,
+    priv up: SettingsControl,
+    priv field: Option<SettingsControl> = .None,
+    priv focus: SeedFocus = .Off,
+}
+
+priv fn SettingsForm.stepper_controls(mut form: SettingsForm, move display: str, opt: Stepper, left: f32, height: f32) {
+    let button = height + 2.0
+    let inset = button + 6.0
+    form.add(if opt.can_down { .Button } else { .Disabled }, "-", .Some(opt.down), left, 0.0, button, height)
+    let style: WidgetStyle = if opt.field.is_some() { .Field(opt.focus) } else { .Value }
+    form.add(style, move display, opt.field, left + inset, 0.0, CONTENT_W - left - 2.0 * inset, height)
+    form.add(if opt.can_up { .Button } else { .Disabled }, "+", .Some(opt.up), CONTENT_W - button, 0.0, button, height)
+    form.row += height
+}
+
+priv fn SettingsForm.stepper(mut form: SettingsForm, move title: str, move hint: str, move display: str, opt: Stepper) {
+    form.add(.Label, move title, .None, 0.0, 0.0, 0.0, 16.0)
+    form.add(if opt.focus is .Overflow { .Warning } else { .Hint }, move hint, .None, 0.0, 0.0, CONTENT_W, 16.0)
+    form.row += 24.0
+    form.stepper_controls(move display, opt, 0.0, 36.0)
+    form.row += 18.0
+}
+
+priv fn SettingsForm.world_options(mut form: SettingsForm, settings: sim.WorldSettings, focus: SeedFocus) {
+    let seed_hint = match focus {
+        .Off => "Click the number to edit",
+        .Selected => "Type digits to replace",
+        .Editing => "Backspace to delete",
+        .Overflow => "Max ${std.u64.MAX}",
+    }
+    form.stepper("Seed", move seed_hint, "${settings.seed}", Stepper {
+        can_down: settings.seed > 0u64, can_up: settings.seed < std.u64.MAX,
+        down: .SeedDown, up: .SeedUp, field: .Some(.Seed), focus: focus,
+    })
+    let side = settings.start_size()
+    form.stepper("Starting area", "${settings.clearance} tiles around the Core", "$side × $side tiles", Stepper {
+        can_down: settings.clearance > sim.MIN_CLEARANCE, can_up: settings.clearance < sim.MAX_CLEARANCE,
+        down: .SizeDown, up: .SizeUp,
+    })
+}
+
+priv fn SettingsForm.world_page(mut form: SettingsForm, panel: SettingsPanel) {
+    form.toggle("Global grid (live)", .Grid, panel.view.global_grid)
+
+    form.add(.Rule, "", .None, 0.0, 0.0, CONTENT_W, 1.0)
+    form.add(.Section, "WORLD LAYOUT", .None, 0.0, 12.0, 0.0, 28.0)
+    form.add(.Button, "Defaults", .Some(.Defaults), CONTENT_W - 76.0, 12.0, 76.0, 28.0)
+    form.row += 54.0
+    form.world_options(panel.draft, panel.focus)
+
+    form.add(.Rule, "", .None, 0.0, 0.0, CONTENT_W, 1.0)
+    if panel.pending is .None {
+        form.add(.Label, "Restart to apply seed and starting area.", .None, 0.0, 12.0, 0.0, 17.0)
+        form.add(.Hint, "Closing settings discards these edits.", .None, 0.0, 32.0, 0.0, 16.0)
+        form.add(.Primary, "Restart game", .Some(.Restart), 0.0, 60.0, CONTENT_W, 36.0)
+    } else {
+        // Put Cancel under the original restart button.
+        form.add(.Warning, "You will lose all progress in this game.", .None, 0.0, 6.0, 0.0, 16.0)
+        form.add(.Primary, "Discard progress and restart", .Some(.Confirm), 0.0, 26.0, CONTENT_W, 32.0)
+        form.add(.Button, "Cancel", .Some(.Cancel), 0.0, 64.0, CONTENT_W, 32.0)
+    }
+    form.row += 96.0
+}
+
+@derive(Copy)
+priv enum BalanceUnit { ItemsPerMinute, Items, Megawatts }
+
+priv fn SettingsForm.balance_row(
+    mut form: SettingsForm, balance: sim.Balance, key: sim.BalanceKey, move title: str, unit: BalanceUnit,
+) {
+    let value = balance.value(key)
+    let suffix = match unit {
+        .ItemsPerMinute => "items/min",
+        .Items => if value == 1u64 { "item" } else { "items" },
+        .Megawatts => "MW",
+    }
+    form.add(.Label, move title, .None, 0.0, 0.0, 0.0, 30.0)
+    form.stepper_controls("$value $suffix", Stepper {
+        can_down: balance.stepped(key, false) != balance, can_up: balance.stepped(key, true) != balance,
+        down: .BalanceDown(key), up: .BalanceUp(key),
+    }, 116.0, 30.0)
+    form.row += 6.0
+}
+
+priv fn SettingsForm.balance_page(mut form: SettingsForm, balance: sim.Balance) {
+    form.add(.Section, "PRODUCTION", .None, 0.0, 0.0, 0.0, 28.0)
+    form.row += 28.0
+    form.balance_row(balance, .BeltRate, "Belt speed", .ItemsPerMinute)
+    form.balance_row(balance, .MinerRate, "Miner output", .ItemsPerMinute)
+    form.balance_row(balance, .SmelterRate, "Smelter output", .ItemsPerMinute)
+    form.balance_row(balance, .SmelterBuffer, "Smelter buffer", .Items)
+
+    form.add(.Section, "POWER", .None, 0.0, 0.0, 0.0, 28.0)
+    form.row += 28.0
+    form.balance_row(balance, .CorePower, "Core supply", .Megawatts)
+    form.balance_row(balance, .MinerPower, "Miner draw", .Megawatts)
+    form.balance_row(balance, .SmelterPower, "Smelter draw", .Megawatts)
+
+    form.add(.Rule, "", .None, 0.0, 4.0, CONTENT_W, 1.0)
+    form.add(.Label, "Applies immediately", .None, 0.0, 14.0, 0.0, 18.0)
+    form.add(.Hint, "Kept on restart until you quit.", .None, 0.0, 34.0, 0.0, 16.0)
+    form.add(.Button, "Reset balance", .Some(.BalanceDefaults), CONTENT_W - 116.0, 14.0, 116.0, 36.0)
+    form.row += 50.0
+}
+
+priv fn settings_form(panel: SettingsPanel, vw: f32, vh: f32) -> SettingsForm {
+    let form = SettingsForm { x: vw - PANEL_PAD * 2.0 - CONTENT_W, y: 0.0 }
+    form.add(.Title, "Debug settings", .None, 0.0, 14.0, 0.0, 30.0)
+    form.add(.Button, "Close  ×", .Some(.Close), CONTENT_W - 76.0, 14.0, 76.0, 30.0)
+    form.row += 58.0
+    let half = CONTENT_W * 0.5
+    form.add(.Tab(panel.page is .World), "World", .Some(.WorldTab), 0.0, 0.0, half, 32.0)
+    form.add(.Tab(panel.page is .Balance), "Balance", .Some(.BalanceTab), half, 0.0, half, 32.0)
+    form.row += 42.0
+    match panel.page {
+        .World => form.world_page(panel),
+        .Balance => form.balance_page(panel.balance),
+    }
+    form.row += PANEL_PAD
+    // Fit both tabs vertically while keeping type and column widths readable.
+    // Below the minimum height the wheel moves the entire form instead.
+    let height = std.num.max(MIN_SETTINGS_HEIGHT, vh)
+    let fitted = std.num.min(form.row, height - 16.0)
+    let scale = fitted / form.row
+    form.row = fitted
+    form.y = floor_i64((height - fitted) * 0.5 - std.num.min(panel.scroll, height - vh)).to_f32()
+    for widget in mut form.widgets {
+        let top = floor_i64(widget.y * scale).to_f32()
+        let bottom = floor_i64((widget.y + widget.h) * scale).to_f32()
+        widget.y = form.y + top
+        widget.h = std.num.max(1.0, bottom - top)
+    }
+    move form
+}
+
+pub fn settings_control_center(control: SettingsControl, vw: f32, vh: f32) -> Vec2 {
+    let panel = SettingsPanel {}
+    if control is .Confirm || control is .Cancel { panel.pending = .Restart }
+    for page in [SettingsPage.World, SettingsPage.Balance] {
+        panel.page = page
+        let form = settings_form(panel, vw, vh)
+        for widget in form.widgets {
+            if widget.control == .Some(control) {
+                return Vec2 { x: widget.x + widget.w * 0.5, y: widget.y + widget.h * 0.5 }
+            }
+        }
+    }
+    assert(false)
+    Vec2 { x: 0.0, y: 0.0 }
+}
+
+priv fn SettingsPanel.edit_seed(mut panel: SettingsPanel, inp: FtInput) {
+    if panel.focus is .Off { return }
+    if inp.backspace_pressed != 0 {
+        panel.draft.seed /= 10u64
+        panel.focus = .Editing
+    } else if inp.digit_pressed >= 0 && inp.digit_pressed <= 9 {
+        let digit = inp.digit_pressed.to_u64()
+        let prefix = if panel.focus is .Selected { 0u64 } else { panel.draft.seed }
+        if prefix > (std.u64.MAX - digit) / 10u64 {
+            panel.focus = .Overflow
+            return
+        }
+        panel.draft.seed = prefix * 10u64 + digit
+        panel.focus = .Editing
+    }
+}
+
+pub fn SettingsPanel.step(
+    mut panel: SettingsPanel, inp: FtInput, current: sim.WorldSettings,
+) -> SettingsAction needs { GpuHost } {
+    if inp.debug_pressed != 0 || inp.escape_pressed != 0 {
+        panel.open = !panel.open && inp.escape_pressed == 0
+        if panel.open {
+            panel.page = .World
+            panel.scroll = 0.0
+        }
+        panel.draft = current.normalized()
+        panel.pending = .None
+        panel.focus = .Off
+        return .None
+    }
+    if !panel.open { return .None }
+    let overflow = std.num.max(0.0, MIN_SETTINGS_HEIGHT - inp.win_h.to_f32())
+    panel.scroll = clamp_f32(panel.scroll - inp.wheel_y * 32.0, 0.0, overflow)
+    if inp.mouse_left_pressed == 0 {
+        panel.edit_seed(inp)
+        return .None
+    }
+    let form = settings_form(panel, inp.win_w.to_f32(), inp.win_h.to_f32())
+    panel.focus = .Off
+    let pending = panel.pending
+    panel.pending = .None
+    for widget in form.widgets {
+        if !widget.contains(inp.mouse_x, inp.mouse_y) || widget.style is .Disabled { continue }
+        let .Some(control) = widget.control else { continue }
+        // A repeated click can drift from Restart onto Confirm.
+        if control is .Confirm && inp.mouse_left_pressed != 1 {
+            panel.pending = pending
+            return .None
+        }
+        GpuHost.audio_sfx(SFX_CLICK)
+        match control {
+            .WorldTab => panel.page = .World,
+            .BalanceTab => panel.page = .Balance,
+            .BalanceDown(key) => panel.balance = panel.balance.stepped(key, false),
+            .BalanceUp(key) => panel.balance = panel.balance.stepped(key, true),
+            .BalanceDefaults => panel.balance = sim.Balance.default(),
+            .Close => {
+                panel.open = false
+                panel.draft = current.normalized()
+            }
+            .Grid => panel.view.global_grid = !panel.view.global_grid,
+            .Seed => panel.focus = .Selected,
+            .SeedDown => panel.draft.seed -= 1u64,
+            .SeedUp => panel.draft.seed += 1u64,
+            .SizeDown => panel.draft.clearance -= 1u64,
+            .SizeUp => panel.draft.clearance += 1u64,
+            .Defaults => panel.draft = sim.WorldSettings {},
+            .Restart => panel.pending = .Restart,
+            .Cancel => {}
+            .Confirm => {
+                panel.open = false
+                return pending
+            }
+        }
+        break
+    }
+    .None
+}
+
+priv fn SettingsWidget.draw(widget: SettingsWidget, mx: f32, my: f32) needs { GpuHost } {
+    let x = widget.x
+    let y = widget.y
+    let w = widget.w
+    let h = widget.h
+    let hover = widget.control.is_some() && widget.contains(mx, my)
+    let style = widget.style
+    let label = widget.label
+    let middle = y + h * 0.5
+    match style {
+        .Title => submit_hud_text(x, middle - 10.0, 20.0, 0.97, 0.98, 1.0, 1.0, label),
+        .Label => submit_hud_text(x, middle - 7.0, 14.0, 0.91, 0.94, 0.97, 1.0, label),
+        .Section => submit_hud_text(x, middle - 6.0, 12.0, 1.0, 0.78, 0.36, 1.0, label),
+        .Rule => GpuHost.hud_rect(x, y, w, h, 0.58, 0.66, 0.74, 0.25),
+        .Hint | .Warning => {
+            let tx = if w > 0.0 { x + w - measure_hud_text(label, 12.0) } else { x }
+            if style is .Warning {
+                submit_hud_text(tx, middle - 6.0, 12.0, 1.0, 0.67, 0.34, 1.0, label)
+            } else {
+                submit_hud_text(tx, middle - 6.0, 12.0, 0.69, 0.76, 0.82, 1.0, label)
+            }
+        }
+        .Tab(selected) => {
+            let tx = x + (w - measure_hud_text(label, 14.0)) * 0.5
+            if selected {
+                GpuHost.hud_rect(x, y, w, h, 0.12, 0.45, 0.52, 0.42)
+                GpuHost.hud_rect(x, y + h - 2.0, w, 2.0, 0.42, 0.92, 0.98, 1.0)
+                submit_hud_text(tx, middle - 7.0, 14.0, 0.54, 0.96, 1.0, 1.0, label)
+            } else {
+                GpuHost.hud_rect(x, y, w, h, 0.21, 0.26, 0.31, if hover { 0.90 } else { 0.36 })
+                submit_hud_text(tx, middle - 7.0, 14.0, 0.89, 0.93, 0.97, 1.0, label)
+            }
+        }
+        .Toggle(on) => {
+            if hover { GpuHost.hud_rect(x, y, w, h, 0.30, 0.72, 0.86, 0.10) }
+            submit_hud_text(x, middle - 7.0, 14.0, 0.92, 0.96, 0.99, 1.0, label)
+            let track = x + w - 46.0
+            let ty = middle - 11.0
+            if on {
+                submit_hud_text(track - 30.0, middle - 6.0, 12.0, 0.42, 0.92, 0.98, 1.0, "ON")
+                GpuHost.hud_rect(track, ty, 46.0, 22.0, 0.12, 0.45, 0.52, 0.85)
+                GpuHost.hud_rect(track + 24.0, ty + 3.0, 19.0, 16.0, 0.46, 0.95, 1.0, 1.0)
+            } else {
+                submit_hud_text(track - 34.0, middle - 6.0, 12.0, 0.74, 0.79, 0.84, 1.0, "OFF")
+                GpuHost.hud_rect(track, ty, 46.0, 22.0, 0.18, 0.22, 0.26, 0.88)
+                GpuHost.hud_rect(track + 3.0, ty + 3.0, 19.0, 16.0, 0.66, 0.72, 0.78, 1.0)
+            }
+            draw_hairline_box(track, ty, 46.0, 22.0, 1.0, 0.68, 0.88, 0.97, if hover { 0.9 } else { 0.4 })
+        }
+        .Value | .Field(_) => {
+            let size: f32 = if h < 36.0 { 14.0 } else { 16.0 }
+            let tw = measure_hud_text(label, size)
+            let tx = x + (w - tw) * 0.5
+            GpuHost.hud_rect(x, y, w, h, 0.025, 0.035, 0.046, 0.80)
+            if style is .Field(focus) {
+                if hover || !(focus is .Off) {
+                    draw_hairline_box(x, y, w, h, 1.0, 0.38, 0.88, 0.96, 0.95)
+                }
+                if focus is .Selected {
+                    GpuHost.hud_rect(tx - 3.0, middle - 11.0, tw + 6.0, 22.0, 0.10, 0.48, 0.58, 0.92)
+                } else if !(focus is .Off) {
+                    GpuHost.hud_rect(tx + tw + 2.0, middle - 9.0, 1.5, 18.0, 0.38, 0.88, 0.96, 0.95)
+                }
+            }
+            submit_hud_text(tx, middle - size * 0.5, size, 0.94, 0.97, 1.0, 1.0, label)
+        }
+        .Button | .Primary | .Disabled => {
+            let size: f32 = if w < 40.0 { 20.0 } else { 13.0 }
+            let tx = x + (w - measure_hud_text(label, size)) * 0.5
+            let ty = middle - size * 0.5
+            if style is .Primary {
+                GpuHost.hud_rect(x, y, w, h, 0.98, 0.72, 0.25, if hover { 1.0 } else { 0.90 })
+                GpuHost.hud_rect(x, y, w, 1.0, 1.0, 0.88, 0.60, 0.85)
+                submit_hud_text(tx, ty, size, 0.10, 0.08, 0.04, 1.0, label)
+            } else {
+                let active = hover && !(style is .Disabled)
+                GpuHost.hud_rect(x, y, w, h, 0.21, 0.26, 0.31, if active { 0.90 } else { 0.36 })
+                draw_hairline_box(x, y, w, h, 1.0, 0.62, 0.72, 0.81, if active { 0.75 } else { 0.28 })
+                submit_hud_text(tx, ty, size, 0.89, 0.93, 0.97, if style is .Disabled { 0.34 } else { 1.0 }, label)
+            }
+        }
+    }
+}
+
+pub fn SettingsPanel.draw(
+    panel: SettingsPanel, vw: f32, vh: f32, mx: f32, my: f32,
+) needs { GpuHost } {
+    if !panel.open { return }
+    let form = settings_form(panel, vw, vh)
+    draw_glass_panel_styled(
+        form.x - PANEL_PAD, form.y, CONTENT_W + PANEL_PAD * 2.0, form.row,
+        0.055, 0.069, 0.085, 0.94,
+        0.56, 0.64, 0.72, 0.36,
+        0.98, 0.74, 0.26, 1,
+    )
+    for widget in form.widgets { widget.draw(mx, my) }
+}

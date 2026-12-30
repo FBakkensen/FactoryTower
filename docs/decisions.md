@@ -93,13 +93,14 @@ A chronological record of design decisions, why we made them, and what we intent
 ## D-021 · Approved Starter 2.5D Sprite Kit (Outdoor Quarry Apron Belt)
 - **Decided:** Approved custom sprites for **Central Core**, **Blast Smelter**, **Bastion Wall**, **Steel Bridge**, and **Belt A · Quarry Steel-Apron Conveyor** (rejected indoor chrome warehouse rollers; saved **Belt B · Drag-Chain Trough** for potential alternate tier).
 - Approval of the **Quarry Miner**, **90° Belt Turn** and **Dual Splitter** completes the [eight-sprite starter kit](../design/assets/starter-kit-review.html).
-- The [deep drill](../design/assets/hero-drill-concept.jpg) was a stand-in for Milestone 1.0. The live opening now uses a [surface quarry crusher](../design/assets/quarry-crusher.md).
+- The [surface quarry crusher](../design/assets/quarry-crusher.md) replaced the [deep drill](../design/assets/hero-drill-concept.jpg) used as a stand-in for Milestone 1.0.
 
 ## D-022 · Permanent Automated Visual, UI/UX & Gameplay Video QA Gate
-- **Decided:** Build a permanent, one-command headless Vulkan QA gate (`./factorytower --qa <dir>` + `scripts/qa_verify.sh`) that runs `blood check`, `blood lint`, `blood test`, renders world pan/zoom sweeps, multi-phase + backed-up belt item visibility checks, simulated real-input UI/UX journeys, and a 3-second real-time `gameplay_clip.mp4` video — plus 3 tiled contact sheets (`sheet_world.png`, `sheet_belts.png`, `sheet_ux.png`) that the agent visually inspects before presenting any build.
+- **Decided:** Run `scripts/qa_verify.sh` for Blood checks, lint, tests, a dev build and headless Vulkan QA (`./factorytower --qa <dir>`). Keep the prebuilt quarry for pan and zoom sweeps, multi-phase and backed-up cargo visibility checks and simulated input journeys. Also capture ordinary play from launch through miner placement. Before presenting a build, the main agent inspects `sheet_play.png`, `sheet_world.png`, `sheet_belts.png` and `sheet_ux.png` and watches the three-second `gameplay_clip.mp4` directly.
 - **Why:** Single default-camera screenshots missed both the west terrain backdrop cutoff around the Core and the painter's-order belt occlusion bug when items moved or backed up. Self-verifying visuals + video catches rendering, layout, and UX regressions automatically on every milestone.
 
 ## D-023 · Seeded Procedural Worlds & Modular 2.5D Terrain Assets
+- **Quality requirement:** Every playable iteration of generated terrain must match the [approved opening quarry](visual-direction.md#generated-terrain-in-play). Judge the actual game across seeds and zoom levels, with and without a factory. A successful transport test or a collection of screenshots cannot establish that the scenery meets this standard.
 - **Decided:** Replace the single `terrain_zone1.jpg` backdrop with true **seeded procedural worlds** in `sim/` (Macro Geography First, Noise Second + BFS playability validator) rendered via **modular custom 2.5D terrain assets** in `app/` (4 seamless ground textures with Vulkan splat-blending + macro-noise tinting, dual-scrolling turquoise river caustics, 15-sprite Dual-Grid modular cliff atlas aligned 1:1 to `.Cliff` tiles, and Poisson-disk scattered pines/boulders/scree).
 - **Why:** Enables replayable seeds, exact 1:1 cliff/river collision matching, expandable Zone 1 → 2 → 3 pockets, and variable map/globe scales while preserving our painted `2A + 2B` visual fidelity. Research blueprint captured in [procedural-terrain-research.md](procedural-terrain-research.md).
 
@@ -125,9 +126,13 @@ At startup, Codex loads the [commit rule](../.codex/rules/factorytower.rules) wh
 
 ## D-027 · Review one small working change at a time
 
-Decide reversible details within scope and iterate on art, UI and gameplay together where practical. Routine approvals of concepts, mockups and individual assets can lead to repeated decisions once the pieces interact. Ask early only when the user's judgment could materially change direction or avoid costly rework.
+Decide reversible details within scope and iterate on art, UI and gameplay together where practical. Skip routine approvals of concepts, mockups and individual assets.
 
-After the checks in D-022 and D-026, aim for one focused decision on the tested result before expanding. The user can explicitly approve a subset. Use [hands-on review](../AGENTS.md#hands-on-review-in-factorytower-d-027) when trying the change helps that decision. A still or clip may be enough. Never force a launch, rush integration or add an approval stage for a demonstration.
+Before implementing a consequential change to player flow or game state, briefly tell the user what the player does and what happens, including what they start with, keep or lose. Proceed when the outcome is clear. If it’s genuinely ambiguous, ask one focused question with a recommendation and resolve it before dependent work. Continue unrelated work.
+
+The team verifies placement, production and routes in deterministic headless tests across seeds. Keep diagnostic scenes for debugging. Asking the user to place two smelters on an empty map tells us little about how they would choose a route in play. Reserve [hands-on review](../AGENTS.md#hands-on-review-in-factorytower-d-027) for judgments that need representative play, such as whether the player can recognize iron and route a first working line to the wall.
+
+After the checks in D-022 and D-026, aim for one focused decision on the tested result before expanding. The user can explicitly approve a subset. Passing tests does not imply approval. A still or clip may be enough. Never force a launch, rush integration or add an approval stage for a demonstration.
 
 ## D-028 · Reassess the roadmap after every change
 
@@ -138,3 +143,17 @@ Show how the current build reaches the [first playable run](roadmap.html#first-r
 After every completed change and again at each full or partial approval, the main agent [delegates reassessment and updates](../AGENTS.md#living-roadmap-d-028) without waiting for a prompt. Weigh results and player feedback against the goal. Revise, reorder, defer or drop proposals when warranted. Record the review date, what changed and why. Skip date-only edits.
 
 Each time, the main agent tells the user what changed or why the plan still stands, recommends one concrete next playable step and explains why it comes next and how to judge it in game. This adds no approval step and does not expand scope. Mark only accepted work complete and include its roadmap update in the same local commit under D-026. Leave pending work uncommitted. Roadmap maintenance does not trigger another review.
+
+## D-029 · Reuse settings from debugging to gameplay
+
+Every gameplay balance value must be adjustable in **F3** during ordinary play. Include tuning when first implementing each feature. This covers belt speed, miner and factory rates, power and storage today. When weapons can fire, include ammo damage, range, fire rate and ammunition use. Add controls only as their mechanics become playable.
+
+The deterministic simulation owns [typed balance settings](../sim/balance.blood), defaults, valid ranges and calculations. Gameplay, the HUD and headless tests must use the same calculations. Test both default and changed values. Keep engineering units fixed at 60 ticks per second and 240 units per tile.
+
+Use the [debug panel](../app/settings.blood) for diagnostics and reusable controls. Share validation, apply behavior and tests with future gameplay menus. Opening F3 stops time. Closing it restores the prior pause state.
+
+There is one active game. Both ordinary launch and a confirmed **Restart game** start with only the Central Core and Bastion Wall in place. The player builds the factory, including every belt and bridge. Keep the [prebuilt quarry](visual-direction.md#opening-scene-review) for demos and QA only.
+
+Edits to the seed and starting area (clearance around the Core) stay in a draft on **F3 → World**. Confirming **Restart game** replaces the current game and discards its progress. **Cancel** keeps the game and all progress. Closing the panel discards the draft. A confirmed restart also ends any diagnostic comparison and clears both layouts. Keep both world settings in `sim.WorldSettings` and use the same deterministic `World.generate` in headless tests and in play.
+
+Grid visibility and [balance changes](../README.md#balance) apply immediately without disturbing cargo or work in progress. Both survive game restarts and reset on quit. Keep grid visibility in the view.

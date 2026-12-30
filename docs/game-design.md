@@ -8,7 +8,7 @@
 
 ### Scale Progression
 Automation is what carries the player smoothly across three scales within a run — the core replayability loop:
-1. **Phase 1 — Tight & Tactical (~15–30 buildings):** Scrappy starting valley pocket. Every smelter, track, and turret counts.
+1. **Phase 1 — Tight & Tactical (~15–30 buildings):** Start in a compact quarry. Every smelter, track, and turret counts.
 2. **Phase 2 — Sector Fortress (~50–150 buildings):** Automation frees the player to bridge natural barriers (rivers/cliffs), claim richer ores, and weave specialized turret lines.
 3. **Phase 3 — Frontier Megabase (hundreds of buildings):** High-speed supply buses, blueprints/automation tools, and multi-front fortified ridges defending heavy siege waves.
 

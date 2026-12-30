@@ -1,0 +1,22 @@
+namespace sim
+
+pub const MIN_CLEARANCE: u64 = 3u64
+// At the easternmost Core site, six tiles reach the last column before the Bastion.
+pub const MAX_CLEARANCE: u64 = 6u64
+
+@derive(Copy, Eq)
+pub struct WorldSettings {
+    pub seed: u64 = 0u64,
+    // Buildable tiles on each side of the protected 3×3 Core pad.
+    pub clearance: u64 = 3u64,
+}
+
+pub fn WorldSettings.normalized(settings: WorldSettings) -> WorldSettings {
+    let effective = settings
+    effective.clearance = std.num.clamp(settings.clearance, MIN_CLEARANCE, MAX_CLEARANCE)
+    effective
+}
+
+pub fn WorldSettings.start_size(settings: WorldSettings) -> u64 {
+    3u64 + 2u64 * settings.normalized().clearance
+}

@@ -37,6 +37,12 @@ make_sheet() {
         -map "[out]" "$out_path"
 }
 
+make_sheet "$OUT_DIR/sheet_play.png" \
+    "$OUT_DIR/10_launch.png" \
+    "$OUT_DIR/12_play_seed19.png" \
+    "$OUT_DIR/12_play_overview.png" \
+    "$OUT_DIR/12_play_miner.png"
+
 make_sheet "$OUT_DIR/sheet_world.png" \
     "$OUT_DIR/01_default_view.png" \
     "$OUT_DIR/02_core_west.png" \
@@ -62,6 +68,7 @@ make_sheet "$OUT_DIR/sheet_ux.png" \
 
 echo "=== QA artifacts written to $OUT_DIR ==="
 ls -lh \
+    "$OUT_DIR/sheet_play.png" \
     "$OUT_DIR/sheet_world.png" \
     "$OUT_DIR/sheet_belts.png" \
     "$OUT_DIR/sheet_ux.png" \

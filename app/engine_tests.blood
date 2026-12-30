@@ -4,7 +4,7 @@ priv fn abs_f32(x: f32) -> f32 {
     if x < 0.0 { -x } else { x }
 }
 
-test "tile_to_world and screen_to_tile roundtrip across all 48x32 tiles at multiple pan and zoom states" {
+test "tile_to_world and screen_to_tile roundtrip across the whole generated map at multiple pan and zoom states" {
     let vw: f32 = 1280.0
     let vh: f32 = 720.0
     let cams = [
@@ -14,8 +14,8 @@ test "tile_to_world and screen_to_tile roundtrip across all 48x32 tiles at multi
     ]
     for ci in 0..cams.len() {
         let cam = cams[ci]
-        for gy in 0..sim.MAP_H {
-            for gx in 0..sim.MAP_W {
+        for gy in 0..sim.GENERATED_H {
+            for gx in 0..sim.GENERATED_W {
                 let wp = tile_to_world(gx.to_f32() + 0.5, gy.to_f32() + 0.5)
                 let sp = world_to_screen(wp.x, wp.y, cam, vw, vh)
                 let back = screen_to_tile(sp.x, sp.y, cam, vw, vh)
@@ -366,6 +366,111 @@ test "dragging onto the Core turns the last belt and delivers ore without replac
         set_belt_progress(mut w, 6u64, 14u64, 0u64)
         for _ in 0..(3u64 * sim.TILE_UNITS / sim.T1_BELT_SPEED) { w.step_tick() }
         assert(w.total_items_delivered == 1u64)
+    }
+}
+
+test "a belt dragged onto the edge of the Core pad retains its outlet across Tab" {
+    provide { GpuHost } {
+        let demo = DemoSession.new_core_test()
+        let dt: f32 = 1.0 / 60.0
+        let cam = demo.ui.cam
+        let site = sim.zone1_core_site(0u64)
+        let x = site.x + 2u64
+        let y = site.y
+        let start = qa_tile_center(x, y, cam, 1280.0, 720.0)
+        let pad = qa_tile_center(x - 1u64, y, cam, 1280.0, 720.0)
+        demo.step(qa_mouse_input(start.x, start.y, 1, 1, 0), dt)
+        demo.step(qa_mouse_input(pad.x, pad.y, 1, 0, 0), dt)
+        demo.step(qa_mouse_input(pad.x, pad.y, 0, 0, 1), dt)
+        let pos = TilePos { x: x.to_i64(), y: y.to_i64() }
+        let belt = demo.world.cell(x, y)
+        assert(belt_outlet(demo.world, pos, belt) == .Some(TilePos { x: pos.x - 1, y: pos.y }))
+        demo.step(FtInput { tool_pressed: 4, tab_pressed: 1 }, dt)
+        assert(demo.ui.tool is .Smelter && demo.world.is_core_pad(x, y))
+        demo.step(FtInput { tab_pressed: 1 }, dt)
+        assert(demo.ui.tool is .Smelter && demo.world.cell(x, y).dir == .West)
+        set_belt_progress(mut demo.world, x, y, 0u64)
+        for _ in 0..(sim.TILE_UNITS / sim.T1_BELT_SPEED) { demo.world.step_tick() }
+        assert(demo.world.total_items_delivered == 1u64)
+    }
+}
+
+test "alpine ground has a stable world offset for the full seed range" {
+    let original = alpine_offset(0u64)
+    assert(original.x == 0.0 && original.y == 0.0)
+    for seed in [1u64, 19u64, std.u64.MAX] {
+        let a = alpine_offset(seed)
+        let b = alpine_offset(seed)
+        assert(a.x == b.x && a.y == b.y)
+        assert(a.x != original.x || a.y != original.y)
+    }
+}
+
+test "large seams require four matching cells as the opening deposits move" {
+    for seed in [0u64, 19u64, std.u64.MAX] {
+        for clearance in [sim.MIN_CLEARANCE, sim.MAX_CLEARANCE] {
+            let w = sim.World.generate(sim.WorldSettings { seed: seed, clearance: clearance })
+            let seams = 0u64
+            for y in 0..w.height {
+                for x in 0..w.width {
+                    if shared_deposit(w, x, y).is_some() { seams += 1u64 }
+                }
+            }
+            // Two iron patches, coal, copper and crystal each have four interior intersections.
+            assert(seams == 20u64)
+        }
+    }
+    let w = sim.World.generate(sim.WorldSettings {})
+    let iron = sim.starter_deposits(sim.WorldSettings {}).first_iron
+    assert(shared_deposit(w, iron.x - 1u64, iron.y - 1u64).is_some())
+    w.cells[sim.cell_idx(w.width, iron.x, iron.y)].terrain = .CoalOre
+    assert(shared_deposit(w, iron.x - 1u64, iron.y - 1u64).is_none())
+}
+
+test "copper and crystal keep their distinct mineral colours across the ford" {
+    let w = sim.World.generate(sim.WorldSettings { seed: 19u64 })
+    let .Some(copper) = shared_deposit(w, sim.START_X + 38u64, sim.START_Y + 8u64) else { assert(false); return }
+    let .Some(crystal) = shared_deposit(w, sim.START_X + 38u64, sim.START_Y + 20u64) else { assert(false); return }
+    assert(copper.r > copper.g && copper.g > copper.b)
+    assert(crystal.r < crystal.g && crystal.g <= crystal.b)
+    w.cells[sim.cell_idx(w.width, sim.START_X + 39u64, sim.START_Y + 21u64)].terrain = .CopperOre
+    assert(shared_deposit(w, sim.START_X + 38u64, sim.START_Y + 20u64).is_none())
+}
+
+test "alpine clusters root at cliff feet and on some shelves, clear of summits, water and buildable ground" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    let feet = 0u64
+    let wooded = 0u64
+    let bare = 0u64
+    for y in 0..w.height {
+        for x in 0..w.width {
+            let root = alpine_root(w, x.to_i64(), y.to_i64(), tile_hash(x, y, 0u64))
+            let east = x + 1u64 < w.width && w.cell(x + 1u64, y).terrain is .Ground
+            let south = y + 1u64 < w.height && w.cell(x, y + 1u64).terrain is .Ground
+            let cliff = w.cell(x, y).terrain is .Cliff
+            if cliff && (east || south) {
+                assert root.is_some()
+                feet += 1u64
+            } else if cliff {
+                if root.is_some() { wooded += 1u64 } else { bare += 1u64 }
+            }
+            let .Some(site) = root else { continue }
+            assert cliff
+            let cam = Camera25D { x: site.p.x, y: site.p.y, zoom: 1.0 }
+            let tile = screen_to_surface(w, 640.0, 360.0, cam, 1280.0, 720.0)
+            assert(tile.x == x.to_i64() && tile.y == y.to_i64())
+        }
+    }
+    assert feet > 0u64 && wooded > 0u64 && bare > 0u64
+    for y in [0u64, w.height - 1u64] {
+        let outside = if y == 0u64 { -1 } else { w.height.to_i64() }
+        let channel = 0u64
+        for x in 0..w.width {
+            if !(w.cell(x, y).terrain is .River) { continue }
+            assert alpine_root(w, x.to_i64(), outside, 0u64).is_none()
+            channel += 1u64
+        }
+        assert channel == 3u64
     }
 }
 
@@ -825,6 +930,144 @@ test "all key Zone 1 landmarks project well inside hero terrain rect with zero C
     assert(core_cy + core_h * 0.5 <= max_y)
 }
 
+test "middle drag reaches all four generated map tips and stops at the playable diamond" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.None)
+        let width = demo.world.width.to_f32()
+        let height = demo.world.height.to_f32()
+        for x in [0.0f32, width] {
+            for y in [0.0f32, height] {
+                let tip = tile_to_world(x, y)
+                let beyond_x = if x == 0.0 { -5.0 } else { x + 5.0 }
+                let beyond_y = if y == 0.0 { -5.0 } else { y + 5.0 }
+                qa_pan_to(mut demo, tile_to_world(beyond_x, beyond_y))
+                assert abs_f32(demo.ui.cam.x - tip.x) < 0.01 && abs_f32(demo.ui.cam.y - tip.y) < 0.01
+            }
+        }
+    }
+}
+
+test "the first iron patch accepts a miner directly from the opening view" {
+    provide { GpuHost } {
+        for seed in [0u64, 19u64, 37u64, std.u64.MAX] {
+            for clearance in [sim.MIN_CLEARANCE, sim.MAX_CLEARANCE] {
+                let settings = sim.WorldSettings { seed: seed, clearance: clearance }
+                let demo = DemoSession.new_game(settings, FtInput {})
+                let iron = sim.starter_deposits(settings).first_iron
+                let p = qa_tile_center(iron.x, iron.y, demo.ui.cam, 1280.0, 720.0)
+                demo.step(FtInput { tool_pressed: 3, mouse_x: p.x, mouse_y: p.y, wheel_y: 1.0 }, 0.0)
+                assert qa_hover_matches(demo.ui, iron.x, iron.y)
+                qa_click(mut demo, p)
+                assert demo.world.cell(iron.x, iron.y).build is .Miner
+            }
+        }
+    }
+}
+
+test "narrow restarts keep the Core under the pointer" {
+    let settings = sim.WorldSettings { seed: 19u64 }
+    let narrow = starting_camera(settings, FtInput { win_w: 400, win_h: 600 })
+    let site = sim.zone1_core_site(settings.seed)
+    let p = qa_tile_center(site.x, site.y, narrow, 400.0, 600.0)
+    assert p.x == 200.0 && p.y == 300.0 && narrow.zoom == CAM_MIN_ZOOM
+}
+
+priv fn check_opening_hud(inp: FtInput) {
+    let vw = inp.win_w.to_f32()
+    let vh = inp.win_h.to_f32()
+    let dock = dock_layout(vw, vh)
+    for seed in [0u64, 1u64, 2u64, 3u64, 19u64, 37u64, 45u64, 464u64, 1001u64, std.u64.MAX] {
+        for clearance in sim.MIN_CLEARANCE..=sim.MAX_CLEARANCE {
+            let settings = sim.WorldSettings { seed: seed, clearance: clearance }
+            let demo = DemoSession.new_game(settings, inp)
+            let cam = demo.ui.cam
+            assert cam.zoom >= minimum_zoom(vh) && cam.zoom <= CAM_MAX_ZOOM
+            let site = sim.zone1_core_site(seed)
+            let core = qa_tile_center(site.x, site.y, cam, vw, vh)
+            let size = settings.start_size().to_f32() * cam.zoom
+            assert core.x - size * HALF_W >= 0.0 && core.x + size * HALF_W <= vw
+            assert core.y - size * HALF_H > PRODUCTION_TOP + PRODUCTION_H
+            // The diamond's bottom tip can extend beside the dock. Check its
+            // lower edge at the nearest point of the dock's input rectangle.
+            let gap = std.f32.max(0.0, core.x - (dock.x + dock.w + 2.0))
+            assert core.y + size * HALF_H - gap * HALF_H / HALF_W < dock.y - 2.0
+            for i in 0..demo.world.cells.len() {
+                if !(demo.world.cells[i].terrain is .IronOre) { continue }
+                let p = qa_tile_center(i % demo.world.width, i / demo.world.width, cam, vw, vh)
+                assert p.x > 0.0 && p.x < vw && p.y > 0.0 && p.y < vh
+                assert p.y > PRODUCTION_TOP + PRODUCTION_H || p.x > HUD_LEFT + PRODUCTION_W
+                assert !is_over_dock(p.x, p.y, vw, vh)
+            }
+        }
+    }
+}
+
+test "opening camera keeps the starting square and all iron targets clear of the HUD" {
+    check_opening_hud(FtInput {})
+    check_opening_hud(FtInput { win_w: 1200, win_h: 675 })
+    check_opening_hud(FtInput { win_w: 1024, win_h: 720 })
+    check_opening_hud(FtInput { win_w: 1024, win_h: 640 })
+    check_opening_hud(FtInput { win_w: 1024, win_h: 600 })
+}
+
+test "short-window restarts leave both iron seams clickable at minimum zoom" {
+    provide { GpuHost } {
+        for seed in [45u64, 464u64] {
+            let inp = FtInput { win_w: 1024, win_h: 600, tool_pressed: 3 }
+            let settings = sim.WorldSettings { seed: seed, clearance: sim.MAX_CLEARANCE }
+            let demo = DemoSession.new_game(settings, inp)
+            let cam = demo.ui.cam
+            assert cam.zoom == 0.42
+            inp.wheel_y = -1.0
+            demo.step(inp, 0.0)
+            assert demo.ui.cam.zoom == cam.zoom && demo.ui.cam.x == cam.x && demo.ui.cam.y == cam.y
+            inp.wheel_y = 0.0
+            inp.mouse_left_pressed = 1
+            inp.mouse_left_down = 1
+            for i in 0..demo.world.cells.len() {
+                if !(demo.world.cells[i].terrain is .IronOre) { continue }
+                let x = i % demo.world.width
+                let y = i / demo.world.width
+                let p = qa_tile_center(x, y, cam, 1024.0, 600.0)
+                inp.mouse_x = p.x
+                inp.mouse_y = p.y
+                demo.step(inp, 0.0)
+                assert qa_hover_matches(demo.ui, x, y)
+                assert demo.world.cell(x, y).build is .Miner
+            }
+        }
+    }
+}
+
+test "zoom out after a taller resize preserves the short-window view until zooming in" {
+    let settings = sim.WorldSettings { seed: 45u64, clearance: sim.MAX_CLEARANCE }
+    let opening = starting_camera(settings, FtInput { win_w: 1024, win_h: 600 })
+    assert opening.zoom == 0.42
+    let cam = opening
+    let dt: f32 = 1.0 / 60.0
+    let wheel = FtInput { win_w: 1280, win_h: 720, mouse_x: 880.0, mouse_y: 270.0, wheel_y: -1.0 }
+    let keyboard = FtInput { win_w: 1280, win_h: 720, key_zoom_out: 1 }
+    cam.apply_controls(wheel, dt)
+    assert cam.zoom == opening.zoom && cam.x == opening.x && cam.y == opening.y
+    cam.apply_controls(keyboard, dt)
+    assert cam.zoom == opening.zoom && cam.x == opening.x && cam.y == opening.y
+
+    cam.apply_controls(FtInput { win_w: 1280, win_h: 720, key_zoom_in: 1 }, dt)
+    assert cam.zoom > opening.zoom && cam.zoom < CAM_MIN_ZOOM
+    let point = screen_to_world(wheel.mouse_x, wheel.mouse_y, cam, 1280.0, 720.0)
+    wheel.wheel_y = 1.0
+    cam.apply_controls(wheel, dt)
+    assert cam.zoom > CAM_MIN_ZOOM
+    let closer = screen_to_world(wheel.mouse_x, wheel.mouse_y, cam, 1280.0, 720.0)
+    assert abs_f32(closer.x - point.x) < 0.01 && abs_f32(closer.y - point.y) < 0.01
+    wheel.wheel_y = -1.0
+    cam.apply_controls(wheel, dt)
+    cam.apply_controls(keyboard, dt)
+    assert cam.zoom == CAM_MIN_ZOOM
+    let after = screen_to_world(wheel.mouse_x, wheel.mouse_y, cam, 1280.0, 720.0)
+    assert abs_f32(after.x - point.x) < 0.01 && abs_f32(after.y - point.y) < 0.01
+}
+
 test "default 1280x720 camera frames demo miner and two smelters clearly at >= 0.9 zoom" {
     let vw: f32 = 1280.0
     let vh: f32 = 720.0
@@ -869,7 +1112,7 @@ test "river comparison keeps both factories and camera while Tab cancels build a
         demo.world.step_tick()
 
         demo.step(FtInput { tab_pressed: 1, mouse_x: p.x, mouse_y: p.y, mouse_left_down: 1 }, dt)
-        assert(demo.ui.river_seed == .Some(0u64) && demo.world.tick == 0u64)
+        assert(demo.ui.comparison_seed == .Some(0u64) && demo.world.tick == 0u64)
         assert(demo.ui.cam.x == cam.x && demo.ui.cam.y == cam.y && demo.ui.cam.zoom == cam.zoom)
         assert(!demo.ui.drag_has_prev && demo.ui.drag_tiles.is_empty())
         demo.step(qa_mouse_input(p.x, p.y, 1, 0, 0), dt)
@@ -881,14 +1124,10 @@ test "river comparison keeps both factories and camera while Tab cancels build a
 
         demo.step(FtInput { tab_pressed: 1, mouse_x: p.x, mouse_y: p.y, mouse_right_down: 1 }, dt)
         demo.step(FtInput { mouse_x: p.x, mouse_y: p.y, mouse_right_down: 1 }, dt)
-        assert(demo.ui.river_seed == .Some(1u64) && demo.world.tick == 1u64)
+        assert(demo.ui.comparison_seed == .Some(1u64) && demo.world.tick == 1u64)
         assert(demo.world.cell(35u64, 12u64).is_bridge)
         demo.step(FtInput { tab_pressed: 1 }, dt)
         assert(demo.world.cell(35u64, 12u64).build is .RollerTrough && !demo.world.cell(35u64, 12u64).is_bridge)
-
-        let ordinary = DemoSession.new(.None)
-        ordinary.step(FtInput { tab_pressed: 1 }, dt)
-        assert(ordinary.ui.river_seed.is_none() && ordinary.ui.cam.x == Camera25D.zone1_default().x)
     }
 }
 
@@ -896,9 +1135,9 @@ test "river hint protects the ground beneath it from build and erase even during
     provide { GpuHost } {
         let demo = DemoSession.new(.Some(1u64))
         let dt: f32 = 1.0 / 60.0
-        let hint = river_hint(1u64, 1280.0, 720.0)
+        let hint = comparison_hint(1u64, false, false, 1280.0, 720.0)
         let mx = hint.x + hint.width * 0.5
-        let my = hint.y + RIVER_HINT_H * 0.5
+        let my = hint.y + COMPARISON_HINT_H * 0.5
         let tile = screen_to_tile(mx, my, demo.ui.cam, 1280.0, 720.0)
         let x = tile.x.to_u64()
         let y = tile.y.to_u64()
@@ -919,4 +1158,225 @@ test "river hint protects the ground beneath it from build and erase even during
         demo.step(FtInput { mouse_x: mx, mouse_y: my, remove_pressed: 1 }, dt)
         assert(demo.world.cell(x, y).build is .RollerTrough)
     }
+}
+
+test "debug panel suspends ticks and swallows held strokes, camera and shortcuts through release" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.Some(1u64))
+        let cam = demo.ui.cam
+        let p = qa_tile_center(35u64, 12u64, cam, 1280.0, 720.0)
+        let acc = 0u64
+        demo.step_live(qa_mouse_input(p.x, p.y, 1, 1, 0), TICK_NS, mut acc)
+        assert demo.ui.drag_has_prev && demo.world.tick == 1u64
+        let held = FtInput {
+            debug_pressed: 1, tab_pressed: 1, mouse_x: p.x, mouse_y: p.y,
+            mouse_left_down: 1, mouse_right_down: 1, mouse_mid_down: 1,
+            key_w: 1, pan_dx: 6.0, wheel_y: 1.0, tool_pressed: 4, rotate_pressed: 1,
+            remove_pressed: 1, mute_pressed: 1, pause_pressed: 1,
+        }
+        demo.step_live(held, TICK_NS, mut acc)
+        assert demo.ui.settings_panel.open && demo.ui.settings_panel.draft.seed == 1u64
+        assert !demo.ui.hover_active && !demo.ui.drag_has_prev && demo.ui.drag_tiles.is_empty()
+        held.debug_pressed = 0
+        demo.step_live(held, TICK_NS, mut acc)
+        held.escape_pressed = 1
+        assert !demo.should_quit(held)
+        demo.step_live(held, TICK_NS, mut acc)
+        assert !demo.ui.settings_panel.open && demo.should_quit(held) && demo.world.tick == 1u64
+        held.escape_pressed = 0
+        demo.step_live(held, TICK_NS, mut acc)
+        assert demo.world.tick == 2u64 && demo.ui.comparison_seed == .Some(1u64)
+        assert demo.world.cell(35u64, 12u64).is_bridge && demo.ui.tool is .RollerTrough
+        assert demo.ui.cam.x == cam.x && demo.ui.cam.y == cam.y && demo.ui.cam.zoom == cam.zoom
+        assert !demo.ui.muted && !demo.ui.paused && demo.ui.place_dir is .East
+        demo.step_live(FtInput {}, TICK_NS, mut acc)
+        demo.step_live(FtInput { tool_pressed: 4, tab_pressed: 1 }, TICK_NS, mut acc)
+        assert demo.ui.tool is .Smelter && demo.ui.comparison_seed == .Some(0u64)
+    }
+}
+
+test "launch and same-settings restart start with the same Core and Bastion wall only" {
+    provide { GpuHost } {
+        let opening = DemoSession.new(.None)
+        assert opening.world.settings == .Some(sim.WorldSettings {})
+        assert opening.world.core_site == .Some(sim.zone1_core_site(0u64))
+        assert opening.world.width == 128u64 && opening.world.height == 96u64
+        assert opening.world.cell(sim.START_X + 16u64, sim.START_Y + 15u64).build is .Core
+        assert opening.world.cell(sim.START_X + 27u64, sim.START_Y + 14u64).build is .Wall
+        assert opening.world.cell(sim.START_X + 27u64, sim.START_Y + 15u64).build is .Empty
+        for cell in opening.world.cells {
+            assert cell.build is .Empty || cell.build is .Core || cell.build is .Wall
+        }
+        let site = sim.zone1_core_site(0u64)
+        let demo = DemoSession.new(.None)
+        assert demo.world.place(site.x + 3u64, site.y, .Smelter, .East)
+        demo.world.step_tick()
+        demo.step(FtInput { key_d: 1, tool_pressed: 4, tab_pressed: 1 }, 1.0 / 60.0)
+        assert demo.ui.comparison_seed.is_none() && demo.world.tick == 1u64
+        demo.step(FtInput { debug_pressed: 1 }, 0.0)
+        qa_click(mut demo, settings_control_center(.Restart, 1280.0, 720.0))
+        assert demo.ui.settings_panel.open && demo.world.cell(site.x + 3u64, site.y).build is .Smelter
+        let p = settings_control_center(.Confirm, 1280.0, 720.0)
+        let acc = TICK_NS - 1u64
+        demo.step_live(qa_mouse_input(p.x, p.y, 1, 1, 0), TICK_NS, mut acc)
+        assert acc == 0u64 && demo.world.tick == 0u64 && !demo.ui.settings_panel.open
+        assert demo.world.settings == opening.world.settings && demo.world.cells == opening.world.cells
+        assert demo.ui.tool == opening.ui.tool && !demo.ui.hover_active && !demo.ui.drag_has_prev
+        assert demo.ui.cam.x == opening.ui.cam.x && demo.ui.cam.y == opening.ui.cam.y && demo.ui.cam.zoom == opening.ui.cam.zoom
+    }
+}
+
+test "held and repeated confirm clicks cannot build until the first fresh press" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.None)
+        demo.step(FtInput { debug_pressed: 1 }, 0.0)
+        qa_click(mut demo, settings_control_center(.Restart, 1280.0, 720.0))
+        let p = settings_control_center(.Confirm, 1280.0, 720.0)
+        demo.step(qa_mouse_input(p.x, p.y, 1, 1, 0), 0.0)
+        assert !demo.ui.settings_panel.open
+        let tile = screen_to_surface(demo.world, p.x, p.y, demo.ui.cam, 1280.0, 720.0)
+        let x = tile.x.to_u64()
+        let y = tile.y.to_u64()
+        assert demo.world.can_place(x, y, .RollerTrough)
+        demo.step(qa_mouse_input(p.x, p.y, 1, 0, 0), 0.0)
+        demo.step(qa_mouse_input(p.x, p.y, 1, 2, 1), 0.0)
+        demo.step(qa_mouse_input(p.x, p.y, 1, 0, 0), 0.0)
+        demo.step(qa_mouse_input(p.x, p.y, 0, 0, 1), 0.0)
+        // A quick third click may already be up when SDL reports the press.
+        demo.step(qa_mouse_input(p.x, p.y, 0, 3, 0), 0.0)
+        assert demo.world.cell(x, y).build is .Empty
+        qa_click(mut demo, p)
+        assert demo.world.cell(x, y).build is .RollerTrough
+    }
+}
+
+test "a fresh build press can share a poll with the settings Close release" {
+    provide { GpuHost } {
+        let site = sim.zone1_core_site(0u64)
+        let demo = DemoSession.new(.None)
+        demo.step(FtInput { debug_pressed: 1 }, 0.0)
+        let close = settings_control_center(.Close, 1280.0, 720.0)
+        demo.step(qa_mouse_input(close.x, close.y, 1, 1, 0), 0.0)
+        let p = qa_tile_center(site.x + 3u64, site.y, demo.ui.cam, 1280.0, 720.0)
+        demo.step(qa_mouse_input(p.x, p.y, 1, 0, 0), 0.0)
+        assert demo.world.cell(site.x + 3u64, site.y).build is .Empty
+        demo.step(qa_mouse_input(p.x, p.y, 1, 1, 1), 0.0)
+        assert demo.world.cell(site.x + 3u64, site.y).build is .RollerTrough
+    }
+}
+
+test "cancel keeps progress and live changes while confirmed restart applies the draft" {
+    provide { GpuHost } {
+        let site = sim.zone1_core_site(0u64)
+        let demo = DemoSession.new(.None)
+        let f3 = FtInput { debug_pressed: 1 }
+        let restart = settings_control_center(.Restart, 1280.0, 720.0)
+        let confirm = settings_control_center(.Confirm, 1280.0, 720.0)
+        assert demo.world.place(site.x + 4u64, site.y, .Wall, .East)
+        demo.world.step_tick()
+        demo.step(FtInput { key_d: 1, tool_pressed: 4, pause_pressed: 1, mute_pressed: 1 }, 1.0 / 60.0)
+        let cam = demo.ui.cam
+        demo.step(f3, 0.0)
+        for control in [SettingsControl.Grid, .SeedUp, .SizeUp, .BalanceTab, .BalanceDown(.CorePower), .WorldTab] {
+            qa_click(mut demo, settings_control_center(control, 1280.0, 720.0))
+        }
+        let tuned = sim.Balance.default().stepped(.CorePower, false)
+        assert demo.ui.settings_panel.view.global_grid && demo.world.balance == tuned
+        assert demo.world.power_supply_mw == 23u64
+        qa_click(mut demo, restart)
+        qa_click(mut demo, settings_control_center(.Cancel, 1280.0, 720.0))
+        assert demo.ui.settings_panel.open && demo.world.settings == .Some(sim.WorldSettings {})
+        assert demo.world.tick == 1u64 && demo.world.cell(site.x + 4u64, site.y).build is .Wall
+        assert demo.ui.cam.x == cam.x && demo.ui.cam.y == cam.y && demo.ui.cam.zoom == cam.zoom
+        assert demo.ui.tool is .Smelter && demo.ui.paused && demo.ui.muted
+        assert demo.ui.settings_panel.view.global_grid && demo.world.balance == tuned
+
+        qa_click(mut demo, restart)
+        qa_click(mut demo, confirm)
+        assert demo.world.settings == .Some(sim.WorldSettings { seed: 1u64, clearance: 4u64 })
+        assert demo.world.tick == 0u64 && demo.world.cell(site.x + 4u64, site.y).build is .Empty
+        assert demo.ui.paused && demo.ui.muted && demo.ui.tool is .RollerTrough
+        assert demo.ui.settings_panel.view.global_grid && demo.ui.settings_panel.balance == tuned
+        assert demo.world.balance == tuned && demo.world.power_supply_mw == 23u64
+        demo.step(f3, 0.0)
+        qa_click(mut demo, restart)
+        qa_click(mut demo, confirm)
+        assert demo.ui.settings_panel.view.global_grid && demo.world.balance == tuned
+    }
+}
+
+test "restarting the Core comparison retires both Tab views" {
+    provide { GpuHost } {
+        let demo = DemoSession.new_core_test()
+        let site = sim.zone1_core_site(0u64)
+        let other = sim.zone1_core_site(19u64)
+        let tab = FtInput { tab_pressed: 1 }
+        assert demo.world.place(site.x + 4u64, site.y, .Wall, .East)
+        demo.step(tab, 0.0)
+        assert demo.ui.comparison_seed == .Some(19u64)
+        assert demo.world.place(other.x + 3u64, other.y, .Smelter, .East)
+        demo.step(FtInput { debug_pressed: 1 }, 0.0)
+        qa_click(mut demo, settings_control_center(.Restart, 1280.0, 720.0))
+        qa_click(mut demo, settings_control_center(.Confirm, 1280.0, 720.0))
+        demo.step(tab, 0.0)
+        assert demo.ui.comparison_seed.is_none() && demo.other_world.is_none()
+        assert demo.world.settings == .Some(sim.WorldSettings { seed: 19u64 })
+        assert demo.world.cell(other.x + 3u64, other.y).build is .Empty && demo.world.cell(site.x + 4u64, site.y).build is .Empty
+    }
+}
+
+test "river comparison shares balance changes until restart removes its alternate world and channel" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.Some(1u64))
+        let f3 = FtInput { debug_pressed: 1 }
+        assert demo.world.place(35u64, 12u64, .RollerTrough, .East)
+        for _ in 0..15u64 { demo.world.step_tick() }
+        demo.step(f3, 0.0)
+        qa_click(mut demo, settings_control_center(.BalanceTab, 1280.0, 720.0))
+        qa_click(mut demo, settings_control_center(.BalanceUp(.MinerRate), 1280.0, 720.0))
+        let fast = sim.Balance.default().stepped(.MinerRate, true)
+        assert demo.world.balance == fast && demo.world.tick == 15u64
+        assert cycle_percent(fast, demo.world.cell(10u64, 9u64)) == 25u64
+        qa_click(mut demo, settings_control_center(.BalanceUp(.SmelterPower), 1280.0, 720.0))
+        let tuned = fast.stepped(.SmelterPower, true)
+        demo.step(f3, 0.0)
+        demo.step(FtInput { tab_pressed: 1 }, 0.0)
+        assert demo.world.balance == tuned && demo.world.power_demand_mw == 20u64 && demo.world.tick == 0u64
+        demo.step(FtInput { tab_pressed: 1 }, 0.0)
+        assert demo.world.balance == tuned && demo.world.tick == 15u64 && demo.world.cell(35u64, 12u64).is_bridge
+        demo.step(f3, 0.0)
+        qa_click(mut demo, settings_control_center(.BalanceTab, 1280.0, 720.0))
+        qa_click(mut demo, settings_control_center(.BalanceDefaults, 1280.0, 720.0))
+        assert demo.world.balance == sim.Balance.default() && demo.world.power_demand_mw == 18u64
+        assert demo.world.tick == 15u64 && demo.world.cell(10u64, 9u64).work_ticks == 15000u64
+        qa_click(mut demo, settings_control_center(.WorldTab, 1280.0, 720.0))
+        qa_click(mut demo, settings_control_center(.Restart, 1280.0, 720.0))
+        qa_click(mut demo, settings_control_center(.Confirm, 1280.0, 720.0))
+        demo.step(FtInput { tab_pressed: 1 }, 0.0)
+        assert demo.ui.comparison_seed.is_none() && demo.ui.painted_channel.is_empty() && demo.other_world.is_none()
+        assert demo.world.settings == .Some(sim.WorldSettings { seed: 1u64 })
+        assert demo.world.tick == 0u64 && demo.world.cell(35u64, 12u64).build is .Empty
+    }
+}
+
+test "inspector shows current production, buffer, transport limits and cycle under changed power" {
+    let w = sim.World.new_zone1_demo()
+    for _ in 0..780u64 { w.step_tick() }
+    let b = w.balance.stepped(.SmelterBuffer, true).stepped(.MinerRate, true).stepped(.SmelterRate, true)
+    b = b.stepped(.BeltRate, true).stepped(.BeltRate, true).stepped(.SmelterPower, true)
+    for _ in 0..14u64 { b = b.stepped(.CorePower, false) }
+    w.set_balance(b)
+    assert w.power_sat_milli() == 500u64
+    assert building_spec(w, w.cell(4u64, 15u64)).starts_with("+10 MW")
+    assert building_spec(w, w.cell(10u64, 9u64)).starts_with("60/m of 120/m · 6 MW")
+    let sm = w.cell(16u64, 9u64)
+    assert cycle_percent(b, sm) == 50u64
+    assert building_spec(w, sm) == "30/m of 60/m · 7 MW · Ore 1/3"
+    sm.out_item = .IronPlate
+    assert building_spec(w, sm).starts_with("0/m of 60/m")
+    assert building_spec(w, w.cell(11u64, 9u64)).starts_with("180/m max")
+    assert building_spec(w, w.cell(33u64, 11u64)).starts_with("180/m max · Bridge")
+    assert building_spec(w, w.cell(13u64, 9u64)).starts_with("180/m max · 90/m + 90/m balanced")
+    assert world_without_belt_items(w).balance == b
+    assert estimated_rate(15u64, 10u64) == "<1/m"
 }

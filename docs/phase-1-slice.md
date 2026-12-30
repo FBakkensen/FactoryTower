@@ -40,8 +40,9 @@ One complete, replayable **Zone 1 Starting Pocket** (Scale 1: Tight & Tactical) 
 ## 9C · Starter Pocket Map & First 5 Waves — **Settled**
 *(Visual layout & wave curve: `design/diagrams/phase1-map-and-waves.html`.)*
 
-- **Map:** Handcrafted ~`48 × 32` tile Alpine-Canyon starter pocket on a 90° grid (rendered in 2.5D tilted/isometric):
-  - **West:** Central Core (`+24 MW` backup + built-in Lab), North Iron (`×2`), South-West Coal (`×2`), plus a secondary Iron `#2` patch for mid-slice scaling.
+- **Opening.** [Launch and confirmed restart](decisions.md#d-029--reuse-settings-from-debugging-to-gameplay) give the player a Central Core and Bastion Wall. The player builds all production and transport.
+- **Map.** The Alpine-Canyon starter pocket sits inside a [generated 128×96 world](STATUS.md#generated-core-sites) on a 90° grid with a 2.5D isometric view.
+  - **West.** Central Core (`+24 MW` backup + built-in Lab). The seed places two iron deposits and one coal deposit outside the starting square, all reachable by flat belt.
   - **East Chokepoint:** Natural basalt cliffs + turquoise river gorge with a stone ford funneling waves into one clean Bastion Line.
   - **Beyond the River:** Visible Zone 2 preview (Copper + Arc Crystal) + Wave Breach Gate.
 - **Wave Pacing (D-015):** **Player-triggered "Send Next Wave"** button — build and optimize at your own pace, then launch the next wave whenever you're ready (optional timer/auto-wave mode can be added later).

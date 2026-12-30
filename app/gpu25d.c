@@ -24,10 +24,6 @@
 #define M_PI 3.14159265358979323846
 #endif
 
-#define MAX_QUADS       16384u
-#define MAX_VERTS       (MAX_QUADS * 6u)
-#define MAX_BATCHES     4096u
-
 /* =========================================================================
    GPU Structs & WGSL Shader
    ========================================================================= */
@@ -107,8 +103,8 @@ static const char *WGSL_QUAD =
 "    }\n"
 "    return vec4<f32>(rgb, a);\n"
 "}\n"
-"@group(2) @binding(0) var gravel_tex: texture_2d<f32>;\n"
-"@group(2) @binding(1) var gravel_samp: sampler;\n"
+"@group(2) @binding(0) var material_tex: texture_2d<f32>;\n"
+"@group(2) @binding(1) var material_samp: sampler;\n"
 "\n"
 "fn hash(p: vec2f) -> f32 {\n"
 "    var q = fract(p.xyx * vec3f(0.1031, 0.1030, 0.0973));\n"
@@ -117,9 +113,91 @@ static const char *WGSL_QUAD =
 "}\n"
 "fn noise(p: vec2f) -> f32 {\n"
 "    let i = floor(p);\n"
-"    let f = smoothstep(vec2f(0), vec2f(1), fract(p));\n"
+"    // Reuse the rounded cell index. A separate fract can disagree at a join.\n"
+"    let f = smoothstep(vec2f(0), vec2f(1), p - i);\n"
 "    return mix(mix(hash(i), hash(i + vec2f(1,0)), f.x),\n"
 "               mix(hash(i + vec2f(0,1)), hash(i + vec2f(1,1)), f.x), f.y) - 0.5;\n"
+"}\n"
+"// Each lattice vertex selects a crop of the painting. Keep the sunlight\n"
+"// direction fixed, varying position and scale without mirroring the art.\n"
+"fn ground_crop(id: vec2f, p: vec2f, footprint: f32, weight: f32) -> vec3f {\n"
+"    if (weight == 0.0) { return vec3f(0.0); }\n"
+"    let center = vec2f(id.x + id.y * 0.5, id.y * 0.8660254);\n"
+"    let shift = vec2f(hash(id + 17.0), hash(id + 43.0)) - 0.5;\n"
+"    let scale = 0.28 + 0.12 * hash(id);\n"
+"    // Reserve the entire feathered region plus 0.16 of warp on each side.\n"
+"    // Even the largest crops stay inside the non-tileable painting.\n"
+"    let room = 1.0 - vec2f(1.50, 1.68) * scale;\n"
+"    let uv = 0.5 + shift * room + (p - center) * scale;\n"
+"    return weight * textureSampleLevel(spr_tex, spr_samp, uv, log2(footprint * scale)).rgb;\n"
+"}\n"
+"@fragment fn fs_ground(in: VSOut) -> @location(0) vec4f {\n"
+"    // Average one source texel per pixel at 0.8 zoom. Derive mip levels\n"
+"    // from continuous world coordinates before selecting any crops.\n"
+"    let spacing = 1.25 * 0.34;\n"
+"    let p = in.uv / (vec2f(textureDimensions(spr_tex)) * spacing);\n"
+"    let footprint = length(dpdx(in.uv)) / spacing;\n"
+"    // Warp the boundaries on two scales, leaving stones and grass undistorted.\n"
+"    let q = p + 0.24 * vec2f(noise(p * 3.2), noise(p * 3.2 + 19.0))\n"
+"              + 0.08 * vec2f(noise(p * 14.0), noise(p * 14.0 + 51.0));\n"
+"    // Locate the three neighboring crops on an equilateral triangle grid.\n"
+"    let grid = vec2f(q.x - q.y * 0.57735027, q.y * 1.15470054);\n"
+"    let cell = floor(grid);\n"
+"    let f = grid - cell;\n"
+"    let upper = f.x + f.y > 1.0;\n"
+"    let anchor = cell + select(0.0, 1.0, upper);\n"
+"    let step = select(1.0, -1.0, upper);\n"
+"    let b = select(f, 1.0 - f, upper);\n"
+"    let bary = vec3f(1.0 - b.x - b.y, b);\n"
+"    // Only overlap near ties. A broad three-way blend would blur fine detail.\n"
+"    let peak = max(bary.x, max(bary.y, bary.z));\n"
+"    let weights = smoothstep(vec3f(peak - 0.135), vec3f(peak), bary);\n"
+"    let w = weights / dot(weights, vec3f(1.0));\n"
+"    var rgb = ground_crop(anchor, p, footprint, w.x)\n"
+"            + ground_crop(anchor + vec2f(step, 0), p, footprint, w.y)\n"
+"            + ground_crop(anchor + vec2f(0, step), p, footprint, w.z);\n"
+"    rgb *= pow(saturate(in.col.rgb), vec3f(2.2));\n"
+"    if (u.encode_srgb > 0.5) { rgb = pow(saturate(rgb), vec3f(1.0 / 2.2)); }\n"
+"    return vec4f(rgb, in.col.a);\n"
+"}\n"
+"@fragment fn fs_rock(in: VSOut) -> @location(0) vec4f {\n"
+"    let p = in.col.xy;\n"
+"    // The mask reaches zero at the last blocked tile, even at concave corners.\n"
+"    let texel = 1.0 / vec2f(textureDimensions(material_tex));\n"
+"    let at = (p * 2.0 + 0.5) * texel;\n"
+"    let coverage = textureSampleLevel(material_tex, material_samp, at, 0).a;\n"
+"    let back = textureSampleLevel(material_tex, material_samp, at - 1.4 * texel, 0).a;\n"
+"    let chips = noise(p * 4.8) * 0.28 + noise(p * 13.0) * 0.11;\n"
+"    let edge = smoothstep(0.06, 0.31, coverage + chips) * smoothstep(0.0, 0.08, coverage);\n"
+"    let q = in.uv;\n"
+"    var uv = q;\n"
+"    var shade = 1.0;\n"
+"    var alpha = edge;\n"
+"    // Keep the full silhouette and sunlight of each painted summit.\n"
+"    if (in.col.w > -0.5) {\n"
+"        let index = i32(in.col.w + 0.5);\n"
+"        let id = vec2f(f32(index & 1), f32(index >> 1));\n"
+"        uv = (id + q) * 0.5;\n"
+"        shade = 1.0 - 0.64 * smoothstep(0.42, 0.87, q.y);\n"
+"        alpha *= smoothstep(0.21, 0.93, coverage + chips);\n"
+"    } else if (in.col.w > -1.5) {\n"
+"        // Crop through the flat quarry top to expose an uneven shelf.\n"
+"        // Fade the vertical face where the ridge ends behind it.\n"
+"        let st = vec2f(q.x * 6.0, in.col.z * 49.0);\n"
+"        let notch = 0.14 * noise(st) + 0.07 * noise(st * 3.8) + chips * 0.18;\n"
+"        let top = abs(q.x - 0.5) * 0.31 + notch + 0.05;\n"
+"        let rim = 0.05 * (1.0 - back) * (1.0 - q.y);\n"
+"        uv = vec2f(q.x, 0.26 + 0.745 * q.y + 0.042 * noise(st) - rim);\n"
+"        shade = 1.0 - 0.58 * smoothstep(0.64, 0.94, uv.y);\n"
+"        alpha *= smoothstep(top, top + 0.025, q.y) * smoothstep(-0.2, 0.35, back + 0.34 * coverage + chips);\n"
+"    } else {\n"
+"        uv = vec2f(0.54, 0.66) + q * vec2f(0.42, 0.22);\n"
+"    }\n"
+"    let stone = textureSample(spr_tex, spr_samp, uv);\n"
+"    let lum = dot(stone.rgb, vec3f(0.33, 0.56, 0.11));\n"
+"    var rgb = mix(stone.rgb, vec3f(lum), 0.19) * shade * in.col.z * vec3f(1.13, 0.97, 0.87);\n"
+"    if (u.encode_srgb > 0.5) { rgb = pow(saturate(rgb), vec3f(1.0 / 2.2)); }\n"
+"    return vec4f(rgb, stone.a * alpha);\n"
 "}\n"
 "@fragment fn fs_river(in: VSOut) -> @location(0) vec4f {\n"
 "    // All coordinates are in tiles. Keep the bed fixed as the two currents slip past.\n"
@@ -129,7 +207,7 @@ static const char *WGSL_QUAD =
 "    let detail = noise(p * 8.5);\n"
 "    let offset = vec2f(bend, noise(p * 0.54 + 13.0)) * 0.55;\n"
 "    let scatter = mat2x2f(vec2f(0.93, 0.37), vec2f(-0.37, 0.93));\n"
-"    let gravel = textureSample(gravel_tex, gravel_samp, scatter * (p + offset) / 7.0).rgb;\n"
+"    let gravel = textureSample(material_tex, material_samp, scatter * (p + offset) / 7.0).rgb;\n"
 "    let stone = dot(gravel, vec3f(0.3, 0.6, 0.1));\n"
 "    let rough = bar * 0.32 + detail * 0.16 - (stone - 0.44) * 0.15;\n"
 "    let bank = in.col.x + clamp(bend * 0.65 + rough, -0.32, 0.32);\n"
@@ -194,11 +272,12 @@ typedef struct Engine25D {
 
     WGPURenderPipeline alpha_pipe;
     WGPURenderPipeline additive_pipe;
-    WGPURenderPipeline river_pipe;
+    WGPURenderPipeline river_pipe, rock_pipe, ground_pipe;
 
     GpuSpriteTex *textures;
     int32_t texture_count;
     uint8_t *cliff_rock[2], *cliff_soil;
+    uint8_t *rock_cells;
 
     /* FreeType font metrics: ASCII 32..126 + extra Unicode glyphs (middot, arrow, times) */
     int font_ready;
@@ -213,6 +292,8 @@ typedef struct Engine25D {
     float time_sec;
 
     WGPUBuffer vbuf;
+    uint32_t quad_capacity;
+    int frame_failed;
     QuadVertex *verts;
     uint32_t vert_count;
     DrawBatch *batches;
@@ -1153,6 +1234,9 @@ static int load_disk_sprites(void) {
     struct { int id; const char *path; const char *label; } list[] = {
         { FT_TEX_RIVER_WATER, "assets/sprites/river_water.png", "tex_river_water" },
         { FT_TEX_TERRAIN, "assets/sprites/terrain_zone1.jpg", "tex_terrain" },
+        { FT_TEX_ALPINE_GROUND, "assets/sprites/alpine_ground.png", "tex_alpine_ground" },
+        { FT_TEX_ALPINE_DETAILS, "assets/sprites/alpine_details.png", "tex_alpine_details" },
+        { FT_TEX_ALPINE_OUTCROPS, "assets/sprites/alpine_outcrops.png", "tex_alpine_outcrops" },
         { FT_TEX_CLIFF,   "assets/sprites/cliff.png",         "tex_cliff" },
         { FT_TEX_CLIFF_JOIN, "assets/sprites/cliff_join.png", "tex_cliff_join" },
         { FT_TEX_CORE,    "assets/sprites/core.png",          "tex_core" },
@@ -1355,6 +1439,31 @@ static WGPURenderPipeline make_quad_pipeline(WGPUShaderModule mod, WGPUPipelineL
     return wgpuDeviceCreateRenderPipeline(g_eng.device, &rpd);
 }
 
+// A zoomed-out grid or a dense factory can exceed the old fixed stream.
+// Retain the high-water mark, allowing even a texture change on every quad.
+static int grow_quad_stream(void) {
+    if (g_eng.quad_capacity > UINT32_MAX / 12u) return 0;
+    uint32_t capacity = g_eng.quad_capacity ? g_eng.quad_capacity * 2u : 16384u;
+    size_t bytes = (size_t)capacity * 6 * sizeof(QuadVertex);
+    QuadVertex *verts = realloc(g_eng.verts, bytes);
+    if (!verts) return 0;
+    g_eng.verts = verts;
+    DrawBatch *batches = realloc(g_eng.batches, capacity * sizeof(DrawBatch));
+    if (!batches) return 0;
+    g_eng.batches = batches;
+
+    WGPUBufferDescriptor vbd = WGPU_BUFFER_DESCRIPTOR_INIT;
+    vbd.label = sv("quad_vbuf");
+    vbd.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
+    vbd.size = bytes;
+    WGPUBuffer buffer = wgpuDeviceCreateBuffer(g_eng.device, &vbd);
+    if (!buffer) return 0;
+    if (g_eng.vbuf) wgpuBufferRelease(g_eng.vbuf);
+    g_eng.vbuf = buffer;
+    g_eng.quad_capacity = capacity;
+    return 1;
+}
+
 static void create_pipelines(void) {
     /* Uniform buffer */
     WGPUBufferDescriptor ubd = WGPU_BUFFER_DESCRIPTOR_INIT;
@@ -1362,13 +1471,6 @@ static void create_pipelines(void) {
     ubd.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
     ubd.size = sizeof(FrameUniforms);
     g_eng.uniform_buf = wgpuDeviceCreateBuffer(g_eng.device, &ubd);
-
-    /* Vertex buffer */
-    WGPUBufferDescriptor vbd = WGPU_BUFFER_DESCRIPTOR_INIT;
-    vbd.label = sv("quad_vbuf");
-    vbd.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
-    vbd.size = (uint64_t)MAX_VERTS * sizeof(QuadVertex);
-    g_eng.vbuf = wgpuDeviceCreateBuffer(g_eng.device, &vbd);
 
     /* Group 0: Frame Uniforms */
     WGPUBindGroupLayoutEntry fbge = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
@@ -1453,11 +1555,13 @@ static void create_pipelines(void) {
     WGPUPipelineLayout pl = wgpuDeviceCreatePipelineLayout(g_eng.device, &pld);
 
     g_eng.alpha_pipe = make_quad_pipeline(mod, pl, 0, "fs_main");
+    g_eng.ground_pipe = make_quad_pipeline(mod, pl, 0, "fs_ground");
     g_eng.additive_pipe = make_quad_pipeline(mod, pl, 1, "fs_main");
     wgpuPipelineLayoutRelease(pl);
 
     pld.bindGroupLayoutCount = 3;
     pl = wgpuDeviceCreatePipelineLayout(g_eng.device, &pld);
+    g_eng.rock_pipe = make_quad_pipeline(mod, pl, 0, "fs_rock");
     g_eng.river_pipe = make_quad_pipeline(mod, pl, 0, "fs_river");
 
     wgpuPipelineLayoutRelease(pl);
@@ -1632,8 +1736,7 @@ int32_t ft_init(uint32_t width, uint32_t height, int32_t headless) {
     g_eng.texture_count = FT_TEX_COUNT;
     g_eng.textures = calloc(FT_TEX_COUNT, sizeof(GpuSpriteTex));
     if (!g_eng.textures) return 0;
-    g_eng.verts = (QuadVertex *)malloc(MAX_VERTS * sizeof(QuadVertex));
-    g_eng.batches = (DrawBatch *)malloc(MAX_BATCHES * sizeof(DrawBatch));
+    if (!grow_quad_stream()) return 0;
 
     create_pipelines();
     build_procedural_textures();
@@ -1659,6 +1762,7 @@ void ft_shutdown(void) {
     }
     free(g_eng.textures);
     free(g_eng.cliff_soil);
+    free(g_eng.rock_cells);
     free(g_eng.cliff_rock[0]);
     free(g_eng.cliff_rock[1]);
     if (g_eng.vbuf) wgpuBufferRelease(g_eng.vbuf);
@@ -1666,6 +1770,8 @@ void ft_shutdown(void) {
     if (g_eng.readback_buf) wgpuBufferRelease(g_eng.readback_buf);
 
     if (g_eng.alpha_pipe) wgpuRenderPipelineRelease(g_eng.alpha_pipe);
+    if (g_eng.ground_pipe) wgpuRenderPipelineRelease(g_eng.ground_pipe);
+    if (g_eng.rock_pipe) wgpuRenderPipelineRelease(g_eng.rock_pipe);
     if (g_eng.river_pipe) wgpuRenderPipelineRelease(g_eng.river_pipe);
     if (g_eng.additive_pipe) wgpuRenderPipelineRelease(g_eng.additive_pipe);
     if (g_eng.frame_bg) wgpuBindGroupRelease(g_eng.frame_bg);
@@ -1700,6 +1806,7 @@ void ft_shutdown(void) {
 
 int32_t ft_poll_input(FtInput *out) {
     memset(out, 0, sizeof(*out));
+    out->digit_pressed = -1;
     out->win_w = (int32_t)g_eng.width;
     out->win_h = (int32_t)g_eng.height;
     if (g_eng.headless || !g_eng.window) return 0;
@@ -1733,7 +1840,7 @@ int32_t ft_poll_input(FtInput *out) {
                 out->wheel_y += ev.wheel.y;
                 break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
-                if (ev.button.button == SDL_BUTTON_LEFT) out->mouse_left_pressed = 1;
+                if (ev.button.button == SDL_BUTTON_LEFT) out->mouse_left_pressed = ev.button.clicks ? ev.button.clicks : 1;
                 else if (ev.button.button == SDL_BUTTON_RIGHT) out->mouse_right_pressed = 1;
                 else break;
                 out->mouse_x = ev.button.x * scale_x;
@@ -1751,14 +1858,20 @@ int32_t ft_poll_input(FtInput *out) {
                 }
                 break;
             case SDL_EVENT_KEY_DOWN:
+                if (ev.key.scancode == SDL_SCANCODE_BACKSPACE) out->backspace_pressed = 1;
                 if (!ev.key.repeat) {
+                    SDL_Scancode code = ev.key.scancode;
+                    if (code >= SDL_SCANCODE_1 && code <= SDL_SCANCODE_9) {
+                        out->digit_pressed = code - SDL_SCANCODE_1 + 1;
+                        if (out->digit_pressed <= 5) out->tool_pressed = out->digit_pressed;
+                    } else if (code >= SDL_SCANCODE_KP_1 && code <= SDL_SCANCODE_KP_9) {
+                        out->digit_pressed = code - SDL_SCANCODE_KP_1 + 1;
+                    } else if (code == SDL_SCANCODE_0 || code == SDL_SCANCODE_KP_0) {
+                        out->digit_pressed = 0;
+                    }
                     switch (ev.key.scancode) {
-                        case SDL_SCANCODE_ESCAPE: out->quit_requested = 1; break;
-                        case SDL_SCANCODE_1: out->tool_pressed = 1; break;
-                        case SDL_SCANCODE_2: out->tool_pressed = 2; break;
-                        case SDL_SCANCODE_3: out->tool_pressed = 3; break;
-                        case SDL_SCANCODE_4: out->tool_pressed = 4; break;
-                        case SDL_SCANCODE_5: out->tool_pressed = 5; break;
+                        case SDL_SCANCODE_ESCAPE: out->escape_pressed = 1; break;
+                        case SDL_SCANCODE_F3: out->debug_pressed = 1; break;
                         case SDL_SCANCODE_R: out->rotate_pressed = 1; break;
                         case SDL_SCANCODE_X:
                             out->remove_pressed = 1;
@@ -1775,6 +1888,10 @@ int32_t ft_poll_input(FtInput *out) {
             default:
                 break;
         }
+        /* Preserve the order of rapid edits and panel transitions. SDL keeps
+           later events queued until the next input step. */
+        if (out->mouse_left_pressed || out->digit_pressed >= 0 || out->backspace_pressed ||
+            out->debug_pressed || out->escape_pressed) break;
     }
 
     const bool *keys = SDL_GetKeyboardState(NULL);
@@ -1811,19 +1928,23 @@ void ft_begin_frame(float cam_x, float cam_y, float cam_zoom, float time_sec) {
     g_eng.time_sec = time_sec;
     g_eng.vert_count = 0;
     g_eng.batch_count = 0;
+    g_eng.frame_failed = 0;
 }
 
 static void push_quad(int32_t tex_id, int32_t blend_mode,
                       QuadVertex p0, QuadVertex p1, QuadVertex p2, QuadVertex p3) {
     if (tex_id < 0 || tex_id >= g_eng.texture_count) return;
-    if (g_eng.vert_count + 6u > MAX_VERTS) return;
+    if (g_eng.frame_failed) return;
+    if (g_eng.vert_count == g_eng.quad_capacity * 6u && !grow_quad_stream()) {
+        g_eng.frame_failed = 1;
+        return;
+    }
 
     if (g_eng.batch_count > 0 &&
         g_eng.batches[g_eng.batch_count - 1].tex_id == tex_id &&
         g_eng.batches[g_eng.batch_count - 1].blend_mode == blend_mode) {
         g_eng.batches[g_eng.batch_count - 1].vert_count += 6u;
     } else {
-        if (g_eng.batch_count >= MAX_BATCHES) return;
         DrawBatch *bt = &g_eng.batches[g_eng.batch_count++];
         bt->tex_id = tex_id;
         bt->blend_mode = blend_mode;
@@ -1930,9 +2051,13 @@ void ft_draw_world_quad(
     );
 }
 
-static int has_ground_level(const uint8_t *row, int cols) {
+static int in_channel(int cell) {
+    return cell == FT_RIVER || cell == FT_FORD;
+}
+
+static int has_channel(const uint8_t *row, int cols) {
     for (int x = 0; x < cols; ++x)
-        if (row[x] != FT_CLIFF && row[x] != FT_PLATEAU) return 1;
+        if (in_channel(row[x])) return 1;
     return 0;
 }
 
@@ -1950,10 +2075,6 @@ static RiverRow river_row(const uint8_t *cells, int cols, int rows, int first, i
 static int river_cell(RiverRow row, int x) {
     if (x < 0 || x >= row.cols) return FT_DRY;
     return row.terrain[x] == FT_CLIFF ? row.channel[x] : row.terrain[x];
-}
-
-static int in_channel(int cell) {
-    return cell == FT_RIVER || cell == FT_FORD;
 }
 
 /* Place mesh vertices at cell centers, so the interpolated distance
@@ -1985,12 +2106,11 @@ static QuadVertex ground_vertex(QuadVertex v, float half_w, float half_h) {
 
 void ft_draw_river(const uint8_t *cells, int32_t cols, int32_t rows, float half_w, float half_h) {
     if (cols <= 0 || rows <= 0) return;
-    // Extend the first and last ground-level rows through the cliff margins.
-    // Raised summits stay dry without cutting off a distant channel.
+    // Extend the channel through cliff margins even when a distant pocket is dry.
     int first = 0, last = rows - 1;
-    while (first <= last && !has_ground_level(cells + first * cols, cols)) ++first;
+    while (first <= last && !has_channel(cells + first * cols, cols)) ++first;
     if (first > last) return;
-    while (last > first && !has_ground_level(cells + last * cols, cols)) --last;
+    while (last > first && !has_channel(cells + last * cols, cols)) --last;
 
     // Invert the viewport to bound work and keep both ends off camera.
     float cx = g_eng.cam_x / half_w, cy = g_eng.cam_y / half_h;
@@ -2045,6 +2165,139 @@ static const uint8_t *cliff_strata(float u, float d, int rear, int sunlit, float
     int sx = (int)clampf(x * tex->w / 600.0f, 0, tex->w - 1);
     int sy = (int)clampf(y * tex->h / 520.0f, 0, tex->h - 1);
     return g_eng.cliff_rock[id] + 4 * (sy * tex->w + sx);
+}
+
+static int rock_at(const uint8_t *cells, int cols, int rows, int x, int y) {
+    return x >= 0 && x < cols && y >= 0 && y < rows && cells[y * cols + x] == FT_CLIFF;
+}
+
+// A half-tile sample is opaque only when every cell touching it is rock.
+// Linear interpolation thus stays zero across all four corners of any
+// buildable cell. Keep a copy because the caller rebuilds the mask each frame.
+static int rock_mask(const uint8_t *cells, int cols, int rows) {
+    GpuSpriteTex *mask = &g_eng.textures[FT_TEX_ROCK_FACES];
+    if (mask->cols == cols && mask->rows == rows &&
+        !memcmp(g_eng.rock_cells, cells, (size_t)cols * rows)) return 1;
+    int w = 2 * cols + 1, h = 2 * rows + 1;
+    uint8_t *copy = malloc((size_t)cols * rows);
+    uint8_t *px = calloc((size_t)w * h, 4);
+    if (!px || !copy) { free(px); free(copy); return 0; }
+    memcpy(copy, cells, (size_t)cols * rows);
+    free(g_eng.rock_cells);
+    g_eng.rock_cells = copy;
+    for (int j = 0; j < h; ++j) {
+        for (int i = 0; i < w; ++i) {
+            int x = i / 2, y = j / 2;
+            int x0 = (i + 1) / 2 - 1, y0 = (j + 1) / 2 - 1;
+            if (rock_at(cells, cols, rows, x, y) && rock_at(cells, cols, rows, x0, y) &&
+                rock_at(cells, cols, rows, x, y0) && rock_at(cells, cols, rows, x0, y0))
+                px[4 * (j * w + i) + 3] = 255;
+        }
+    }
+    if (mask->bg) wgpuBindGroupRelease(mask->bg);
+    if (mask->view) wgpuTextureViewRelease(mask->view);
+    if (mask->tex) wgpuTextureRelease(mask->tex);
+    upload_sprite_texture(FT_TEX_ROCK_FACES, "rock_mask", px, w, h, 0, g_eng.clamp_linear_sampler);
+    mask->cols = cols;
+    mask->rows = rows;
+    free(px);
+    return 1;
+}
+
+// The fourth attribute selects one of the four painted outcrops, a section
+// of quarry wall (-1), or the loose rubble under the faces (-2).
+enum { ROCK_RUBBLE = -2, ROCK_WALL = -1 };
+
+static void outcrop(int tex, float cx, float cy, float w, float h,
+                    float half_w, float half_h, float light, int id) {
+    if (fabsf(cx - g_eng.cam_x) > (g_eng.width / g_eng.cam_zoom + w) * 0.5f ||
+        fabsf(cy - g_eng.cam_y) > (g_eng.height / g_eng.cam_zoom + h) * 0.5f) return;
+    QuadVertex v[4];
+    for (int i = 0; i < 4; ++i) {
+        float u = i == 1 || i == 2, t = i >= 2;
+        float x = cx + (u - 0.5f) * w;
+        float y = cy + (t - 0.5f) * h;
+        float tx = (y / half_h + x / half_w) * 0.5f;
+        float ty = (y / half_h - x / half_w) * 0.5f;
+        float nx = (x - g_eng.cam_x) * g_eng.cam_zoom * 2 / g_eng.width;
+        float ny = (g_eng.cam_y - y) * g_eng.cam_zoom * 2 / g_eng.height;
+        v[i] = (QuadVertex){ {nx, ny}, {u, t}, {tx, ty, light, id} };
+    }
+    push_quad(tex, FT_BLEND_ROCK, v[0], v[1], v[2], v[3]);
+}
+
+// Keep only the strongest local candidate for each silhouette. A large
+// angled buttress is recognizable well beyond an adjacent grid cell.
+static int outcrop_variant(const uint8_t *cells, int cols, int rows, int x, int y) {
+    float priority = hash2d(x, y, 199);
+    if (priority < 0.78f) return -1;
+    int id = (int)(hash2d(x, y, 235) * 3.999f);
+    for (int j = -3; j <= 3; ++j) {
+        for (int i = -3; i <= 3; ++i) {
+            if (abs(i - j) > 3 || abs(i + j) > 4) continue;
+            if (rock_at(cells, cols, rows, x + i, y + j) &&
+                hash2d(x + i, y + j, 199) > priority &&
+                (int)(hash2d(x + i, y + j, 235) * 3.999f) == id) return -1;
+        }
+    }
+    return id;
+}
+
+void ft_draw_rock_faces(const uint8_t *cells, int32_t cols, int32_t rows, float half_w, float half_h) {
+    if (cols <= 0 || rows <= 0) return;
+    if (!rock_mask(cells, cols, rows)) {
+        g_eng.frame_failed = 1;
+        return;
+    }
+    // Coarse diagonal cull includes the entire tallest crown (328 * .83).
+    float reach_x = g_eng.width * 0.5f / g_eng.cam_zoom + 170;
+    float reach_y = g_eng.height * 0.5f / g_eng.cam_zoom + 273;
+    // Paint each layer back to front. The rubble fills gaps between faces,
+    // so even an isolated tip reads as blocked. Only shadows reach the floor.
+    enum { SHADOW, RUBBLE, WALL, CROWN };
+    for (int pass = SHADOW; pass <= CROWN; ++pass) {
+        for (int d = 0; d < cols + rows - 1; ++d) {
+            float cy = (d + 1) * half_h;
+            if (fabsf(cy - g_eng.cam_y) > reach_y) continue;
+            for (int x = d >= rows ? d - rows + 1 : 0; x <= d && x < cols; ++x) {
+                int y = d - x;
+                float cx = (x - y) * half_w;
+                if (fabsf(cx - g_eng.cam_x) > reach_x || !rock_at(cells, cols, rows, x, y)) continue;
+                if (pass == SHADOW) {
+                    ft_draw_world_quad(FT_TEX_SHADOW, FT_BLEND_ALPHA, cx + 14, cy + 12, 144, 79,
+                                       0, 0, 1, 1, 0, 0, 1, 1, 1, 0.87f);
+                    continue;
+                }
+                if (pass == RUBBLE) {
+                    outcrop(FT_TEX_ALPINE_DETAILS, cx, cy + 1, 130, 73, half_w, half_h, 0.55f, ROCK_RUBBLE);
+                    continue;
+                }
+                int back = rock_at(cells, cols, rows, x - 1, y - 1);
+                float size = hash2d(x, y, 91);
+                if (pass == CROWN) {
+                    // A tall peak needs at least a 2x2 continuous footprint.
+                    if (!back || !rock_at(cells, cols, rows, x - 1, y) || !rock_at(cells, cols, rows, x, y - 1)) continue;
+                    int id = outcrop_variant(cells, cols, rows, x, y);
+                    if (id < 0) continue;
+                    int deep = rock_at(cells, cols, rows, x - 2, y - 2);
+                    float w = 179 + (69 + 80 * deep) * size;
+                    float h = w * (0.61f + hash2d(x, y, 113) * 0.22f);
+                    float sy = cy + 17 - 0.41f * h;
+                    float light = 0.67f + hash2d(x, y, 132) * 0.24f;
+                    outcrop(FT_TEX_ALPINE_OUTCROPS, cx, sy, w, h, half_w, half_h, light, id);
+                    continue;
+                }
+                int ahead = rock_at(cells, cols, rows, x + 1, y + 1);
+                if (back && ahead && size < 0.35f) continue;
+                float sx = cx + (hash2d(x, y, 33) - 0.5f) * 34;
+                float w = 93 + size * 68 + 42 * back + 3 * ahead;
+                float h = w * (0.44f + 0.18f * hash2d(x, y, 55) + 0.21f * back);
+                float sy = cy + 26 - 0.5f * h + 21 * (hash2d(x, y, 13) - 0.5f);
+                float light = 0.92f + hash2d(x, y, 41) * 0.43f;
+                outcrop(FT_TEX_CLIFF + (hash2d(x, y, 73) > 0.5f), sx, sy, w, h, half_w, half_h, light, ROCK_WALL);
+            }
+        }
+    }
 }
 
 /* The lifted top compresses the rear and stretches the front, while the
@@ -2257,7 +2510,7 @@ float ft_hud_text_width(float px_size, const char *text) {
    ========================================================================= */
 
 int32_t ft_render_frame(void) {
-    if (!g_eng.initialized) return 0;
+    if (!g_eng.initialized || g_eng.frame_failed) return 0;
 
     FrameUniforms fu = { g_eng.rt_is_srgb ? 0.0f : 1.0f, g_eng.time_sec, 0.0f, 0.0f };
     wgpuQueueWriteBuffer(g_eng.queue, g_eng.uniform_buf, 0, &fu, sizeof(fu));
@@ -2309,11 +2562,15 @@ int32_t ft_render_frame(void) {
     for (uint32_t i = 0; i < g_eng.batch_count; i++) {
         const DrawBatch *bt = &g_eng.batches[i];
         WGPURenderPipeline pipe = bt->tex_id == FT_TEX_RIVER_WATER ? g_eng.river_pipe :
+                                  bt->tex_id == FT_TEX_ALPINE_GROUND ? g_eng.ground_pipe :
+                                  bt->blend_mode == FT_BLEND_ROCK ? g_eng.rock_pipe :
                                   bt->blend_mode == FT_BLEND_ADDITIVE ? g_eng.additive_pipe : g_eng.alpha_pipe;
         if (pipe != cur_pipe) {
             cur_pipe = pipe;
             wgpuRenderPassEncoderSetPipeline(rp, pipe);
-            if (pipe == g_eng.river_pipe)
+            if (pipe == g_eng.rock_pipe)
+                wgpuRenderPassEncoderSetBindGroup(rp, 2, g_eng.textures[FT_TEX_ROCK_FACES].bg, 0, NULL);
+            else if (pipe == g_eng.river_pipe)
                 wgpuRenderPassEncoderSetBindGroup(rp, 2, g_eng.textures[FT_TEX_RIVER_GRAVEL].bg, 0, NULL);
         }
         if (bt->tex_id != cur_tex) {

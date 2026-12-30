@@ -31,12 +31,17 @@ enum {
     FT_TEX_CLIFF_JOIN  = 24,
     FT_TEX_RIVER_WATER = 25,
     FT_TEX_RIVER_GRAVEL = 26,
-    FT_TEX_COUNT       = 27
+    FT_TEX_ROCK_FACES  = 27,
+    FT_TEX_ALPINE_GROUND = 28, /* World-unit UVs, offset once per seed */
+    FT_TEX_ALPINE_DETAILS = 29,
+    FT_TEX_ALPINE_OUTCROPS = 30,
+    FT_TEX_COUNT       = 31
 };
 
 enum {
     FT_BLEND_ALPHA    = 0,
-    FT_BLEND_ADDITIVE = 1
+    FT_BLEND_ADDITIVE = 1,
+    FT_BLEND_ROCK     = 2
 };
 
 typedef struct FtInput {
@@ -61,7 +66,7 @@ typedef struct FtInput {
     int32_t mouse_mid_down;
 
     /* Edge-triggered actions this poll */
-    int32_t mouse_left_pressed;
+    int32_t mouse_left_pressed; /* 0 = none, otherwise SDL click count */
     int32_t mouse_left_released;
     int32_t mouse_right_pressed;
 
@@ -71,6 +76,10 @@ typedef struct FtInput {
     int32_t pause_pressed;
     int32_t mute_pressed;
     int32_t tab_pressed;
+    int32_t debug_pressed;
+    int32_t escape_pressed;
+    int32_t digit_pressed;       /* -1 = none, 0..9 = decimal digit */
+    int32_t backspace_pressed;
     int32_t quit_requested;
 } FtInput;
 
@@ -83,6 +92,7 @@ void     ft_begin_frame(float cam_x, float cam_y, float cam_zoom, float time_sec
 /* Row-major simulation terrain, one byte per cell. */
 enum { FT_DRY, FT_RIVER, FT_FORD, FT_CLIFF, FT_PLATEAU, FT_DRY_BED };
 void     ft_draw_river(const uint8_t *terrain, int32_t cols, int32_t rows, float half_w, float half_h);
+void     ft_draw_rock_faces(const uint8_t *terrain, int32_t cols, int32_t rows, float half_w, float half_h);
 
 /* Rear vertex of the playable tile rectangle, with a blocked rim on every side. */
 void     ft_draw_cliff_terrain(float origin_x, float origin_y, int32_t cols, int32_t rows, int32_t border, float lift);

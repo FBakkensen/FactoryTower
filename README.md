@@ -6,7 +6,9 @@ A native Linux **Factorio + Tower Defense** hybrid written in the **[Blood](http
 
 Open `docs/roadmap.html` in a browser to see how playtesting shapes the plan. For what you can play today, see [current status](docs/STATUS.md).
 
-![Opening quarry with a surface miner feeding two blast smelters through a steel-apron conveyor and dual splitter](design/renders/quarry.png)
+**You start with a Central Core and a Bastion Wall.** Build your own factory, from the first miner to the belts that carry plates back to the Core. [Restart game](#world-and-grid) gives you the same opening on your chosen map and discards all progress once you confirm.
+
+![The starting quarry on seed 0 before the first machine is placed](design/qa/10_launch.png)
 
 ## Core Pillars
 - **Steady-Flow Logistics & Base-12/60 Ratios:** Continuous Quarry Steel-Apron belts (`60 / 120 / 240 items/min`), exact integer tick math (`60 TPS`, `TILE_UNITS = 240`), and clean power steps (`6 / 12 / 24 / 36 / 72 MW`).
@@ -17,11 +19,17 @@ Open `docs/roadmap.html` in a browser to see how playtesting shapes the plan. Fo
 
 ## Opening quarry
 
-Hover over the [quarry miner](design/assets/quarry-crusher.md) to inspect its crushing cycle. Follow the ore past the [brass Y splitter and circular belt turn](design/assets/quarry-junctions.md) to the two blast smelters. Each furnace can make 30 plates per minute at full power.
+Run `./factorytower` to start on seed 0 with a 9×9 clearing around the Core in a **128×96 world**. Two iron deposits and one coal deposit lie outside the clearing. You can reach all three by flat belt. Pan past the quarry to find more building space between the ridges.
 
-The **IRON PLATE** rate estimates production from the furnaces running right now and the power available. The **made** count tracks completed plates. The starting output belt ends at the Bastion line. Route it back to the Core to keep the furnaces running once the belt fills.
+1. Look for blue-grey iron. Press **3** and point at the edge of a deposit. Use **R** to aim the [quarry miner](design/assets/quarry-crusher.md) at open ground for its first belt, then click to place it.
+2. Press **4** to place a smelter. Press **1** and drag a belt from the miner’s output to the smelter. Route the smelter’s output belt to any edge of the Core pad to keep plates moving.
+3. Check the **made** count for completed plates. The **IRON PLATE** rate estimates output from the running furnaces and available power. At [default balance](#balance), one miner can feed two smelters through a [splitter](design/assets/quarry-junctions.md) for a total of 60 plates per minute.
 
-The [opening quarry and HUD](docs/visual-direction.md#opening-scene-review) are approved. Visual QA confirmed that the splitter points toward both outputs, smoke rises from the chimneys and the build dock leaves the outgoing belt visible. See the [eight starter sprites](design/assets/starter-kit-review.html), [current limitations](docs/STATUS.md) and [design documents and decisions](docs/README.md).
+### Quarry demo
+
+The prebuilt **48×32 quarry** below is the [approved visual reference](docs/visual-direction.md#opening-scene-review) used for river diagnostics and QA. See the [eight starter sprites](design/assets/starter-kit-review.html), [current limitations](docs/STATUS.md) and [design documents and decisions](docs/README.md).
+
+![Quarry demo with a surface miner feeding two blast smelters through a steel-apron conveyor and dual splitter](design/renders/quarry.png)
 
 ![Belt Continuity & Backpressure QA](design/qa/sheet_belts.png)
 
@@ -56,19 +64,70 @@ blood build --dev app.main -o factorytower
 | **Mouse Wheel** or **`+` / `-`** | Cursor-centered zoom |
 | **`1`–`5`** or **Click Build Dock** | Select Belt / Splitter / Miner / Smelter / Wall |
 | **`R`** (or Dock `Dir` slot) | Rotate placement direction |
-| **`Tab`** (river test only) | Switch between the two crossings at the same camera position and zoom |
-| **`Space`** · **`M`** · **`Esc`** | Pause · Mute audio · Quit |
+| **`Tab`** (Core and river tests only) | Switch seeds at the same camera position and zoom. Both keep their edits until you confirm a restart or quit. |
+| **`F3`** | Open or close [Debug settings](#debug-settings). The simulation stops while the panel is open. |
+| **`Space`** · **`M`** · **`Esc`** | Pause · Mute audio · Close settings if open, otherwise quit |
+
+## Debug settings
+
+Press **F3** to [tune the factory](#balance) or [restart the game](#world-and-grid). Time stops while the panel is open. Close it with **F3** or **Esc** to resume play or stay paused if you were already paused. With the panel closed, **Esc quits the game**. Quitting clears progress and restores the default settings.
+
+### Balance
+
+On **Balance**, use **−** and **+** to tune the factory immediately. Changes survive restarts and apply to both seeds in diagnostic comparisons. **Reset balance** restores all seven defaults.
+
+| Setting | Default | Choices |
+|---|---|---|
+| Belt speed (also bridges and splitters) | 60 items/min | 30, 60, 120, 180 or 240 |
+| Miner output | 60 ore/min | 15, 30, 60 or 120 |
+| Smelter output | 30 plates/min | 15, 30, 60 or 120 |
+| Smelter buffer | 2 ore | 1–8 ore |
+| Core supply | 24 MW | 1–60 MW |
+| Miner draw | 6 MW | 1–24 MW |
+| Smelter draw | 6 MW | 1–24 MW |
+
+Rates are capacities. Power shortages, empty inputs and blocked outputs can reduce production. Changing speed preserves cargo positions and progress through the current cycle. Lowering the buffer limit lets excess ore drain as the furnace works.
+
+### World and grid
+
+On **World**, **Global grid** toggles tile boundaries immediately. A gold outline shows the starting area around the Core. The grid setting survives restarts.
+
+1. Click **Seed** and type digits to replace the number. **Backspace** removes the last digit. Use **−** and **+** to step the seed or change **Starting area**. Choose 9×9, 11×11, 13×13 or 15×15 tiles, including the 3×3 Core pad. **Defaults** resets the draft to seed 0 and 9×9.
+2. Choose **Restart game** to review the warning. **Cancel** keeps your game and all progress. You can keep editing the draft or close the panel to discard it.
+3. To start over, choose **Discard progress and restart**. This replaces the current game, even if the seed and size are unchanged. You start again with just the Core and wall. There is no way back to the previous factory.
+
+Live grid and balance changes stay in effect either way.
+
+Use **F3 → World** to try another seed in ordinary play. The seed sets the [Core site, iron and coal locations, ridges and river bends](docs/STATUS.md#generated-core-sites). Increase **Starting area** on the same seed to make more room around the Core. Only deposits that overlap the larger square move. The cliffs, river and world size stay the same.
+
+In `--core-test`, `--river-test` and `--seed N`, confirming a restart clears both comparison layouts and starts ordinary play. **Tab** stops switching seeds.
+
+## Optional Core diagnostics
+
+The [simulation tests](sim/world_tests.blood) locate iron for each layout and build a line through two smelters to the Bastion gap at all four starting sizes. The [Core diagnostic](docs/STATUS.md#generated-core-sites) compares two 128×96 worlds with 9×9 starts.
+
+<details>
+<summary>Reproduce the placement test for debugging</summary>
+
+Run `./factorytower --core-test`. Turn on **F3 → World → Global grid** to count tiles. Press **4** to place the first smelter three tiles down-right from the Core center and the second three tiles up-right from the first. Press **1** to drag a belt down-right from beside the first smelter to the gold marker at (67, 47). The belt stays empty without an ore supply.
+
+- **Seed 0 · Eight flat belts.** The Core is at (56, 47). Place smelters at (59, 47) and (59, 44). Start the belt at (60, 47).
+- **Seed 19 · Five flat belts.** Press **Tab**. The Core moves to (59, 47). Place smelters at (62, 47) and (62, 44). Start the belt at (63, 47).
+
+Press **Tab** again to return to seed 0. Both sites keep their edits until you confirm a restart or quit.
+
+</details>
 
 ## Reach the far bank on flat belts
 
-Run `./factorytower --seed 19` and press **1**. Start in the **gap between the long yellow-topped wall on the left and the short section just above it**.
+Run `./factorytower --seed 19` for the **48×32 river diagnostic** and press **1**. Start in the **gap between the long yellow-topped wall on the left and the short section just above it**.
 
 - **Seed 19 · Follow the gravel.** Drag down-right toward the river, turn down-left along the near bank, then turn down-right across the gravel. The belt stays flat all the way to the far bank. Going straight from the gap would build three steel spans.
 - **Seed 0 · Go straight.** Press **Tab** and drag down-right from the same gap. The gravel lines up with the gap, so the belt stays flat without a turn.
 
 ## Compare the river bends
 
-`./factorytower` opens at the usual quarry. Run `./factorytower --river-test` to start at the eastern crossing on seed 1. Press **Tab** to compare it with the original crossing on seed 0. Each seed keeps its own belts until you quit.
+Run `./factorytower --river-test` to start at the eastern crossing on seed 1 in the quarry demo. Press **Tab** to compare it with the original crossing on seed 0. Each seed keeps its own belts until you confirm a restart or quit.
 
 Press **1** and drag parallel to the starter bridge, first across moving water and then across the gravel ford. Look for three steel spans over water and a flat belt across gravel. Switch seeds and follow the banks again. See the [two routes](docs/STATUS.md#seeded-river-bend) for exact tiles.
 
@@ -80,6 +139,6 @@ Press **`1`** and drag a single belt path without branches. When the last belt s
 Try either of the [two approved routes](docs/STATUS.md#ordered-roadmap).
 
 - **Lower left · 12 belts.** Trace a 4×3 rectangle on open ground. On one long side, detour between its two middle tiles. Step one tile outward, one across and one back in.
-- **Quarry summit · 8 belts.** Drag along one row of the 4×2 ledge above the smelters and back along the other. Look for four turns.
+- **Quarry summit · 8 belts.** Find the ledge north of the Core in ordinary play. Drag along one row of the 4×2 top and back along the other. Look for four turns.
 
 Only belts fit on top. The one-tile rim blocks placement, and you can start a separate belt at the base. Items cannot move between levels, so the top loop stays empty in normal play. Only the QA harness supplies cargo there. Right-click a belt to remove it.

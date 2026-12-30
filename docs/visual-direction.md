@@ -63,10 +63,20 @@ Use the [two-smelter study](../design/renders/compare-B-25d-sprites.png) and [ei
 
 - Follow the ore from the [quarry miner](../design/assets/quarry-crusher.png) through the splitter to both furnaces. The hopper, toothed drums and discharge chute should distinguish the miner from the twin-stack smelters even at normal zoom.
 - Look for a flush circular deck at a [90° turn](../design/assets/quarry-turn.png) and a brass Y on the [dual splitter](../design/assets/quarry-splitter.png). Both should sit level with the straight apron. Check that ore remains visible across the joints when moving and backed up.
-- **Opening quarry.** The current build shows a dry gravel gully to the right of the smelters. Check contact shadows and belt connections in motion against the [opening view on the world sheet](../design/qa/sheet_world.png).
-- **Eastern crossing · Approved.** Pan down-right to the starter bridge. Keep [both belt routes](STATUS.md#eastern-crossing) readable before placement. Moving turquoise water marks the tiles that need steel spans. Exposed gravel marks the ford where belts stay flat.
+- **Quarry demo.** Use the [prebuilt factory on the world sheet](../design/qa/sheet_world.png) to check contact shadows and belt connections in motion. [Ordinary play](../README.md#opening-quarry) starts with just the Core and wall.
+- **Eastern crossing · Approved.** Use `./factorytower --seed 0` to see the demo bridge. Keep [both belt routes](STATUS.md#eastern-crossing) readable before placement. Moving turquoise water marks the tiles that need steel spans. Exposed gravel marks the ford where belts stay flat.
 - **Zone 1 ledge.** The taller rock, 4×2 top and [belt routing around both loops](STATUS.md#ordered-roadmap) are approved. Check the turns at gameplay zoom. The final turn should join the first belt cleanly on the irregular 12-tile loop at the lower left, and all four turns should be visible on the 8-tile summit loop.
 - Use dark translucent panels with restrained amber accents. Hover over the miner and a smelter, place a building and trigger an overload. The cycle, status text and selected tool should stay legible without hiding the flow of items.
+
+## Generated terrain in play
+
+The [approved quarry](../design/renders/quarry.png) sets the visual standard for every generated opening, including the bare Core and wall. Compare the [alpine ground and details](../design/assets/alpine-terrain.md) with that scene at 1280×720. Use the ordinary start and **F3 → World** to try different seeds. The river and Core comparisons use diagnostic cameras.
+
+- **At normal zoom**, look for sunlit rock, natural patches of grass and gravel, and shadows that anchor the machinery. With the global grid off, distinguish iron from coal and see where a miner will fit.
+- **Zoom out and pan** from the Core to the river, then follow it beyond the quarry in both directions. Check cliff depth, turquoise water and the gravel crossing. Look for repeated rock silhouettes, seams or patches that slide as the camera moves.
+- **Zoom in and build** a miner, belts and a smelter. Check that the deposit matches the mineable tiles and that scenery leaves the moving ore and first plate visible.
+
+Inspect `sheet_play.png` alongside the prebuilt transport scene under D-022. Record where the live view matches or falls short of the quarry. Captures and test counts alone cannot answer that question.
 
 ## HUD Philosophy (Ultra-Clean Default)
 - **Opening view.** Keep grid power and the instantaneous plate estimate in the upper left and the compact build dock at the bottom. Leave room for capacitor and wave status as combat arrives.

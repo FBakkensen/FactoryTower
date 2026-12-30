@@ -1,0 +1,254 @@
+namespace app
+
+priv fn panel_click(mut panel: SettingsPanel, control: SettingsControl) -> SettingsAction needs { GpuHost } {
+    let point = settings_control_center(control, 400.0, 600.0)
+    assert point.x > 0.0 && point.x < 400.0 && point.y > 0.0 && point.y < 600.0
+    panel.step(FtInput {
+        win_w: 400, win_h: 600, mouse_x: point.x, mouse_y: point.y, mouse_left_pressed: 1,
+    }, sim.WorldSettings {})
+}
+
+test "seed accepts all decimal u64 values, rejects overflow and edits only with focus" {
+    provide { GpuHost } {
+        let panel = SettingsPanel { open: true, draft: sim.WorldSettings { seed: 42u64 } }
+        let current = panel.draft
+        assert panel.step(FtInput { digit_pressed: 2 }, current) is .None
+        assert panel.draft == current
+        assert panel_click(mut panel, .Seed) is .None
+        let digits = "18446744073709551615"
+        for i in 0u64..digits.len() {
+            let digit = digits.byte(i).to_i32() - 48
+            assert panel.step(FtInput { digit_pressed: digit }, current) is .None
+        }
+        assert panel.draft.seed == std.u64.MAX
+        assert panel.step(FtInput { digit_pressed: 0 }, current) is .None
+        assert panel.draft.seed == std.u64.MAX && panel.focus is .Overflow
+        assert panel.step(FtInput { backspace_pressed: 1 }, current) is .None
+        assert panel.draft.seed == std.u64.MAX / 10u64
+        assert panel.step(FtInput { digit_pressed: 6 }, current) is .None
+        assert panel.draft.seed == std.u64.MAX / 10u64 && panel.focus is .Overflow
+        assert panel.step(FtInput { digit_pressed: 5 }, current) is .None
+        assert panel_click(mut panel, .SeedUp) is .None
+        assert panel.draft.seed == std.u64.MAX
+        assert panel_click(mut panel, .SeedDown) is .None
+        assert panel.draft.seed == std.u64.MAX - 1u64
+        assert panel_click(mut panel, .Restart) is .None
+        assert panel.open && panel.pending is .Restart
+        assert panel_click(mut panel, .Confirm) is .Restart
+        assert !panel.open && panel.draft.seed == std.u64.MAX - 1u64
+    }
+}
+
+test "world defaults and closing discard draft edits independently of the live grid" {
+    provide { GpuHost } {
+        let panel = SettingsPanel {}
+        let current = sim.WorldSettings { seed: 19u64, clearance: sim.MAX_CLEARANCE }
+        let f3 = FtInput { debug_pressed: 1 }
+        assert panel.step(f3, current) is .None
+        assert panel_click(mut panel, .Grid) is .None
+        assert panel_click(mut panel, .SizeUp) is .None
+        assert panel.draft == current && panel.view.global_grid
+        assert panel_click(mut panel, .Defaults) is .None
+        assert panel_click(mut panel, .SizeDown) is .None
+        assert panel_click(mut panel, .SeedDown) is .None
+        assert panel.draft == sim.WorldSettings {} && panel.view.global_grid
+        assert panel.step(f3, current) is .None
+        assert !panel.open && panel.draft == current
+        assert panel.step(f3, current) is .None
+        assert panel.open && panel.draft == current && panel.view.global_grid
+        assert panel_click(mut panel, .SeedUp) is .None
+        assert panel_click(mut panel, .Restart) is .None
+        assert panel.step(FtInput { escape_pressed: 1 }, current) is .None
+        assert !panel.open && panel.pending is .None && panel.draft == current && panel.view.global_grid
+    }
+}
+
+test "double clicking restart or cancelling keeps the game and draft intact" {
+    provide { GpuHost } {
+        let panel = SettingsPanel { open: true }
+        assert panel_click(mut panel, .SeedUp) is .None
+        let draft = panel.draft
+        assert panel_click(mut panel, .Restart) is .None
+        assert panel.open && panel.pending is .Restart
+        assert panel_click(mut panel, .Restart) is .None
+        assert panel.open && panel.pending is .None && panel.draft == draft
+        assert panel_click(mut panel, .Restart) is .None
+        assert panel_click(mut panel, .Cancel) is .None
+        assert panel.open && panel.pending is .None && panel.draft == draft
+        assert panel_click(mut panel, .Restart) is .None
+        assert panel_click(mut panel, .SizeUp) is .None
+        assert panel.open && panel.pending is .None && panel.draft.clearance == draft.clearance + 1u64
+    }
+}
+
+test "drifting from restart onto confirm requires a fresh click to discard progress" {
+    provide { GpuHost } {
+        let current = sim.WorldSettings {}
+        let draft = sim.WorldSettings { seed: 42u64 }
+        let panel = SettingsPanel { open: true, draft: draft }
+        let input = FtInput {
+            win_w: 1280, win_h: 720, mouse_x: 1000.0, mouse_y: 544.0, mouse_left_pressed: 1,
+        }
+        assert panel.step(input, current) is .None
+        assert panel.open && panel.pending is .Restart
+        input.mouse_y = 541.0
+        for clicks in [2i32, 3] {
+            input.mouse_left_pressed = clicks
+            assert panel.step(input, current) is .None
+            assert panel.open && panel.pending is .Restart && panel.draft == draft
+        }
+        input.mouse_left_pressed = 1
+        assert panel.step(input, current) is .Restart
+        assert !panel.open && panel.pending is .None && panel.draft == draft
+    }
+}
+
+test "switching tabs keeps the draft and grid but cancels seed input and discard confirmation" {
+    provide { GpuHost } {
+        let panel = SettingsPanel { open: true }
+        assert panel_click(mut panel, .Grid) is .None
+        assert panel_click(mut panel, .SeedUp) is .None
+        assert panel_click(mut panel, .SizeUp) is .None
+        let draft = panel.draft
+        assert panel_click(mut panel, .Seed) is .None
+        assert panel_click(mut panel, .BalanceTab) is .None
+        assert panel.focus is .Off
+        assert panel.step(FtInput { digit_pressed: 8 }, sim.WorldSettings {}) is .None
+        assert panel_click(mut panel, .BalanceUp(.MinerRate)) is .None
+        assert panel_click(mut panel, .BalanceDefaults) is .None
+        assert panel.balance == sim.Balance.default()
+        assert panel_click(mut panel, .WorldTab) is .None
+        assert panel.draft == draft && panel.view.global_grid
+
+        assert panel_click(mut panel, .Restart) is .None
+        assert panel.pending is .Restart
+        assert panel_click(mut panel, .BalanceTab) is .None
+        assert panel.pending is .None
+        assert panel_click(mut panel, .BalanceDown(.CorePower)) is .None
+        let adjusted = sim.Balance.default().stepped(.CorePower, false)
+        assert panel_click(mut panel, .WorldTab) is .None
+        assert panel.draft == draft
+        assert panel_click(mut panel, .Defaults) is .None
+        assert panel.draft == sim.WorldSettings {} && panel.balance == adjusted && panel.view.global_grid
+        assert panel_click(mut panel, .SeedUp) is .None
+        assert panel_click(mut panel, .BalanceTab) is .None
+        assert panel_click(mut panel, .Close) is .None
+        assert !panel.open && panel.draft == sim.WorldSettings {}
+        assert panel.step(FtInput { debug_pressed: 1 }, sim.WorldSettings {}) is .None
+        assert panel.open && panel.page is .World && panel.draft == sim.WorldSettings {}
+        assert panel.balance == adjusted && panel.view.global_grid
+    }
+}
+
+test "confirmed restart keeps the live grid and balance when settings reopen" {
+    provide { GpuHost } {
+        let panel = SettingsPanel { open: true }
+        assert panel_click(mut panel, .Grid) is .None
+        assert panel_click(mut panel, .SeedUp) is .None
+        assert panel_click(mut panel, .BalanceTab) is .None
+        assert panel_click(mut panel, .BalanceDown(.CorePower)) is .None
+        let adjusted = sim.Balance.default().stepped(.CorePower, false)
+        assert panel_click(mut panel, .WorldTab) is .None
+        assert panel_click(mut panel, .Restart) is .None
+        assert panel_click(mut panel, .Confirm) is .Restart
+        let restarted = sim.WorldSettings { seed: 1u64 }
+        assert !panel.open && panel.draft == restarted
+        assert panel.step(FtInput { debug_pressed: 1 }, restarted) is .None
+        assert panel.pending is .None && panel.draft == restarted
+        assert panel.balance == adjusted && panel.view.global_grid
+    }
+}
+
+test "every balance row steps only its own value and disables its buttons at simulation limits" {
+    provide { GpuHost } {
+        let panel = SettingsPanel { open: true }
+        assert panel_click(mut panel, .BalanceTab) is .None
+        let keys: Vec<sim.BalanceKey> = [
+            .BeltRate, .MinerRate, .SmelterRate, .SmelterBuffer, .CorePower, .MinerPower, .SmelterPower,
+        ]
+        for key in keys {
+            for up in [true, false] {
+                let control: SettingsControl = if up { .BalanceUp(key) } else { .BalanceDown(key) }
+                loop {
+                    let before = panel.balance
+                    let expected = before.stepped(key, up)
+                    assert panel_click(mut panel, control) is .None
+                    assert panel.open && panel.balance == expected
+                    if before == expected { break }
+                }
+                let form = settings_form(panel, 400.0, 600.0)
+                for widget in form.widgets {
+                    if widget.control == .Some(control) { assert widget.style is .Disabled }
+                }
+            }
+        }
+        assert panel_click(mut panel, .BalanceDefaults) is .None
+        assert panel.balance == sim.Balance.default()
+    }
+}
+
+test "both settings pages fit and keep shared controls in place" {
+    for size in [Vec2 { x: 400.0, y: 600.0 }, Vec2 { x: 1280.0, y: 720.0 },
+                 Vec2 { x: 800.0, y: 400.0 }, Vec2 { x: 640.0, y: 360.0 }] {
+        for page in [SettingsPage.World, SettingsPage.Balance] {
+            let form = settings_form(SettingsPanel { page: page }, size.x, size.y)
+            assert form.x >= PANEL_PAD && form.x + CONTENT_W + PANEL_PAD <= size.x
+            assert form.y >= 0.0 && form.y + form.row <= size.y
+            for widget in form.widgets {
+                let .Some(control) = widget.control else { continue }
+                let point = settings_control_center(control, size.x, size.y)
+                assert widget.x + widget.w <= size.x && widget.y + widget.h <= size.y
+                assert point.x == widget.x + widget.w * 0.5 && point.y == widget.y + widget.h * 0.5
+                if control is .Restart {
+                    let prompt = settings_form(SettingsPanel { pending: .Restart }, size.x, size.y)
+                    for item in prompt.widgets {
+                        if item.control == .Some(.Confirm) { assert item.y + item.h <= widget.y }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "short settings window allows reset and requires confirmation even for unchanged settings" {
+    provide { GpuHost } {
+        let panel = SettingsPanel { open: true }
+        let current = sim.WorldSettings {}
+        let input = FtInput { win_w: 800, win_h: 400, mouse_left_pressed: 1 }
+        for control in [SettingsControl.BalanceTab, .BalanceDown(.CorePower), .BalanceDefaults, .WorldTab, .Restart] {
+            let point = settings_control_center(control, 800.0, 400.0)
+            input.mouse_x = point.x
+            input.mouse_y = point.y
+            assert panel.step(input, current) is .None
+            if control is .BalanceDown(_) { assert panel.balance != sim.Balance.default() }
+            if control is .BalanceDefaults { assert panel.balance == sim.Balance.default() }
+        }
+        assert panel.open && panel.pending is .Restart
+        let form = settings_form(panel, 800.0, 400.0)
+        for widget in form.widgets {
+            assert widget.y >= 0.0 && widget.y + widget.h <= 400.0
+        }
+        assert panel.step(input, current) is .None && panel.pending is .None
+        assert panel.step(input, current) is .None && panel.pending is .Restart
+        let confirm = settings_control_center(.Confirm, 800.0, 400.0)
+        input.mouse_x = confirm.x
+        input.mouse_y = confirm.y
+        assert panel.step(input, current) is .Restart && !panel.open
+    }
+}
+
+test "wheel reaches the bottom of settings below the compact height" {
+    provide { GpuHost } {
+        let panel = SettingsPanel { open: true }
+        let input = FtInput { win_w: 640, win_h: 280, wheel_y: -5.0 }
+        assert panel.step(input, sim.WorldSettings {}) is .None
+        let form = settings_form(panel, 640.0, 280.0)
+        assert form.y < 0.0 && form.y + form.row <= 280.0
+        input.wheel_y = 0.0
+        input.mouse_left_pressed = 1
+        input.mouse_x = form.x + 10.0
+        input.mouse_y = form.y + form.row - 24.0
+        assert panel.step(input, sim.WorldSettings {}) is .None
+        assert panel.open && panel.pending is .Restart
+    }
+}

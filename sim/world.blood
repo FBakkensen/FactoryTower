@@ -1,11 +1,24 @@
 namespace sim
 
+@derive(Copy, Eq)
+pub struct CoreSite {
+    pub x: u64,
+    pub y: u64,
+}
+
+pub fn zone1_core_site(seed: u64) -> CoreSite {
+    CoreSite { x: START_X + 16u64 + seed % 4u64, y: START_Y + 15u64 }
+}
+
 pub struct World {
     pub width: u64,
     pub height: u64,
     pub tick: u64,
     pub cells: Vec<Cell>,
     pub plateaus: Vec<PlateauStamp>,
+    pub core_site: Option<CoreSite> = .None,
+    pub settings: Option<WorldSettings> = .None,
+    pub balance: Balance = Balance {},
 
     // Telemetry & verification counters
     pub total_ore_mined: u64,
@@ -37,72 +50,9 @@ priv fn zone1_river_center(y: u64, seed: u64) -> i64 {
     33 + direction * offset
 }
 
-priv fn build_zone1_terrain(w: u64, h: u64, seed: u64) -> Vec<Cell> {
-    // Alternate the six-row ford after each full cycle of 2 × 3 × 3 bends.
-    let ford_start = if (seed / 18u64) % 2u64 == 0u64 { 13u64 } else { 17u64 }
-    let cells: Vec<Cell> = Vec.with_capacity(w * h)
-    for y in 0..h {
-        let river_center = zone1_river_center(y, seed)
-        for x in 0..w {
-            let c = Cell {}
-            // Natural Alpine-Canyon basalt cliffs narrowing to the Bastion Line choke (x = 26..30)
-            let choke_dist = if x < 24u64 {
-                24u64 - x
-            } else if x > 30u64 {
-                x - 30u64
-            } else {
-                0u64
-            }
-            let top_cliff = if x >= 22u64 && x <= 32u64 {
-                if choke_dist == 0u64 { 8u64 } else { 8u64 - (choke_dist / 2u64) }
-            } else {
-                4u64
-            }
-            let bot_cliff = h - top_cliff
-
-            let xi = x.to_i64()
-
-            if y < top_cliff || y >= bot_cliff {
-                c.terrain = .Cliff
-                c.elevation = 2u8
-            } else if xi >= river_center - 1 && xi <= river_center + 1 {
-                if y >= ford_start && y < ford_start + 6u64 {
-                    c.terrain = .Ford
-                    c.elevation = 1u8
-                } else {
-                    c.terrain = .River
-                    c.elevation = 0u8
-                }
-            } else {
-                c.terrain = .Ground
-                c.elevation = 1u8
-            }
-
-            // Starter Zone 1 Resource Patches (cleanly aligned on 90-degree grid)
-            // Iron Patch #1 (North-West)
-            if x >= 9u64 && x <= 11u64 && y >= 8u64 && y <= 10u64 {
-                c.terrain = .IronOre
-            }
-            // Coal Patch (South-West)
-            if x >= 9u64 && x <= 11u64 && y >= 21u64 && y <= 23u64 {
-                c.terrain = .CoalOre
-            }
-            // Iron Patch #2 (Mid-South)
-            if x >= 18u64 && x <= 20u64 && y >= 21u64 && y <= 23u64 {
-                c.terrain = .IronOre
-            }
-            // Zone 2 Preview Patches (East of Turquoise River)
-            if x >= 38u64 && x <= 40u64 && y >= 8u64 && y <= 10u64 {
-                c.terrain = .CopperOre
-            }
-            if x >= 38u64 && x <= 40u64 && y >= 20u64 && y <= 22u64 {
-                c.terrain = .CrystalOre
-            }
-
-            cells.push(c)
-        }
-    }
-    cells
+priv fn quarry_cliff(x: u64, y: u64) -> bool {
+    let edge = if x < 22u64 || x > 32u64 { 4u64 } else if x == 22u64 || x == 32u64 { 7u64 } else { 8u64 }
+    y < edge || y >= MAP_H - edge
 }
 
 pub fn World.new_zone1_empty() -> World {
@@ -110,10 +60,19 @@ pub fn World.new_zone1_empty() -> World {
 }
 
 priv fn World.new_zone1_empty_seeded(seed: u64) -> World {
-    let cells = build_zone1_terrain(MAP_W, MAP_H, seed)
-    let w = World {
-        width: MAP_W,
-        height: MAP_H,
+    // Keep the quarry's fixed factory and deposits independent of player defaults.
+    let w = World.new_zone1_terrain(WorldSettings { seed: seed }, false)
+    let _ = w.place(4u64, 15u64, .Core, .East)
+    w
+}
+
+priv fn World.new_zone1_terrain(settings: WorldSettings, generated: bool) -> World {
+    let width = if generated { GENERATED_W } else { MAP_W }
+    let height = if generated { GENERATED_H } else { MAP_H }
+    let cells = build_zone1_terrain(width, height, settings, generated)
+    World {
+        width: width,
+        height: height,
         tick: 0u64,
         cells: move cells,
         plateaus: [],
@@ -123,9 +82,6 @@ priv fn World.new_zone1_empty_seeded(seed: u64) -> World {
         power_supply_mw: 0u64,
         power_demand_mw: 0u64,
     }
-    let _ = w.place(4u64, 15u64, .Core, .East)
-    w.recompute_power()
-    w
 }
 
 /// Reserve the whole footprint, including the rim, before changing any terrain.
@@ -144,7 +100,7 @@ pub fn stamp_plateau(mut world: World, x: u64, y: u64, width: u64, height: u64, 
     }
     for row in (y - border)..(end_y + border) {
         for col in (x - border)..(end_x + border) {
-            if !(world.cell(col, row).build is .Empty) { return false }
+            if !(world.building_cell(col, row).build is .Empty) { return false }
         }
     }
     for row in (y - border)..(end_y + border) {
@@ -159,6 +115,36 @@ pub fn stamp_plateau(mut world: World, x: u64, y: u64, width: u64, height: u64, 
     true
 }
 
+priv fn place_zone1_landmarks(mut w: World, ox: u64, oy: u64) {
+    let stamped = stamp_plateau(mut w, ox + QUARRY_CLIFF_X, oy + QUARRY_CLIFF_Y, QUARRY_CLIFF_WIDTH, QUARRY_CLIFF_HEIGHT, QUARRY_CLIFF_BORDER)
+    assert stamped
+
+    // Bastion Wall framing the choke point, with three gaps for belts.
+    for y in 9u64..23u64 {
+        if y != 12u64 && y != 15u64 && y != 16u64 {
+            let placed = w.place(ox + 27u64, oy + y, .Wall, .East)
+            assert placed
+        }
+    }
+}
+
+/// Open building site on the seeded river map, without the demo factory or bridge.
+pub fn World.new_zone1_core_test(seed: u64) -> World {
+    World.generate(WorldSettings { seed: seed })
+}
+
+pub fn World.generate(settings: WorldSettings) -> World {
+    let effective = settings.normalized()
+    let w = World.new_zone1_terrain(effective, true)
+    w.settings = .Some(effective)
+    place_zone1_landmarks(mut w, START_X, START_Y)
+    let site = zone1_core_site(effective.seed)
+    let placed = w.place(site.x, site.y, .Core, .East)
+    assert placed
+    w.core_site = .Some(site)
+    w
+}
+
 /// Zone 1 pocket with a live starter Iron -> Splitter -> 2x Smelters -> Roller-Trough line
 /// plus starter Bastion Wall so the player immediately sees an exact 60/min factory running.
 pub fn World.new_zone1_demo() -> World {
@@ -168,8 +154,7 @@ pub fn World.new_zone1_demo() -> World {
 /// Seed zero keeps the original layout. Other seeds vary the river bend and ford position.
 pub fn World.new_zone1_demo_seeded(seed: u64) -> World {
     let w = World.new_zone1_empty_seeded(seed)
-    let stamped = stamp_plateau(mut w, QUARRY_CLIFF_X, QUARRY_CLIFF_Y, QUARRY_CLIFF_WIDTH, QUARRY_CLIFF_HEIGHT, QUARRY_CLIFF_BORDER)
-    assert stamped
+    place_zone1_landmarks(mut w, 0u64, 0u64)
 
     // 1x Iron Miner (60/m) -> T1 Roller-Trough -> Splitter (30/m + 30/m) -> 2x Blast Smelters (60/m Plates!)
     let _ = w.place(10u64, 9u64, .Miner, .East)
@@ -207,12 +192,6 @@ pub fn World.new_zone1_demo_seeded(seed: u64) -> World {
     let _ = w.place(24u64, 12u64, .RollerTrough, .East)
     let _ = w.place(25u64, 12u64, .RollerTrough, .East)
 
-    // Bastion Wall framing the choke point at x = 27
-    for y in 9u64..23u64 {
-        if y != 12u64 && y != 15u64 && y != 16u64 {
-            let _ = w.place(27u64, y, .Wall, .East)
-        }
-    }
     // Sample Auto-Bridge across the Turquoise River Gorge (North crossing at y = 11)
     for x in 31u64..36u64 {
         let _ = w.place(x, 11u64, .RollerTrough, .East)
@@ -226,16 +205,38 @@ pub fn World.cell(world: World, x: u64, y: u64) -> Cell {
     world.cells[cell_idx(world.width, x, y)]
 }
 
+priv fn World.core_pad_at(world: World, x: u64, y: u64) -> Option<CoreSite> {
+    let .Some(site) = world.core_site else { return .None }
+    if x >= site.x - 1u64 && x <= site.x + 1u64 && y >= site.y - 1u64 && y <= site.y + 1u64 {
+        return .Some(site)
+    }
+    .None
+}
+
+pub fn World.is_core_pad(world: World, x: u64, y: u64) -> bool {
+    world.core_pad_at(x, y).is_some()
+}
+
+priv fn World.building_index(world: World, x: u64, y: u64) -> u64 {
+    if world.core_pad_at(x, y) is .Some(site) { return cell_idx(world.width, site.x, site.y) }
+    cell_idx(world.width, x, y)
+}
+
+/// Resolve the whole pad to one receiver. Raw cells still hold just one powered Core.
+pub fn World.building_cell(world: World, x: u64, y: u64) -> Cell {
+    world.cells[world.building_index(x, y)]
+}
+
 pub fn World.can_place(world: World, x: u64, y: u64, kind: BuildKind) -> bool {
     if x >= world.width || y >= world.height { return false }
-    let c = world.cells[cell_idx(world.width, x, y)]
+    let c = world.building_cell(x, y)
     if c.terrain is .Cliff { return false }
     if c.build is .Core { return false }
     if c.terrain is .Plateau { return kind is .RollerTrough || kind is .Empty }
 
     match kind {
         .Empty => true,
-        .Core => c.terrain is .Ground,
+        .Core => world.core_site.is_none() && c.terrain is .Ground,
         .Miner => c.terrain is .IronOre || c.terrain is .CoalOre || c.terrain is .CopperOre || c.terrain is .CrystalOre,
         .RollerTrough => true, // Auto-bridges over River tiles!
         .Splitter => !(c.terrain is .River),
@@ -257,6 +258,7 @@ pub fn World.place(mut world: World, x: u64, y: u64, kind: BuildKind, dir: Dir) 
     c.in_item = .None
     c.in_count = 0u64
     c.work_ticks = 0u64
+    c.work_remainder = 0u64
     c.out_item = .None
     c.split_toggle = false
     world.cells[idx] = c
@@ -276,6 +278,7 @@ pub fn World.remove(mut world: World, x: u64, y: u64) -> bool {
     c.in_item = .None
     c.in_count = 0u64
     c.work_ticks = 0u64
+    c.work_remainder = 0u64
     c.out_item = .None
     world.cells[idx] = c
     world.recompute_power()
@@ -287,14 +290,27 @@ pub fn World.recompute_power(mut world: World) {
     let demand: u64 = 0u64
     for i in 0..world.cells.len() {
         match world.cells[i].build {
-            .Core => supply += CORE_POWER_MW,
-            .Miner => demand += MINER_POWER_MW,
-            .Smelter => demand += SMELTER_POWER_MW,
+            .Core => supply += world.balance.core_mw,
+            .Miner => demand += world.balance.miner_mw,
+            .Smelter => demand += world.balance.smelter_mw,
             _ => {}
         }
     }
     world.power_supply_mw = supply
     world.power_demand_mw = demand
+}
+
+/// Round up by less than one part per trillion of a tick so an exact cycle
+/// boundary (e.g. three ticks at 1/3 power) never slips to the next tick.
+pub fn World.power_saturation(world: World) -> u64 {
+    let demand = world.power_demand_mw
+    if world.power_supply_mw >= demand { return POWER_SCALE }
+    (world.power_supply_mw * POWER_SCALE + demand - 1u64) / demand
+}
+
+/// Whole thousandths for coarse diagnostics only.
+pub fn World.power_sat_milli(world: World) -> u64 {
+    world.power_saturation() / UNITS_PER_MILLI
 }
 
 /// River bridges carry items at ground level despite the lower riverbed.
@@ -306,7 +322,7 @@ pub fn same_transport_level(a: Cell, b: Cell) -> bool {
 /// Try to insert `item` from `src` into target cell `(nx, ny)`.
 priv fn World.try_accept(mut world: World, src: Cell, nx: i64, ny: i64, item: ItemKind) -> bool {
     if !in_bounds(world.width, world.height, nx, ny) { return false }
-    let idx = cell_idx(world.width, nx.to_u64(), ny.to_u64())
+    let idx = world.building_index(nx.to_u64(), ny.to_u64())
     let dst = world.cells[idx]
     if !same_transport_level(src, dst) { return false }
     match dst.build {
@@ -322,7 +338,7 @@ priv fn World.try_accept(mut world: World, src: Cell, nx: i64, ny: i64, item: It
             }
         }
         .Smelter => {
-            if (item is .IronOre) && dst.in_count < 2u64 {
+            if (item is .IronOre) && dst.in_count < world.balance.smelter_buffer {
                 dst.in_item = .IronOre
                 dst.in_count += 1u64
                 world.cells[idx] = dst
@@ -351,11 +367,12 @@ pub fn World.step_tick(mut world: World) {
     let total = w * h
     let progressed: Vec<bool> = Vec.filled(total, false)
 
-    // First advance progress counters for all belt/splitter items by T1_BELT_SPEED.
+    let belt_speed = world.balance.belt_speed
     for i in 0..total {
+        if world.cells[i].build is .Empty { continue }
         let c = world.cells[i]
         if (c.build is .RollerTrough || c.build is .Splitter) && !(c.item is .None) {
-            c.progress += T1_BELT_SPEED
+            c.progress += belt_speed
             if c.progress > TILE_UNITS {
                 c.progress = TILE_UNITS
             }
@@ -370,7 +387,7 @@ pub fn World.step_tick(mut world: World) {
         for y in 0..h {
             for x in 0..w {
                 let idx = cell_idx(w, x, y)
-                if progressed[idx] { continue }
+                if progressed[idx] || world.cells[idx].build is .Empty { continue }
                 let c = world.cells[idx]
                 if !(c.build is .RollerTrough || c.build is .Splitter) { continue }
                 if c.item is .None || c.progress < TILE_UNITS || c.moved_tick == cur_tick { continue }
@@ -410,16 +427,12 @@ pub fn World.step_tick(mut world: World) {
     }
 
     // 2. Step Production Machines (Miners & Blast Smelters)
-    // Compute integer power satisfaction (0..1000); full speed when supply >= demand.
-    let sat_num = if world.power_demand_mw == 0u64 || world.power_supply_mw >= world.power_demand_mw {
-        1000u64
-    } else {
-        (world.power_supply_mw * 1000u64) / world.power_demand_mw
-    }
+    let saturation = world.power_saturation()
 
     for y in 0..h {
         for x in 0..w {
             let idx = cell_idx(w, x, y)
+            if world.cells[idx].build is .Empty { continue }
             let c = world.cells[idx]
 
             if c.build is .Miner {
@@ -432,10 +445,7 @@ pub fn World.step_tick(mut world: World) {
                     }
                 }
                 if c.out_item is .None {
-                    c.work_ticks += sat_num
-                    let needed = MINER_PERIOD_TICKS * 1000u64
-                    if c.work_ticks >= needed {
-                        c.work_ticks -= needed
+                    if advance_work(mut c, world.balance.miner_ticks, saturation) {
                         let produced = match c.terrain {
                             .IronOre => ItemKind.IronOre,
                             .CoalOre => ItemKind.Coal,
@@ -459,10 +469,7 @@ pub fn World.step_tick(mut world: World) {
                     }
                 }
                 if c.out_item is .None && c.in_count > 0u64 {
-                    c.work_ticks += sat_num
-                    let needed = SMELTER_PERIOD_TICKS * 1000u64
-                    if c.work_ticks >= needed {
-                        c.work_ticks -= needed
+                    if advance_work(mut c, world.balance.smelter_ticks, saturation) {
                         c.in_count -= 1u64
                         if c.in_count == 0u64 { c.in_item = .None }
                         world.total_plates_smelted += 1u64
@@ -493,13 +500,23 @@ pub fn World.count_items_in_world(world: World) -> u64 {
 @overflow(wrap)
 pub fn World.state_hash(world: World) -> u64 {
     let h: u64 = 1469598103934665603u64
+    let b = world.balance
+    if b != Balance.default() {
+        h = (h ^ b.belt_speed) * 1099511628211u64
+        h = (h ^ b.miner_ticks) * 1099511628211u64
+        h = (h ^ b.smelter_ticks) * 1099511628211u64
+        h = (h ^ b.core_mw) * 1099511628211u64
+        h = (h ^ b.miner_mw) * 1099511628211u64
+        h = (h ^ b.smelter_mw) * 1099511628211u64
+        h = (h ^ b.smelter_buffer) * 1099511628211u64
+    }
     h = (h ^ world.tick) * 1099511628211u64
     h = (h ^ world.total_ore_mined) * 1099511628211u64
     h = (h ^ world.total_plates_smelted) * 1099511628211u64
     h = (h ^ world.total_items_delivered) * 1099511628211u64
     for i in 0..world.cells.len() {
         let c = world.cells[i]
-        let v = c.progress + c.in_count * 1000u64 + c.work_ticks
+        let v = c.progress + c.in_count * 1000u64 + c.work_ticks + c.work_remainder * 1000000u64
         if v != 0u64 {
             h = (h ^ (i * 31u64 + v)) * 1099511628211u64
         }

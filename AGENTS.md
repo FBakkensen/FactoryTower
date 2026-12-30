@@ -12,12 +12,16 @@
   - **100% Custom Assets Only:** NEVER download or import generic CC0/stock asset or texture packs (e.g., Poly Haven, AmbientCG). Every sprite, tile, and terrain piece must be custom-generated in our unified `2A + 2B` style.
   - **Asset creation** — Codex subagents use ChatGPT's built-in image generation for all new artwork and visual edits. They also prepare and export the sprites. Never use a separate image API.
   - **Consistency:** Use the approved smelter and the two-smelter scene as visual references. Compare new art beside the existing kit at gameplay zoom. Keep approved assets that fit and replace visible mismatches individually.
+  - **Generated terrain (D-023)** must match the [approved quarry’s visual quality](docs/visual-direction.md#generated-terrain-in-play) from the first playable change onward. Judge the scenery in ordinary play across multiple seeds and zoom levels, both before and after building.
   - **No Flat Schematic Mockups for Visual Art:** Never ask the user to judge visual look/scale using flat SVG box diagrams — always show custom-rendered assets or real engine renders.
 
 ---
 
 ## 2. Working Style & Delegation Rules
-- **Keep changes small** — Decide reversible details within scope. When practical, develop the art, UI and gameplay together in one small working change. Skip routine approvals of concepts, mockups and individual assets. Ask early only when the user's judgment could materially change direction or avoid costly rework.
+- **Keep changes small** — Decide reversible details within scope. When practical, develop the art, UI and gameplay together in one small working change. Skip routine approvals of concepts, mockups and individual assets.
+- **Explain consequential changes before implementation (D-027)** — For changes to player flow or game state, briefly tell the user what the player does and what happens, including what they start with, keep or lose. Proceed when the outcome is clear. If it’s genuinely ambiguous, ask one focused question with a recommendation. Resolve it before dependent work. Keep unrelated work moving.
+- **[Reusable settings (D-029)](docs/decisions.md#d-029--reuse-settings-from-debugging-to-gameplay)** — Make every gameplay balance value tunable in F3 from the first implementation of a feature. This includes belt speed, miner and factory rates, and future ammo damage, weapon range and fire rate. The deterministic simulation owns typed settings, defaults, valid ranges and calculations shared by gameplay, the HUD and headless tests. Keep 60 TPS and 240 units per tile fixed. Reuse controls, validation and apply behavior in gameplay menus.
+  - Keep one active game. Seed and starting area take effect only when the player confirms **Restart game**, replacing the current game. Cancel keeps the game and its progress. Grid visibility and balance changes apply immediately and survive restarts for the session.
 - **Main agent (D-025)** — Stay available to coordinate with the user, guide progress and independently verify results. Delegate all execution, including coding, research, art, testing and documentation, to Codex `gpt-6.3-astra` subagents.
 - **Subagents** — Complete assigned work yourself. Never delegate further.
 - **Availability** — If the required model or tool is unavailable, report it to the user. Do not substitute another model or tool.
@@ -37,8 +41,9 @@
 
 ### Hands-on review in FactoryTower (D-027)
 
+- **Verify mechanics headlessly** — The team checks placement, production and routes in deterministic simulation tests, sweeping seeds for generated layouts. Keep diagnostic scenes for debugging. Never ask the user to certify a test fixture.
 - **One decision** — After required QA, independent review and main agent verification (D-022, D-026), aim for one focused approval question about the tested result before expanding. The user can explicitly approve just part of it.
-- **When playing helps** — If trying the change in game naturally helps that decision, have a subagent run the tested `./factorytower` on the user's desktop using the Hyprland rule below. Bring the change into view where possible, leave the game open and briefly explain where to look and which controls to use.
+- **When playing helps** — Reserve hands-on review for player judgment in representative play. Can the player spot iron and plan a working line without instructions? When play helps that decision, have a subagent run the tested `./factorytower` on the user's desktop using the Hyprland rule below. Bring the change into view where possible, leave the game open and briefly explain where to look and which controls to use.
 - **Other formats** — Use a still or clip when useful and say what remains unplayable. Never force a launch, rush integration or add an approval step just to show progress.
 
 ### Living roadmap (D-028)
@@ -80,8 +85,9 @@ Before presenting ANY playable build or engine change to the user:
    - `blood test` (all `sim/` + `app/` tests must pass)
    - `blood build --dev app.main -o factorytower`
    - `./factorytower --qa design/qa` (headless Vulkan pan/zoom void checks, 4-phase moving + backed-up belt pixel-diff item visibility checks, simulated real-input UI/UX journeys, and 90-frame live 60 TPS gameplay clip)
-   - `ffmpeg` assembly of `design/qa/sheet_world.png`, `design/qa/sheet_belts.png`, `design/qa/sheet_ux.png`, and `design/qa/gameplay_clip.mp4`.
-2. The main agent **visually inspects** the generated contact sheets (`sheet_world.png`, `sheet_belts.png`, `sheet_ux.png`) and watches `gameplay_clip.mp4` directly — never trust console `PASS` alone.
+   - `ffmpeg` assembly of `sheet_play.png`, `sheet_world.png`, `sheet_belts.png`, `sheet_ux.png` and `gameplay_clip.mp4` in `design/qa/`.
+2. The main agent **visually inspects all four sheets** and watches the clip directly. Check ordinary play on `sheet_play.png` alongside the prebuilt quarry transport checks.
+3. For terrain changes, pan and zoom in ordinary play on multiple seeds. Compare lighting, detail, repetition and readability with the approved quarry. Describe what you saw. Screenshots, passing tests and the prebuilt demo alone cannot establish visual quality.
 
 ---
 

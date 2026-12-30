@@ -220,6 +220,242 @@ test "seed 19 bridges both straight gate routes but carries ore around the bank 
     assert w.cell(37u64, 19u64).item is .IronOre
 }
 
+test "generated maps expand around the quarry, keeping its ledge, Bastion and one powered Core" {
+    let empty = World.new_zone1_empty()
+    assert empty.width == 48u64 && empty.height == 32u64
+    assert empty.core_site.is_none() && empty.plateaus.is_empty()
+    assert empty.cell(4u64, 15u64).build is .Core
+    check_patch(empty, CoreSite { x: 10u64, y: 9u64 }, .IronOre)
+    check_patch(empty, CoreSite { x: 19u64, y: 22u64 }, .IronOre)
+    check_patch(empty, CoreSite { x: 10u64, y: 22u64 }, .CoalOre)
+    assert GENERATED_W == 128u64 && GENERATED_H == 96u64
+    assert START_X == 40u64 && START_Y == 32u64
+    for seed in 0u64..=36u64 {
+        let w = World.new_zone1_core_test(seed)
+        let demo = World.new_zone1_demo_seeded(seed)
+        assert demo.width == MAP_W && demo.height == MAP_H && demo.core_site.is_none()
+        let site = zone1_core_site(seed)
+        assert site.x == START_X + 16u64 + seed % 4u64 && site.y == START_Y + 15u64
+        assert w.width == GENERATED_W && w.height == GENERATED_H && w.cells.len() == w.width * w.height
+        assert w.cells == World.new_zone1_core_test(seed).cells
+        assert w.power_supply_mw == 24u64 && w.power_demand_mw == 0u64
+        assert !w.can_place(START_X + 4u64, site.y, .Core)
+        assert w.can_place(START_X + 4u64, site.y, .Smelter)
+        assert w.plateaus.len() == 1u64
+        let ledge = w.plateaus[0u64]
+        assert ledge.x == START_X + QUARRY_CLIFF_X && ledge.y == START_Y + QUARRY_CLIFF_Y
+        assert ledge.width == 4u64 && ledge.height == 2u64 && ledge.border == 1u64
+        for y in (ledge.y - 1u64)..=(ledge.y + ledge.height) {
+            for x in (ledge.x - 1u64)..=(ledge.x + ledge.width) {
+                let c = w.cell(x, y)
+                assert c == demo.cell(x - START_X, y - START_Y)
+                assert w.can_place(x, y, .RollerTrough) == (c.terrain is .Plateau)
+                assert !w.can_place(x, y, .Smelter)
+            }
+        }
+        for x in (ledge.x - 1u64)..=(ledge.x + ledge.width) {
+            assert w.can_place(x, ledge.y + ledge.height + ledge.border, .Smelter)
+        }
+        for y in 0..w.height {
+            for x in 0..w.width {
+                let c = w.cell(x, y)
+                if x == site.x && y == site.y {
+                    assert c.build is .Core
+                } else if x == START_X + 27u64 && y >= START_Y + 9u64 && y <= START_Y + 22u64 &&
+                          y != START_Y + 12u64 && y != site.y && y != site.y + 1u64 {
+                    assert c.build is .Wall
+                } else {
+                    assert c.build is .Empty
+                }
+            }
+        }
+    }
+}
+
+test "Core pad protects nine cells and leaves three clear tiles on every side" {
+    let tools: Vec<BuildKind> = [.Empty, .Core, .Miner, .Smelter, .RollerTrough, .Splitter, .Wall]
+    for seed in [0u64, 1u64, 2u64, std.u64.MAX] {
+        let w = World.new_zone1_core_test(seed)
+        let site = zone1_core_site(seed)
+        for y in (site.y - 4u64)..=(site.y + 4u64) {
+            for x in (site.x - 4u64)..=(site.x + 4u64) {
+                let c = w.cell(x, y)
+                assert c.terrain is .Ground && c.elevation == 1u8
+                let pad = x >= site.x - 1u64 && x <= site.x + 1u64 && y >= site.y - 1u64 && y <= site.y + 1u64
+                assert w.is_core_pad(x, y) == pad
+                if pad {
+                    assert w.building_cell(x, y).build is .Core
+                    for kind in tools {
+                        assert !w.can_place(x, y, kind)
+                        assert !w.place(x, y, kind, .West)
+                    }
+                    assert !w.remove(x, y)
+                } else {
+                    assert c.build is .Empty
+                    assert w.can_place(x, y, .Smelter) && w.can_place(x, y, .RollerTrough)
+                }
+            }
+        }
+        // Even a rim touching only a pad corner must be rejected.
+        assert !stamp_plateau(mut w, site.x + 2u64, site.y + 2u64, 1u64, 1u64, 1u64)
+        assert w.cells == World.new_zone1_core_test(seed).cells
+    }
+}
+
+test "Core sites fit two smelters and a straight belt to the gap with a dry approach to the ford" {
+    for seed in 0u64..=36u64 {
+        let w = World.new_zone1_core_test(seed)
+        let site = zone1_core_site(seed)
+        let bank = START_X + 29u64
+        for x in (site.x + 2u64)..=bank {
+            assert w.cell(x, site.y) == Cell {}
+        }
+        assert w.place(site.x + 3u64, site.y - 3u64, .Smelter, .East)
+        assert w.place(site.x + 3u64, site.y, .Smelter, .East)
+        for x in (site.x + 4u64)..bank {
+            assert w.place(x, site.y, .RollerTrough, .East)
+        }
+        // Turn south on the west bank. The shallows overlap two rows below the Core.
+        assert w.cell(bank, site.y + 1u64) == Cell {}
+        assert w.place(bank, site.y, .RollerTrough, .South)
+        assert w.place(bank, site.y + 1u64, .RollerTrough, .South)
+        let shallows = 0u64
+        for x in bank..=(START_X + 37u64) {
+            let c = w.cell(x, site.y + 2u64)
+            assert c.build is .Empty && c.elevation == 1u8
+            assert c.terrain is .Ground || c.terrain is .Ford
+            if c.terrain is .Ford { shallows += 1u64 }
+            assert w.place(x, site.y + 2u64, .RollerTrough, .East)
+            assert !w.cell(x, site.y + 2u64).is_bridge
+        }
+        assert shallows == 3u64
+        assert w.power_supply_mw == 24u64 && w.power_demand_mw == 12u64
+    }
+}
+
+priv fn place_factory_part(mut w: World, x: u64, y: u64, kind: BuildKind, dir: Dir) {
+    // Normal placement permits replacing buildings and auto-bridging water.
+    assert w.building_cell(x, y).build is .Empty
+    let terrain = if kind is .Miner { TileKind.IronOre } else { TileKind.Ground }
+    assert w.cell(x, y).terrain == terrain && w.cell(x, y).elevation == 1u8
+    assert w.place(x, y, kind, dir)
+    assert !w.cell(x, y).is_bridge
+}
+
+priv fn plate_arrived(w: World, x: u64, y: u64) -> bool {
+    let c = w.cell(x, y)
+    c.item is .IronPlate && c.moved_tick == w.tick
+}
+
+priv fn check_smelter_routes(core: u64) needs { std.r#test.Asserts } {
+    for seed in 0u64..=36u64 {
+        if seed % 4u64 != core { continue }
+        for clearance in MIN_CLEARANCE..=MAX_CLEARANCE {
+            check_smelter_route(seed, clearance)
+        }
+    }
+}
+
+priv fn check_smelter_route(seed: u64, clearance: u64) needs { std.r#test.Asserts } {
+    let settings = WorldSettings { seed: seed, clearance: clearance }
+    let w = World.generate(settings)
+    let site = zone1_core_site(seed)
+    let smelter_x = site.x + 3u64
+    let split_x = smelter_x - 1u64
+    let merge_x = smelter_x + 2u64
+
+    let upper_y = site.y - 3u64
+    let gap_x = START_X + 27u64
+    let iron = starter_deposits(settings).first_iron
+    let miner_x = iron.x + 1u64
+    let miner_y = iron.y + 1u64
+    assert miner_x < split_x && miner_y < upper_y
+    place_factory_part(mut w, miner_x, miner_y, .Miner, .South)
+    for y in (miner_y + 1u64)..upper_y { place_factory_part(mut w, miner_x, y, .RollerTrough, .South) }
+    for x in miner_x..split_x { place_factory_part(mut w, x, upper_y, .RollerTrough, .East) }
+    place_factory_part(mut w, split_x, upper_y, .Splitter, .East)
+    for y in (upper_y + 1u64)..site.y { place_factory_part(mut w, split_x, y, .RollerTrough, .South) }
+    place_factory_part(mut w, split_x, site.y, .RollerTrough, .East)
+    for y in [upper_y, site.y] {
+        place_factory_part(mut w, smelter_x, y, .Smelter, .East)
+        place_factory_part(mut w, smelter_x + 1u64, y, .RollerTrough, .East)
+    }
+
+    // Merge at the Core's latitude, then return through the second gap.
+    for y in upper_y..site.y { place_factory_part(mut w, merge_x, y, .RollerTrough, .South) }
+    for x in merge_x..=gap_x { place_factory_part(mut w, x, site.y, .RollerTrough, .East) }
+    place_factory_part(mut w, gap_x + 1u64, site.y, .RollerTrough, .South)
+    for x in (site.x + 2u64)..=(gap_x + 1u64) { place_factory_part(mut w, x, site.y + 1u64, .RollerTrough, .West) }
+    assert w.power_demand_mw == 18u64 && w.power_supply_mw == 24u64
+    assert w.count_items_in_world() == 0u64
+
+    // Check placement everywhere. The route stops short of the river, so measure
+    // throughput on all default layouts and once per Core site at larger sizes.
+    if clearance != MIN_CLEARANCE && seed >= 4u64 { return }
+
+    // Allow up to one minute for startup, then sample five full cycles of each smelter.
+    for _ in 0..TICKS_PER_MIN {
+        w.step_tick()
+        if w.total_items_delivered >= 2u64 { break }
+    }
+    let layout = "seed $seed clearance $clearance"
+    std.r#test.assert_eq("$layout startup deliveries", w.total_items_delivered, 2u64)
+    let delivered = w.total_items_delivered
+    let mined = w.total_ore_mined
+    let smelted = w.total_plates_smelted
+    let upper = 0u64
+    let lower = 0u64
+    let gap = 0u64
+    for _ in 0..(10u64 * TICKS_PER_SEC) {
+        w.step_tick()
+        if plate_arrived(w, smelter_x + 1u64, upper_y) { upper += 1u64 }
+        if plate_arrived(w, smelter_x + 1u64, site.y) { lower += 1u64 }
+        if plate_arrived(w, gap_x, site.y) { gap += 1u64 }
+    }
+    std.r#test.assert_eq("$layout upper smelter", upper, 5u64)
+    std.r#test.assert_eq("$layout lower smelter", lower, 5u64)
+    std.r#test.assert_eq("$layout Bastion gap", gap, 10u64)
+    assert w.total_ore_mined - mined == gap && w.total_plates_smelted - smelted == gap
+    assert w.total_items_delivered - delivered == gap
+    assert w.total_ore_mined == w.count_items_in_world() + w.total_items_delivered
+
+    let original = World.generate(settings)
+    for y in 0..w.height {
+        for x in 0..w.width {
+            if original.is_core_pad(x, y) || original.cell(x, y).build is .Wall {
+                assert w.cell(x, y) == original.cell(x, y)
+                assert w.building_cell(x, y) == original.building_cell(x, y)
+            }
+        }
+    }
+}
+
+// Split by Core position to keep each full-map run under the test timeout.
+test "both smelters supply the Bastion at full rate from the westernmost Core" { check_smelter_routes(0u64) }
+test "both smelters supply the Bastion at full rate from the west-central Core" { check_smelter_routes(1u64) }
+test "both smelters supply the Bastion at full rate from the east-central Core" { check_smelter_routes(2u64) }
+test "both smelters supply the Bastion at full rate from the easternmost Core" { check_smelter_routes(3u64) }
+
+test "all twelve adjacent belts deliver to the same Core pad" {
+    let w = World.new_zone1_core_test(19u64)
+    let site = zone1_core_site(19u64)
+    for i in 0u64..3u64 {
+        let x = site.x - 1u64 + i
+        let y = site.y - 1u64 + i
+        assert w.place(x, site.y - 2u64, .RollerTrough, .South)
+        assert w.place(x, site.y + 2u64, .RollerTrough, .North)
+        assert w.place(site.x - 2u64, y, .RollerTrough, .East)
+        assert w.place(site.x + 2u64, y, .RollerTrough, .West)
+        seed_ore(mut w, x, site.y - 2u64)
+        seed_ore(mut w, x, site.y + 2u64)
+        seed_ore(mut w, site.x - 2u64, y)
+        seed_ore(mut w, site.x + 2u64, y)
+    }
+    for _ in 0..TICKS_PER_SEC { w.step_tick() }
+    assert w.total_items_delivered == 12u64 && w.count_items_in_world() == 0u64
+    assert w.power_supply_mw == 24u64
+}
+
 test "demo quarry has eight belt-only tiles and sixteen blocked sides and corners" {
     let w = World.new_zone1_demo()
     assert w.plateaus.len() == 1u64

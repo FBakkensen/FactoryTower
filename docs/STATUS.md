@@ -4,6 +4,34 @@
 
 **[Open the visual roadmap](roadmap.html)** for the [next milestone](roadmap.html#next), [first playable run](roadmap.html#first-run), [later ideas](roadmap.html#later) and [approved work](roadmap.html#complete). Priorities can change with playtesting.
 
+## Starting and restarting
+
+**Generated opening approved · 2026-12-30.** Run `./factorytower` to start with just a Central Core and Bastion Wall on seed 0. The 9×9 starting area surrounds the Core in a 128×96 world. [Build the factory yourself](../README.md#opening-quarry). The prebuilt 48×32 quarry remains a demo and QA reference.
+
+[F3 → World](../README.md#world-and-grid) lets you edit the seed and starting area. **Restart game** asks for confirmation. **Discard progress and restart** replaces the current game with a fresh Core and wall. **Cancel** keeps all progress. Close the panel to discard the draft and restore the previous pause state.
+
+## Factory balance
+
+Open [F3 → Balance](../README.md#balance) to tune transport capacity, miner and smelter rates, Core supply, each machine’s power draw and the smelter input buffer. Balance and **Global grid** changes take effect immediately, survive restarts and reset on quit.
+
+## Generated Core sites
+
+The seed selects a Core site in columns 56–59 on row 47. The starting square includes the protected 3×3 Core pad and three to six clear tiles on each side. With the grid on, a gold outline marks its boundary. The opening camera keeps the clearing and both iron deposits clear of the HUD, including after a restart at 1024×600.
+
+The [terrain generator](../sim/terrain.blood) places two 3×3 iron deposits and one 3×3 coal deposit at seed-dependent locations. All three have flat belt routes to the Core. Increasing the starting area moves any overlapping deposit as a whole and leaves the rest of the landscape intact. The [debug panel](../app/settings.blood) and headless tests share the same [world settings](../sim/settings.blood).
+
+Ridges and outcrops break up the building space beyond the quarry in all four directions. The three-tile-wide river winds from the north edge to the south edge. The ford spans rows 45–50 or 49–54. Even seeds with the same Core site and crossing can have different river bends farther away. The ledge stays at (52, 35) and the central Bastion gap at (67, 47).
+
+Across 124 seeds and all four starting sizes, the [terrain tests](../sim/settings_tests.blood) check the clear opening, connect miners on all three deposits to the Core with flat belts and test placement beyond the old quarry in all four directions.
+
+The [production test](../sim/world_tests.blood) uses the southeast corner of the northwest iron deposit for each layout. It builds a bridge-free line through two smelters to the Bastion gap, then back to the Core. It checks placement on seeds 0–36 at all four sizes and measures flow on all 37 seeds at 9×9 and seeds 0–3 at each larger size. At default balance it expects five plates per smelter and ten through the gap in the 10 seconds after startup. The miner and smelters draw 18 of the Core’s 24 MW.
+
+**Enemy routes remain unverified.** The belt tests cover factory supply. They do not establish that enemies can reach the Core from every eastern spawn through the ford and Bastion. Waves and guns are still unbuilt.
+
+**Scenery · Further polish.** The approved opening uses [alpine ground, ore and vegetation](../design/assets/alpine-terrain.md) and [four painted cliff groups](../design/assets/alpine-outcrops.md). Ground patterns still repeat at low zoom and some river bends look angular. Across the ford, copper and crystal use warm and cool tints of the iron artwork. The [approved quarry](visual-direction.md#generated-terrain-in-play) remains the standard for ordinary play across seeds and zoom levels.
+
+The [Core diagnostic](../README.md#optional-core-diagnostics) compares generated worlds on seeds 0 and 19 at 9×9, hides the production panels and marks the gap in the wall. The river comparisons below use the 48×32 demo and its original coordinates. In either comparison, confirming **Restart game** clears both layouts and starts ordinary play.
+
 ## Moving ford
 
 **Approved in play · 2026-12-30.** Run `./factorytower --seed 19` and press **1**. Reach the far bank on flat belts. Start in the **gap between the long yellow-topped wall on the left and the short section just above it**.
@@ -15,18 +43,18 @@ Seed 19 keeps seed 1’s bend and shifts the gravel four rows downstream, from r
 
 ## Seeded river bend
 
-**Approved in play · 2026-12-30.** Run `./factorytower --river-test` to start at the bend on seed 1. Press **Tab** to switch to the approved crossing on seed 0 and back. The camera stays put. Each factory keeps its own belts in memory until you quit. Only the visible factory runs.
+**Approved in play · 2026-12-30.** Run `./factorytower --river-test` to start at the bend on seed 1. Press **Tab** to switch to the approved crossing on seed 0 and back. The camera stays put. Each factory keeps its own belts until you confirm a restart or quit. Only the visible factory runs.
 
 On seed 1, press **1** and drag down-right, parallel to the starter bridge.
 
 - **Three steel spans over deep water.** Drag from (32, 12) to (36, 12). The spans shift one tile east compared with seed 0.
 - **Five flat belts across gravel.** Drag from (33, 15) to (37, 15). The ford shifts two tiles east.
 
-`./factorytower --seed N` opens the river test on the chosen unsigned integer seed. Its comparison seed is 0, or 1 when starting on 0. The bend varies within rows 12–20 and the ford occupies rows 13–18 or 17–22. Layouts repeat. The rest of the 48×32 quarry stays fixed.
+`./factorytower --seed N` opens the river test on the chosen unsigned integer seed. Its comparison seed is 0, or 1 when starting on 0. The bend varies within rows 12–20 and the ford occupies rows 13–18 or 17–22. Layouts repeat. In this diagnostic the rest of the 48×32 quarry stays fixed.
 
 ## Eastern crossing
 
-**Approved · 2026-12-30.** `./factorytower` still opens at the quarry with the original crossing and a dry gully. Hold **D + S** together for about a second from the starting view to find the steel bridge. Look for moving turquoise water and the stony ford below it. Press **1** for belts. Drag down-right from bank to bank, parallel to the bridge, once on each route.
+**Approved · 2026-12-30.** Run `./factorytower --seed 0` to see the original crossing with the demo’s steel bridge. Look for moving turquoise water and the stony ford below it. Press **1** for belts. Drag down-right from bank to bank, parallel to the bridge, once on each route.
 
 - **Three steel spans over deep water.** One tile down-left from the starter crossing, drag from (31, 12) to (35, 12). Only the middle three tiles bridge.
 - **Five ordinary belts across the ford.** Four tiles down-left from the starter crossing, drag from (31, 15) to (35, 15). The whole line stays flat, aligned with the gap in the Bastion Wall at (27, 15).
@@ -41,9 +69,9 @@ After seeing the [opening view](../design/renders/quarry.png) at 1280×720, the 
 - **Chimney smoke.** Smoke rises from both stack openings even when the smelter is mirrored.
 - **Dock clearance.** At 1280×720 the build dock clears the outgoing conveyor, including the two tiles it previously covered.
 
-### Reading the opening scene
+### Reading the prebuilt demo
 
-- **Production rate.** The IRON PLATE card gives an instantaneous estimate. Each running smelter contributes 30 plates/min scaled by current power satisfaction. The two furnaces have a combined capacity of 60/min. The estimate can fall between cycles and when output backs up. The **made** count tracks completed plates.
+- **Production rate.** The IRON PLATE card estimates output from the running smelters and available power. At full power the two furnaces can make 60 plates/min by default. The estimate can fall between cycles and when output backs up. The **made** count tracks completed plates.
 - **Open output belt.** The line ends at (25, 12) without a consumer. When the belt fills, both smelters eventually stop. Route plates back to the Core to clear the backlog.
 - **Zone 1 ledge.** The eight tiles on top (`x=12..15`, `y=3..4`) accept belts only. A one-tile cliff border blocks all 16 perimeter tiles of the 6×4 rectangle (`x=11..16`, `y=2..5`), including the corners. The ground at `y=6` is usable. Items cannot move between levels.
 - **Terrain.** The river, gravel banks and ford follow the same tiles that determine bridge placement. Most ground and distant cliffs come from a [painted backdrop](../assets/sprites/terrain_zone1.jpg). Check the placement preview near painted cliffs.
@@ -52,27 +80,31 @@ After seeing the [opening view](../design/renders/quarry.png) at 1280×720, the 
 
 ### Deterministic simulation
 
-[Pure Blood simulation](../sim/) (`caps: []`) runs at 60 ticks per second. A tile spans 240 units and Tier 1 belts advance 4 units per tick, carrying 60 items/min. One 60/min miner and two 30/min smelters draw 6 MW each from a 24 MW Core. The [simulation tests](../sim/world_tests.blood) cover iron and coal mining, splitting, smelting, river crossings, power scaling, backpressure, conservation and determinism.
+[Pure Blood simulation](../sim/) (`caps: []`) runs at 60 ticks per second with 240 units per tile. At [default balance](../sim/balance.blood), Tier 1 belts advance 4 units per tick, carrying 60 items/min. One 60/min miner and two 30/min smelters draw 6 MW each from a 24 MW Core. The [simulation tests](../sim/world_tests.blood) cover iron and coal mining, splitting, smelting, river crossings, power scaling, backpressure, conservation and determinism.
 
 ### Native Vulkan 2.5D engine
 
 - The [renderer](../app/gpu25d.c) loads custom sprites as straight-alpha RGBA PNGs and builds alpha-weighted mipmaps. The [engine](../app/engine.blood) layers cargo, shadows, furnace spill, Core glow, smoke and cooling plates. SDL3 supplies industrial sound effects and ambient audio.
 - The FreeType HUD includes grid power, a brownout warning, plate production, a hover inspector and a six-slot dock. Placement previews show a proximity grid, cyan inputs and amber outputs.
-- Drag belts around corners and across rivers to build automatic bridges. The [controls](../README.md#controls) include cursor-centered zoom (0.45×–2.20×), pan, rotate, removal, pause and mute. The project's Hyprland rule opens a centered 1280×720 floating window.
+- Drag belts around corners and across rivers to build automatic bridges. The [controls](../README.md#controls) include cursor-centered zoom (0.45×–2.20×, down to 0.42× in windows under 675 pixels tall), pan, rotate, removal, pause and mute. The project's Hyprland rule opens a centered 1280×720 floating window.
 - [Engine tests](../app/engine_tests.blood) cover projection, routing, cursor zoom, dock hit-testing, belt handoffs, bridge placement and terrain landmarks.
 
 ## Opening scene QA
 
-Run [`./scripts/qa_verify.sh`](../scripts/qa_verify.sh) and inspect the results (D-022).
+Run [`./scripts/qa_verify.sh`](../scripts/qa_verify.sh) and inspect all four sheets and the clip (D-022). The prebuilt quarry supplies the transport checks and gameplay clip.
 
-- [World sheet](../design/qa/sheet_world.png) — inspect the opening, western Core, eastern river and overview for gaps, seams and stretched cliffs.
+- **Generated scenery** — inspect [ordinary play](../design/qa/sheet_play.png) at launch on seed 0, on seed 19 with a 15×15 start, at minimum zoom and with a miner on iron at 1.5×. The sheet stops at the miner. [Judge the scenery in play](visual-direction.md#generated-terrain-in-play) and follow a first plate out of the smelter.
+- **Ordinary play** — compare [launch](../design/qa/10_launch.png), [World settings](../design/qa/10_settings.png), the [restart warning](../design/qa/10_restart_confirm.png) and the [new starting area](../design/qa/10_restarted_grid.png). The harness places a smelter on seed 0, checks that Cancel preserves it, then confirms a restart on seed 1001 with a 15×15 starting area. The grid stays on and the smelter is gone.
+- **Balance** — compare the [tuned demo](../design/qa/11_balance_rates.png) with [Balance after restart](../design/qa/11_balance.png) and the [Core inspector](../design/qa/11_balance_restarted.png). The harness checks that both diagnostic layouts use the tuned 23 MW supply, then restarts and lowers it to 22 MW. In the separate [400×600 view](../design/qa/11_balance_narrow.png), check that the Core inspector fits below both production cards after restart and shows 23 MW.
+- [World sheet](../design/qa/sheet_world.png) — inspect the demo factory, western Core, eastern river and overview for gaps, seams and stretched cliffs.
 - **Eastern crossing** — compare `05_crossings_before.png` and `06_crossings_after.png` in the QA output. The harness checks water motion at tile centers and drags both belts using pointer input. The playtest checks whether you can predict the spans by sight.
 - **Seeded bend** — automated QA passed on both seeds. Compare the before and after shots for `07_seed_1` and `07_seed_0`. The harness checks water motion, visible gravel, span positions and a returning bridge after two Tab switches.
 - **Moving ford** — compare the before and after shots for `08_seed_19` and `08_seed_0` with `08_seed_19_direct`. The harness checks both flat routes, the three spans on the direct crossing and belt persistence after switching seeds.
+- **Core placement and switching** — inspect the `_before`, `_pad` and `_after` shots for `09_core_0` and `09_core_19` for the blocked pad corner, both smelters and a continuous belt to the gap. Check that each build survives switching sites. Compare the [paused overview](../design/qa/09_core_overview_paused.png) with the 400×600 views. The seed and **Tab** hint should fit both [while running](../design/qa/09_core_narrow_running.png) and [while paused](../design/qa/09_core_narrow_paused.png).
 - [Belt sheet](../design/qa/sheet_belts.png) — compare cargo on straight sections, turns, splitters and bridges during motion and under backpressure.
 - [Interaction sheet](../design/qa/sheet_ux.png) — inspect valid and invalid previews, drag routing, automatic bridging and the brownout alert.
 - **Quarry ledge** — check the preview after zooming (`ux_06_plateau_ghost.png`) and the summit loop above the separate belt at the base (`ux_07_plateau_belts.png`). Only the QA harness supplies ore on top. Compare the suggested turn in the last gap (`ux_08_plateau_last.png`) with the blocked cliff preview (`ux_09_plateau_side.png`).
-- **Miner hover** — the [QA harness](../app/main.blood) sends pointer input to (10, 9) at the default camera. It checks visibility, selection of the miner and mined ore on (11, 9) or (12, 9). Inspect `design/qa/ux_05_miner_hover.png` for the QUARRY MINER panel and crushing cycle.
+- **Demo miner hover** — the [QA harness](../app/main.blood) sends pointer input to (10, 9) in the prebuilt quarry. It checks visibility, selection of the miner and mined ore on (11, 9) or (12, 9). Inspect `design/qa/ux_05_miner_hover.png` for the QUARRY MINER panel and crushing cycle.
 - [Gameplay clip](../design/qa/gameplay_clip.mp4) — watch the live pan for item visibility, belt connections and HUD readability.
 
 <a id="ordered-roadmap"></a>

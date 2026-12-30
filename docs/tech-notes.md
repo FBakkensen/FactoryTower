@@ -1,6 +1,6 @@
 # Technical Notes (Blood)
 
-> **Status:** **Full Blood toolchain installed & verified** (`blood 0.0.26`, `clang 23.1.5`, `lld`/`wasm-ld 23.1.5`, `wgpu-native v29.0.1.1`, Vulkan + Wayland/XCB/FreeType/HarfBuzz/Fontconfig). No game code written yet.
+> **Status:** **Full Blood toolchain installed & verified** (`blood 0.0.26`, `clang 23.1.5`, `lld`/`wasm-ld 23.1.5`, `wgpu-native v29.0.1.1`, Vulkan + Wayland/XCB/FreeType/HarfBuzz/Fontconfig). See the [current build and QA](STATUS.md).
 
 ## Target Language & Installed Toolchain
 - **Language:** [Blood](https://github.com/anomalyco/blood) `v0.0.26` (`#9278c48e`, store vintage `#33f2e756`).
@@ -21,7 +21,7 @@
 
 ## Native Blood Architecture (Settled — D-016, D-020)
 We are building **100% Native Blood on Linux from Day 0** (no browser/WASM layer), split cleanly into cooperating modules developed side-by-side:
-1. **`sim` (Pure Blood, zero UI/OS deps):** Deterministic 60 TPS fixed-tick factory, belt, power/capacitor, turret, drone, and wave simulation — verified continuously with `blood test` (`14/14` passing).
+1. **`sim` (Pure Blood, zero UI/OS deps):** Deterministic 60 TPS simulation of terrain generation, factory production, transport and power. Run `blood test` to verify it.
 2. **`app` (Native GPU 2.5D Isometric Sprite Engine via `wgpu-native` v29 + `SDL3`):**
    - Direct Vulkan/`wgpu` hardware-accelerated 2.5D sprite renderer (floating & centered `1280×720` on Omarchy via `~/.config/hypr/hyprland.lua` rule `^factorytower$`).
    - Smooth 2D camera pan (`WASD`/Arrows/Middle-drag) and **cursor-centered zoom** (from Scale 1 close-up to Scale 3 megabase overview!).

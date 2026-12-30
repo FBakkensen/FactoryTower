@@ -1,0 +1,345 @@
+namespace sim
+
+// Independent SplitMix64 streams keep the shape of the river and the starter
+// deposits stable when a rock cluster grows an extra lobe.
+@derive(Copy)
+priv struct TerrainStream {
+    state: u64,
+}
+
+@overflow(wrap)
+priv fn TerrainStream.pick(mut r: TerrainStream, count: u64) -> u64 {
+    r.state += 0x9e3779b97f4a7c15u64
+    let a = (r.state ^ (r.state >> 30u64)) * 0xbf58476d1ce4e5b9u64
+    let b = (a ^ (a >> 27u64)) * 0x94d049bb133111ebu64
+    (b ^ (b >> 31u64)) % count
+}
+
+/// Centres of complete 3×3 patches in world tiles.
+@derive(Copy, Eq)
+pub struct StarterDeposits {
+    pub first_iron: CoreSite,
+    pub second_iron: CoreSite,
+    pub coal: CoreSite,
+}
+
+pub fn starter_deposits(settings: WorldSettings) -> StarterDeposits {
+    let site = zone1_core_site(settings.seed)
+    let r = TerrainStream { state: settings.seed ^ 0x4f5245u64 }
+    // A patch clears the square when either axis separates its nearest
+    // edge from the square. Move only overlapping patches, as a whole.
+    let reach = settings.start_size() / 2u64 + 2u64
+    let north = 5u64 + r.pick(3u64)
+    let west = 1u64 + r.pick(8u64)
+    if north < reach { west = std.num.max(west, reach) }
+    let south = std.num.max(6u64 + r.pick(5u64), reach)
+    let east_x = site.x - 2u64 + r.pick(8u64)
+    let coal_south = 3u64 + r.pick(7u64)
+    let coal_west = 8u64 + r.pick(5u64)
+    if coal_south < reach { coal_west = std.num.max(coal_west, reach) }
+    // Where the largest start pushes every northern seam west, stagger
+    // their distance along the arc without exceeding 16 tiles to the Core.
+    if settings.normalized().clearance == MAX_CLEARANCE {
+        west += r.pick(8u64 - north)
+    }
+    StarterDeposits {
+        first_iron: CoreSite { x: site.x - west, y: site.y - north },
+        second_iron: CoreSite { x: east_x, y: site.y + south },
+        coal: CoreSite { x: site.x - coal_west, y: site.y + coal_south },
+    }
+}
+
+// Continue from either end of the crossing. Each bend turns back gradually
+// around its apex and never changes channel column by more than one per row.
+priv fn meander(mut river: Vec<u64>, mut r: TerrainStream, start: u64, step: i64) {
+    let row = start.to_i64()
+    let x = river[start].to_i64()
+    let sign: i64 = if r.pick(2u64) == 0u64 { 1 } else { -1 }
+    while true {
+        let span = 8 + r.pick(9u64).to_i64()
+        let drift = span - 3 - r.pick(3u64).to_i64()
+        for i in 1..=span {
+            row += step
+            if row < 0 || row >= river.len().to_i64() { return }
+            // Distribute drift over the middle of this reach. The two
+            // shoulders round off the turn instead of making a sawtooth.
+            let shift = (std.num.min(i - 1, span - 2) * drift + (span - 2) / 2) / (span - 2)
+            river[row.to_u64()] = (x + sign * shift).to_u64()
+        }
+        x += sign * drift
+        sign = -sign
+    }
+}
+
+priv fn zone1_channel(seed: u64) -> Vec<u64> {
+    let r = TerrainStream { state: seed ^ 0x5249564552u64 }
+    let river = Vec.filled(GENERATED_H, 0u64)
+    // Keep the ford, the deep crossing and both bank approaches by the wall.
+    for y in 8u64..=23u64 {
+        river[START_Y + y] = START_X + zone1_river_center(y, seed).to_u64()
+    }
+    meander(mut river, mut r, START_Y + 8u64, -1)
+    meander(mut river, mut r, START_Y + 23u64, 1)
+    river
+}
+
+priv fn reserve(mut clear: Vec<bool>, left: u64, top: u64, right: u64, bottom: u64) {
+    for y in top..=bottom {
+        for x in left..=right {
+            clear[cell_idx(GENERATED_W, x, y)] = true
+        }
+    }
+}
+
+// Leave room for overlapping two-by-two patches even on diagonal turns.
+// Outside the quarry both exits wind through the outcrops.
+priv fn passage(mut clear: Vec<bool>, mut r: TerrainStream, start: u64, row: u64, step: i64) {
+    let x = start.to_i64()
+    let y = row.to_i64()
+    while x >= 0 && x < GENERATED_W.to_i64() {
+        let target = row.to_i64() - 9 + r.pick(19u64).to_i64()
+        for _ in 0..(5u64 + r.pick(6u64)) {
+            if x < 0 || x >= GENERATED_W.to_i64() { return }
+            reserve(mut clear, x.to_u64(), (y - 2).to_u64(), x.to_u64(), (y + 2).to_u64())
+            y += std.num.clamp(target - y, -1, 1)
+            x += step
+        }
+    }
+}
+
+priv fn clearings(seed: u64, river: Vec<u64>) -> Vec<bool> {
+    let clear = Vec.filled(GENERATED_W * GENERATED_H, false)
+    for y in 0..GENERATED_H {
+        reserve(mut clear, river[y] - 3u64, y, river[y] + 3u64, y)
+    }
+
+    // Protect the largest pad, the Bastion, its two approaches and the
+    // working space around the preview deposits on the far bank.
+    let site = zone1_core_site(seed)
+    let radius = MAX_CLEARANCE + 1u64
+    reserve(mut clear, site.x - radius, site.y - radius, START_X + 29u64, site.y + radius)
+    reserve(mut clear, START_X + 29u64, START_Y + 8u64, START_X + 41u64, START_Y + 23u64)
+    let ledge_x = START_X + QUARRY_CLIFF_X
+    let ledge_y = START_Y + QUARRY_CLIFF_Y
+    reserve(mut clear, ledge_x - 3u64, ledge_y - 3u64,
+            ledge_x + QUARRY_CLIFF_WIDTH + 2u64, ledge_y + QUARRY_CLIFF_HEIGHT + 2u64)
+
+    // Keep the landscape identical at every starting size. Leave a ring
+    // of working room and an uninterrupted dry approach to each deposit.
+    let outer = starter_deposits(WorldSettings { seed: seed, clearance: MAX_CLEARANCE })
+    let iron = outer.first_iron
+    reserve(mut clear, iron.x - 2u64, iron.y - 2u64, site.x + 2u64, site.y - 2u64)
+    let south = outer.second_iron
+    reserve(mut clear, south.x - 2u64, site.y + 2u64, south.x + 2u64, south.y + 2u64)
+    let coal = outer.coal
+    reserve(mut clear, coal.x - 2u64, coal.y - 2u64, site.x, coal.y + 2u64)
+    let west = START_X + 4u64
+    reserve(mut clear, west, site.y - 1u64, site.x, site.y + 1u64)
+    let r = TerrainStream { state: seed ^ 0x50415353u64 }
+    passage(mut clear, mut r, west - 1u64, site.y, -1)
+    passage(mut clear, mut r, START_X + 42u64, site.y + 2u64, 1)
+    clear
+}
+
+priv struct Ridges {
+    rock: Vec<bool>,
+    clear: Vec<bool>,
+    lobe: Vec<u64> = [],
+    formation: Vec<u64> = [],
+}
+
+// Reject whole lobes that collide with protected ground. Cutting away the
+// protected rectangles after stamping would leave long straight faces.
+priv fn Ridges.mass(mut ridges: Ridges, x: i64, y: i64, rx: i64, ry: i64, slant: i64) {
+    ridges.lobe.clear()
+    let w = rx * 2 + 1
+    let h = ry * 2 + 1
+    for row in std.num.max(0, y - ry)..=std.num.min(GENERATED_H.to_i64() - 1, y + ry) {
+        let v = 2 * (row - y) * w
+        for col in std.num.max(0, x - rx)..=std.num.min(GENERATED_W.to_i64() - 1, x + rx) {
+            let u = 2 * (col - x) * h
+            if 4 * (u * u + v * v + slant * u * v) > 3 * w * w * h * h { continue }
+            let i = cell_idx(GENERATED_W, col.to_u64(), row.to_u64())
+            if ridges.clear[i] { return }
+            ridges.lobe.push(i)
+        }
+    }
+    for i in ridges.lobe {
+        if ridges.rock[i] { continue }
+        ridges.rock[i] = true
+        ridges.formation.push(i)
+    }
+}
+
+// A spine of overlapping tilted lobes can fork or taper down to a spur.
+// Small, isolated outcrops share the same construction.
+priv fn Ridges.cluster(mut ridges: Ridges, mut r: TerrainStream, cx: i64, cy: i64) {
+    ridges.formation.clear()
+    let scale = 2u64 + r.pick(4u64)
+    let count = 2u64 + r.pick(scale)
+    let dx = 2 * r.pick(2u64).to_i64() - 1
+    let dy = 2 * r.pick(2u64).to_i64() - 1
+    let x = cx
+    let y = cy
+    for _ in 0..count {
+        let rx = 1 + r.pick(scale).to_i64()
+        let ry = 1 + r.pick(scale).to_i64()
+        rx = std.num.min(rx, ry + 2)
+        ry = std.num.min(ry, rx + 2)
+        let slant = 2 * r.pick(2u64).to_i64() - 1
+        ridges.mass(x, y, rx, ry, slant)
+        x += dx * (rx - r.pick(3u64).to_i64())
+        y += dy * (ry - r.pick(3u64).to_i64())
+    }
+    // Leave at least two tiles between formations. This keeps the outer
+    // valleys open even where several large spurs converge.
+    for i in ridges.formation {
+        let col = i % GENERATED_W
+        let row = i / GENERATED_W
+        let left = std.num.max(2u64, col) - 2u64
+        let top = std.num.max(2u64, row) - 2u64
+        reserve(mut ridges.clear, left, top,
+                std.num.min(col + 2u64, GENERATED_W - 1u64), std.num.min(row + 2u64, GENERATED_H - 1u64))
+    }
+}
+
+priv fn zone1_rocks(seed: u64, river: Vec<u64>) -> Vec<bool> {
+    let r = TerrainStream { state: seed }
+    let ridges = Ridges {
+        rock: Vec.filled(GENERATED_W * GENERATED_H, false),
+        clear: clearings(seed, river),
+    }
+    let site = zone1_core_site(seed)
+    // Frame the opening with spurs just beyond the working area.
+    let x = site.x.to_i64()
+    let y = site.y.to_i64()
+    let west = r.pick(4u64).to_i64()
+    ridges.cluster(mut r, x - 14, y - 5 - west)
+    let north = r.pick(4u64).to_i64()
+    ridges.cluster(mut r, x + 5 + north, y - 11)
+    let south = r.pick(4u64).to_i64()
+    ridges.cluster(mut r, x - 6, y + 10 + south)
+    let east = r.pick(4u64).to_i64()
+    ridges.cluster(mut r, x + 9, y + 11 + east)
+    for _ in 0..170u64 {
+        let col = r.pick(GENERATED_W).to_i64()
+        let row = r.pick(GENERATED_H).to_i64()
+        ridges.cluster(mut r, col, row)
+    }
+    // The stamped ledge, including its rim, is impassable at ground level.
+    let left = START_X + QUARRY_CLIFF_X - QUARRY_CLIFF_BORDER
+    let top = START_Y + QUARRY_CLIFF_Y - QUARRY_CLIFF_BORDER
+    reserve(mut ridges.rock, left, top, left + QUARRY_CLIFF_WIDTH + 1u64, top + QUARRY_CLIFF_HEIGHT + 1u64)
+    let rocks = connected_rocks(ridges.rock, site)
+    erode_faces(mut rocks)
+    rocks
+}
+
+// Fill isolated holes and one-cell slivers. Grow from the Core in
+// overlapping two-by-two patches, including bridgeable river tiles.
+priv fn connected_rocks(rock: Vec<bool>, site: CoreSite) -> Vec<bool> {
+    let seen: Vec<bool> = Vec.filled(rock.len(), false)
+    let blocked: Vec<bool> = Vec.filled(rock.len(), true)
+    let queue: Vec<u64> = [cell_idx(GENERATED_W, site.x, site.y)]
+    let head = 0u64
+    while head < queue.len() {
+        let i = queue[head]
+        head += 1u64
+        if seen[i] { continue }
+        seen[i] = true
+        if rock[i] || rock[i + 1u64] || rock[i + GENERATED_W] || rock[i + GENERATED_W + 1u64] { continue }
+        blocked[i] = false
+        blocked[i + 1u64] = false
+        blocked[i + GENERATED_W] = false
+        blocked[i + GENERATED_W + 1u64] = false
+        if i % GENERATED_W > 0u64 { queue.push(i - 1u64) }
+        if i % GENERATED_W < GENERATED_W - 2u64 { queue.push(i + 1u64) }
+        if i >= GENERATED_W { queue.push(i - GENERATED_W) }
+        if i / GENERATED_W < GENERATED_H - 2u64 { queue.push(i + GENERATED_W) }
+    }
+    blocked
+}
+
+// Two lobes can line up to form a long straight face. Weather a shallow
+// recess into the middle third from the accessible side. Every new tile
+// adjoins open ground, and the six-tile quarry rim stays intact.
+priv fn erode_line(mut rock: Vec<bool>, origin: u64, step: u64, length: u64, normal: i64) {
+    let run = 0u64
+    for t in 0..=length {
+        let i = origin + t * step
+        if t < length && rock[i] && !rock[(i.to_i64() + normal).to_u64()] {
+            run += 1u64
+            continue
+        }
+        if run >= 7u64 {
+            let shoulder = run / 3u64
+            for j in shoulder..(run - shoulder) {
+                rock[i - (run - j) * step] = false
+            }
+        }
+        run = 0u64
+    }
+}
+
+priv fn erode_faces(mut rock: Vec<bool>) {
+    for y in 1u64..GENERATED_H {
+        erode_line(mut rock, y * GENERATED_W, 1u64, GENERATED_W, -GENERATED_W.to_i64())
+        erode_line(mut rock, (y - 1u64) * GENERATED_W, 1u64, GENERATED_W, GENERATED_W.to_i64())
+    }
+    for x in 1u64..GENERATED_W {
+        erode_line(mut rock, x, GENERATED_W, GENERATED_H, -1)
+        erode_line(mut rock, x - 1u64, GENERATED_W, GENERATED_H, 1)
+    }
+}
+
+priv fn deposit(mut cells: Vec<Cell>, w: u64, center: CoreSite, ore: TileKind) {
+    for y in (center.y - 1u64)..=(center.y + 1u64) {
+        for x in (center.x - 1u64)..=(center.x + 1u64) {
+            let i = cell_idx(w, x, y)
+            assert cells[i] == Cell {}
+            cells[i].terrain = ore
+        }
+    }
+}
+
+priv fn build_zone1_terrain(w: u64, h: u64, settings: WorldSettings, generated: bool) -> Vec<Cell> {
+    let seed = settings.seed
+    let ox = if generated { START_X } else { 0u64 }
+    let oy = if generated { START_Y } else { 0u64 }
+    let ford_start = oy + (if (seed / 18u64) % 2u64 == 0u64 { 13u64 } else { 17u64 })
+    let river: Vec<u64> = if generated { zone1_channel(seed) } else { [] }
+    let rocks: Vec<bool> = if generated { zone1_rocks(seed, river) } else { [] }
+    let cells: Vec<Cell> = Vec.with_capacity(w * h)
+    for y in 0..h {
+        let center = if generated { river[y] } else { zone1_river_center(y, seed).to_u64() }
+        for x in 0..w {
+            let cliff = if generated { rocks[cell_idx(w, x, y)] } else { quarry_cliff(x, y) }
+            let c = Cell {}
+            if cliff {
+                c.terrain = .Cliff
+                c.elevation = 2u8
+            } else if x >= center - 1u64 && x <= center + 1u64 {
+                if y >= ford_start && y < ford_start + 6u64 {
+                    c.terrain = .Ford
+                } else {
+                    c.terrain = .River
+                    c.elevation = 0u8
+                }
+            }
+            cells.push(c)
+        }
+    }
+    let starter = if generated { starter_deposits(settings) } else {
+        StarterDeposits {
+            first_iron: CoreSite { x: 10u64, y: 9u64 },
+            second_iron: CoreSite { x: 19u64, y: 22u64 },
+            coal: CoreSite { x: 10u64, y: 22u64 },
+        }
+    }
+    deposit(mut cells, w, starter.first_iron, .IronOre)
+    deposit(mut cells, w, starter.second_iron, .IronOre)
+    deposit(mut cells, w, starter.coal, .CoalOre)
+    deposit(mut cells, w, CoreSite { x: ox + 39u64, y: oy + 9u64 }, .CopperOre)
+    deposit(mut cells, w, CoreSite { x: ox + 39u64, y: oy + 21u64 }, .CrystalOre)
+    cells
+}

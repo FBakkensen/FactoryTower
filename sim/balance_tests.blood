@@ -1,0 +1,198 @@
+namespace sim
+
+priv fn check_choices(key: BalanceKey, initial: u64, choices: [u64]) {
+    let b = Balance.default()
+    assert b.value(key) == initial
+    for _ in 0..choices.len() { b = b.stepped(key, false) }
+    assert b == b.stepped(key, false)
+    for value in choices {
+        assert b.value(key) == value
+        let up = b.stepped(key, true)
+        if up != b { assert up.stepped(key, false) == b }
+        b = up
+    }
+    assert b == b.stepped(key, true)
+}
+
+test "balance defaults and reversible steps clamp at exact choices" {
+    check_choices(.BeltRate, 60u64, [30u64, 60u64, 120u64, 180u64, 240u64])
+    check_choices(.MinerRate, 60u64, [15u64, 30u64, 60u64, 120u64])
+    check_choices(.SmelterRate, 30u64, [15u64, 30u64, 60u64, 120u64])
+    let amounts: Vec<u64> = []
+    for i in 1u64..=60u64 { amounts.push(i) }
+    check_choices(.CorePower, 24u64, amounts)
+    check_choices(.MinerPower, 6u64, amounts.slice(0u64, 24u64))
+    check_choices(.SmelterPower, 6u64, amounts.slice(0u64, 24u64))
+    check_choices(.SmelterBuffer, 2u64, amounts.slice(0u64, 8u64))
+}
+
+test "each live setting affects the hash independently of generation" {
+    let settings = WorldSettings { seed: 7u64, clearance: 4u64 }
+    let w = World.generate(settings)
+    let baseline = w.state_hash()
+    let defaults = Balance.default()
+    assert w.balance == defaults && World.new_zone1_demo().balance == defaults
+    assert w.power_sat_milli() == 1000u64
+    let keys: Vec<BalanceKey> = [.BeltRate, .MinerRate, .SmelterRate, .CorePower, .MinerPower, .SmelterPower, .SmelterBuffer]
+    for key in keys {
+        w.set_balance(defaults.stepped(key, true))
+        let raised = w.state_hash()
+        assert raised != baseline && w.settings == .Some(settings)
+        w.set_balance(defaults.stepped(key, false))
+        assert w.state_hash() != raised
+        w.set_balance(defaults)
+        assert w.state_hash() == baseline
+    }
+}
+
+test "belt speed changes preserve position through a splitter and a river bridge" {
+    let w = World.new_zone1_empty()
+    assert w.place(31u64, 11u64, .Splitter, .East)
+    for x in 32u64..36u64 { assert w.place(x, 11u64, .RollerTrough, .East) }
+    assert w.cell(33u64, 11u64).is_bridge
+    assert w.place(36u64, 11u64, .Core, .East)
+    seed_ore(mut w, 31u64, 11u64)
+    for _ in 0..30u64 { w.step_tick() }
+    let faster = w.balance.stepped(.BeltRate, true)
+    w.set_balance(faster)
+    assert w.cell(31u64, 11u64).progress == 120u64
+    for _ in 0..15u64 { w.step_tick() }
+    assert w.cell(32u64, 11u64).item is .IronOre
+    w.set_balance(faster.stepped(.BeltRate, true))
+    for _ in 0..79u64 { w.step_tick() }
+    assert w.total_items_delivered == 0u64 && w.count_items_in_world() == 1u64
+    w.step_tick()
+    assert w.total_items_delivered == 1u64 && w.count_items_in_world() == 0u64
+}
+
+test "faster production keeps the exact warmed 120 plates per minute" {
+    let w = World.new_zone1_empty()
+    let b = Balance.default().stepped(.MinerRate, true).stepped(.SmelterRate, true).stepped(.SmelterRate, true)
+    w.set_balance(b)
+    assert b.miner_period() == 30u64 && b.smelter_period() == 30u64
+    assert w.place(10u64, 9u64, .Miner, .East)
+    assert w.place(11u64, 9u64, .Smelter, .East)
+    assert w.place(12u64, 9u64, .Core, .East)
+    for _ in 0..59u64 { w.step_tick() }
+    assert w.total_items_delivered == 1u64
+    for _ in 0..TICKS_PER_MIN { w.step_tick() }
+    assert w.total_plates_smelted == 121u64 && w.total_items_delivered == 121u64
+    assert w.total_ore_mined == w.total_items_delivered + w.count_items_in_world()
+}
+
+test "live rates preserve fractional brownout work and never complete a cycle on apply" {
+    let w = World.new_zone1_empty()
+    assert w.place(10u64, 9u64, .Miner, .East)
+    assert w.place(11u64, 9u64, .Smelter, .East)
+    let smelter = cell_idx(w.width, 11u64, 9u64)
+    w.cells[smelter].in_item = .IronOre
+    w.cells[smelter].in_count = 1u64
+    let low = Balance.default().stepped(.MinerPower, true).stepped(.SmelterPower, true).stepped(.SmelterPower, true)
+    for _ in 0..19u64 { low = low.stepped(.CorePower, false) }
+    w.set_balance(low)
+    assert w.power_supply_mw == 5u64 && w.power_demand_mw == 15u64
+    assert w.power_sat_milli() == 333u64
+    for _ in 0..179u64 { w.step_tick() }
+    let before = w.state_hash()
+    let fast = low.stepped(.MinerRate, true).stepped(.SmelterRate, true)
+    w.set_balance(fast)
+    assert w.cell(10u64, 9u64).work_ticks == 29833u64 && w.cells[smelter].work_ticks == 29833u64
+    w.set_balance(low)
+    assert w.state_hash() == before && w.cells[smelter].work_ticks == 59666u64
+    w.set_balance(fast)
+    assert w.total_ore_mined == 0u64 && w.total_plates_smelted == 0u64 && w.tick == 179u64
+    w.step_tick()
+    assert w.total_ore_mined == 1u64 && w.cells[smelter].in_count == 2u64
+    w.set_balance(Balance.default())
+    assert w.power_sat_milli() == 1000u64
+    assert w.cell(10u64, 9u64).work_ticks == 333u64 && w.cells[smelter].work_ticks == 60333u64
+}
+
+test "one MW gives positive proportional work up to the map demand ceiling" {
+    let w = World.new_zone1_empty()
+    w.power_supply_mw = 1u64
+    for demand in 2u64..=(MAP_W * MAP_H * 24u64) {
+        w.power_demand_mw = demand
+        let sat = w.power_saturation()
+        assert sat > 0u64 && sat < POWER_SCALE
+        assert sat * demand >= POWER_SCALE && sat * demand < POWER_SCALE + demand
+    }
+}
+
+test "one MW across 42 machines advances both cycles and hashes fractional work" {
+    let w = World.new_zone1_empty()
+    let low = Balance.default()
+    for _ in 0..23u64 {
+        low = low.stepped(.CorePower, false).stepped(.MinerPower, true).stepped(.SmelterPower, true)
+    }
+    w.set_balance(low)
+    assert w.place(10u64, 9u64, .Miner, .East)
+    assert w.place(11u64, 9u64, .Smelter, .East)
+    for y in 12u64..14u64 {
+        for x in 0u64..20u64 { assert w.place(x, y, .Smelter, .East) }
+    }
+    let miner = cell_idx(w.width, 10u64, 9u64)
+    let smelter = miner + 1u64
+    w.cells[smelter].in_item = .IronOre
+    w.cells[smelter].in_count = 1u64
+    assert w.power_supply_mw == 1u64 && w.power_demand_mw == 1008u64
+    w.step_tick()
+    assert w.cells[miner].work_ticks == 0u64 && w.cells[miner].work_remainder > 0u64
+    let fractional = w.state_hash()
+    let saved = w.cells[miner]
+    w.cells[miner].work_remainder = 0u64
+    assert w.state_hash() != fractional
+    w.cells[miner] = saved
+    w.set_balance(low.stepped(.MinerRate, true).stepped(.SmelterRate, false))
+    w.set_balance(low)
+    assert w.state_hash() == fractional
+    // Start both machines one nominal tick short to check completion cheaply.
+    w.cells[miner].work_ticks += 59000u64
+    w.cells[smelter].work_ticks += 119000u64
+    for _ in 1u64..1007u64 { w.step_tick() }
+    assert w.total_ore_mined == 0u64 && w.total_plates_smelted == 0u64
+    w.step_tick()
+    assert w.total_ore_mined == 1u64 && w.total_plates_smelted == 1u64
+    assert w.cells[miner].work_ticks == 0u64 && w.cells[smelter].work_ticks == 0u64
+}
+
+test "without a Core both machines retain partial work until power returns" {
+    let w = World.new_zone1_empty()
+    // The normal placement tools protect the starter Core from removal.
+    let core = cell_idx(w.width, 4u64, 15u64)
+    w.cells[core].build = .Empty
+    assert w.place(10u64, 9u64, .Miner, .East)
+    assert w.place(11u64, 9u64, .Smelter, .East)
+    let smelter = cell_idx(w.width, 11u64, 9u64)
+    w.cells[smelter].in_item = .IronOre
+    w.cells[smelter].in_count = 1u64
+    assert w.power_supply_mw == 0u64 && w.power_demand_mw == 12u64
+    w.cells[smelter - 1u64].work_ticks = 500u64
+    w.cells[smelter].work_ticks = 500u64
+    let miner_before = w.cell(10u64, 9u64)
+    let smelter_before = w.cells[smelter]
+    for _ in 0..120u64 { w.step_tick() }
+    assert w.cell(10u64, 9u64) == miner_before && w.cells[smelter] == smelter_before
+    assert w.place(4u64, 15u64, .Core, .East)
+    for _ in 0..120u64 { w.step_tick() }
+    assert w.total_ore_mined == 2u64 && w.total_plates_smelted == 1u64
+}
+
+test "shrinking a full buffer keeps blocked outputs and drains excess before accepting ore" {
+    let w = World.new_zone1_empty()
+    let defaults = Balance.default()
+    w.set_balance(defaults.stepped(.SmelterBuffer, true))
+    assert w.place(10u64, 9u64, .Miner, .East)
+    assert w.place(11u64, 9u64, .Smelter, .East)
+    for _ in 0..600u64 { w.step_tick() }
+    assert w.cell(11u64, 9u64).in_count == 3u64 && w.total_ore_mined == 5u64
+    w.set_balance(defaults.stepped(.SmelterBuffer, false))
+    assert w.cell(11u64, 9u64).out_item is .IronPlate && w.cell(10u64, 9u64).out_item is .IronOre
+    assert w.count_items_in_world() == 5u64
+    assert w.place(12u64, 9u64, .Core, .East)
+    for _ in 0..360u64 { w.step_tick() }
+    assert w.total_items_delivered == 4u64 && w.cell(11u64, 9u64).in_count == 0u64
+    w.step_tick()
+    assert w.cell(11u64, 9u64).in_count == 1u64
+    assert w.total_ore_mined == w.total_items_delivered + w.count_items_in_world()
+}

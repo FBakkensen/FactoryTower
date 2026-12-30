@@ -1,0 +1,317 @@
+namespace sim
+
+test "generation stores effective settings and clamps before sizing" {
+    let defaults = WorldSettings {}
+    assert defaults.seed == 0u64 && defaults.clearance == 3u64 && defaults.start_size() == 9u64
+    assert World.new_zone1_empty().settings.is_none()
+    assert World.new_zone1_demo().settings.is_none()
+    let small = WorldSettings { clearance: 0u64 }
+    assert small.normalized() == defaults && small.start_size() == 9u64
+    let w = World.generate(small)
+    assert w.settings == .Some(defaults)
+    assert w.cells == World.new_zone1_core_test(0u64).cells
+
+    let large = WorldSettings { seed: std.u64.MAX, clearance: std.u64.MAX }
+    let capped = WorldSettings { seed: std.u64.MAX, clearance: 6u64 }
+    assert large.normalized() == capped && large.start_size() == 15u64
+    let valley = World.generate(large)
+    assert valley.settings == .Some(capped)
+    assert valley.cells == World.generate(capped).cells
+}
+
+priv fn check_start_square(w: World, site: CoreSite, radius: u64) {
+    for y in (site.y - radius)..=(site.y + radius) {
+        for x in (site.x - radius)..=(site.x + radius) {
+            let c = w.cell(x, y)
+            assert c.terrain is .Ground && c.elevation == 1u8
+            let pad = x >= site.x - 1u64 && x <= site.x + 1u64 && y >= site.y - 1u64 && y <= site.y + 1u64
+            assert w.is_core_pad(x, y) == pad
+            if pad {
+                assert w.building_cell(x, y).build is .Core
+            } else {
+                assert c.build is .Empty
+                assert w.can_place(x, y, .Smelter) && w.can_place(x, y, .RollerTrough)
+            }
+        }
+    }
+}
+
+priv fn check_patch(w: World, center: CoreSite, ore: TileKind) {
+    assert center.x >= 1u64 && center.x + 1u64 < w.width
+    assert center.y >= 1u64 && center.y + 1u64 < w.height
+    for y in (center.y - 1u64)..=(center.y + 1u64) {
+        for x in (center.x - 1u64)..=(center.x + 1u64) {
+            let c = w.cell(x, y)
+            assert c.terrain == ore && c.elevation == 1u8 && c.build is .Empty
+            assert w.can_place(x, y, .Miner)
+        }
+    }
+}
+
+priv fn overlaps(a: CoreSite, b: CoreSite, reach: u64) -> bool {
+    a.x <= b.x + reach && b.x <= a.x + reach && a.y <= b.y + reach && b.y <= a.y + reach
+}
+
+priv fn check_starter_ores(w: World, original: World, settings: WorldSettings, deposits: StarterDeposits) {
+    check_patch(w, deposits.first_iron, .IronOre)
+    check_patch(w, deposits.second_iron, .IronOre)
+    check_patch(w, deposits.coal, .CoalOre)
+    assert !overlaps(deposits.first_iron, deposits.second_iron, 2u64)
+    let initial = starter_deposits(WorldSettings { seed: settings.seed })
+    let site = zone1_core_site(settings.seed)
+    let first = deposits.first_iron
+    assert first.x < site.x && first.y < site.y
+    assert (site.x - first.x) + (site.y - first.y) <= 16u64
+    let reach = settings.start_size() / 2u64 + 1u64
+    assert (deposits.first_iron != initial.first_iron) == overlaps(initial.first_iron, site, reach)
+    assert (deposits.second_iron != initial.second_iron) == overlaps(initial.second_iron, site, reach)
+    assert (deposits.coal != initial.coal) == overlaps(initial.coal, site, reach)
+    let iron = 0u64
+    let coal = 0u64
+    for i in 0..w.cells.len() {
+        let c = w.cells[i]
+        let before = original.cells[i]
+        // A larger opening may relocate starter ore, never cliffs, water or landmarks.
+        if c != before {
+            assert before.build is .Empty && before.elevation == 1u8
+            assert before.terrain is .Ground || before.terrain is .IronOre || before.terrain is .CoalOre
+            assert c == Cell {} || c.terrain is .IronOre || c.terrain is .CoalOre
+        }
+        if c.terrain is .IronOre { iron += 1u64 }
+        if c.terrain is .CoalOre { coal += 1u64 }
+    }
+    assert iron == 18u64 && coal == 9u64
+}
+
+// Flood backwards from a receiver's input. Record the direction to build
+// each belt. A deposit can end a route but cannot be paved over to reach another.
+priv fn flat_routes(w: World, site: CoreSite) -> Vec<Option<Dir>> {
+    let start = cell_idx(w.width, site.x - 2u64, site.y)
+    assert w.cells[start] == Cell {}
+    let routes: Vec<Option<Dir>> = Vec.filled(w.cells.len(), .None)
+    let queue: Vec<u64> = [start]
+    routes[start] = .Some(.East)
+    let head = 0u64
+    let directions: Vec<Dir> = [.North, .East, .South, .West]
+    while head < queue.len() {
+        let i = queue[head]
+        head += 1u64
+        for d in directions {
+            let nx = (i % w.width).to_i64() - d.dx()
+            let ny = (i / w.width).to_i64() - d.dy()
+            if !in_bounds(w.width, w.height, nx, ny) { continue }
+            let col = nx.to_u64()
+            let row = ny.to_u64()
+            let next = cell_idx(w.width, col, row)
+            if routes[next].is_some() { continue }
+            let c = w.cells[next]
+            if !(c.build is .Empty) || c.elevation != 1u8 || !same_transport_level(c, w.cells[i]) { continue }
+            if (c.terrain is .Ground || c.terrain is .Ford) && w.can_place(col, row, .RollerTrough) {
+                queue.push(next)
+            } else if !w.can_place(col, row, .Miner) { continue }
+            routes[next] = .Some(d)
+        }
+    }
+    routes
+}
+
+priv fn connect_miner(mut w: World, routes: [Option<Dir>], center: CoreSite) {
+    for y in (center.y - 1u64)..=(center.y + 1u64) {
+        for x in (center.x - 1u64)..=(center.x + 1u64) {
+            let .Some(dir) = routes[cell_idx(w.width, x, y)] else { continue }
+            assert w.place(x, y, .Miner, dir)
+            let col = (x.to_i64() + dir.dx()).to_u64()
+            let row = (y.to_i64() + dir.dy()).to_u64()
+            while w.building_cell(col, row).build is .Empty {
+                let .Some(d) = routes[cell_idx(w.width, col, row)] else { break }
+                assert w.place(col, row, .RollerTrough, d)
+                assert !w.cell(col, row).is_bridge
+                col = (col.to_i64() + d.dx()).to_u64()
+                row = (row.to_i64() + d.dy()).to_u64()
+            }
+            // Later miners may join a belt already connected to the Core.
+            let destination = w.building_cell(col, row).build
+            assert destination is .Core || destination is .RollerTrough
+            return
+        }
+    }
+    assert false
+}
+
+priv fn check_flat_routes(mut w: World, site: CoreSite, deposits: StarterDeposits) {
+    let routes = flat_routes(w, site)
+    assert routes[cell_idx(w.width, START_X + 4u64, site.y)].is_some()
+    let west = 0u64
+    let east = 0u64
+    let west_edge = false
+    let east_edge = false
+    let north = 0u64
+    let south = 0u64
+    for i in 0..routes.len() {
+        if routes[i].is_none() || !(w.cells[i].terrain is .Ground) { continue }
+        let x = i % w.width
+        let y = i / w.width
+        // Exercise real placement well outside each side of the old map.
+        if (x == 0u64 && !west_edge) || (x == w.width - 1u64 && !east_edge) ||
+           (y < START_Y && north == 0u64) || (y >= START_Y + MAP_H && south == 0u64) {
+            assert w.place(x, y, .Smelter, .East)
+            assert w.remove(x, y)
+            assert w.place(x, y, .RollerTrough, .East) && !w.cell(x, y).is_bridge
+            assert w.remove(x, y)
+        }
+        if x == 0u64 { west_edge = true }
+        if x == w.width - 1u64 { east_edge = true }
+        if x < START_X { west += 1u64 }
+        if x >= START_X + MAP_W { east += 1u64 }
+        if y < START_Y { north += 1u64 }
+        if y >= START_Y + MAP_H { south += 1u64 }
+    }
+    assert west_edge && east_edge
+    // Each extension has at least half the old map's area in connected, buildable ground.
+    let minimum = MAP_W * MAP_H / 2u64
+    assert west >= minimum && east >= minimum && north >= minimum && south >= minimum
+    connect_miner(mut w, routes, deposits.first_iron)
+    connect_miner(mut w, routes, deposits.second_iron)
+    connect_miner(mut w, routes, deposits.coal)
+    assert w.power_demand_mw == 3u64 * MINER_POWER_MW
+}
+
+priv fn terrain_seeds() -> Vec<u64> {
+    // Include seed 235's long cliff face and spurs that once cut off the western edge.
+    let seeds: Vec<u64> = [188u64, 235u64, 308u64, 429u64, 548u64, 554u64, 724u64, 876u64,
+                           892u64, 916u64, 1388u64, 1399u64, 1400u64, 1808u64, std.u64.MAX]
+    // Three complete cycles of Core and ford layouts, plus seed zero.
+    for seed in 0u64..=108u64 { seeds.push(seed) }
+    seeds
+}
+
+test "all supported clearances keep the pad, whole deposits, Bastion route and ford accessible" {
+    for seed in terrain_seeds() {
+        let site = zone1_core_site(seed)
+        let original = World.new_zone1_core_test(seed)
+        for clearance in MIN_CLEARANCE..=MAX_CLEARANCE {
+            let settings = WorldSettings { seed: seed, clearance: clearance }
+            let w = World.generate(settings)
+            assert w.settings == .Some(settings) && w.core_site == .Some(site)
+            assert settings.start_size() == 3u64 + 2u64 * clearance
+            assert w.cells == World.generate(settings).cells
+            assert w.power_supply_mw == CORE_POWER_MW && w.power_demand_mw == 0u64
+            check_start_square(w, site, clearance + 1u64)
+            let deposits = starter_deposits(settings)
+            check_starter_ores(w, original, settings, deposits)
+            check_patch(w, CoreSite { x: START_X + 39u64, y: START_Y + 9u64 }, .CopperOre)
+            check_patch(w, CoreSite { x: START_X + 39u64, y: START_Y + 21u64 }, .CrystalOre)
+            assert w.can_place(START_X + 4u64, site.y, .Smelter)
+            check_flat_routes(mut w, site, deposits)
+        }
+    }
+}
+
+test "the three-tile channel runs continuously past both ends of the old quarry" {
+    for seed in terrain_seeds() {
+        let w = World.new_zone1_core_test(seed)
+        let demo = World.new_zone1_demo_seeded(seed)
+        let ford = START_Y + (if (seed / 18u64) % 2u64 == 0u64 { 13u64 } else { 17u64 })
+        let previous = 0u64
+        for y in 0..w.height {
+            let first = 0u64
+            let width = 0u64
+            for x in 0..w.width {
+                let c = w.cell(x, y)
+                if !(c.terrain is .River || c.terrain is .Ford) { continue }
+                if width == 0u64 { first = x }
+                assert x == first + width
+                width += 1u64
+                if y >= ford && y < ford + 6u64 {
+                    assert c == Cell { terrain: .Ford }
+                } else {
+                    assert c == Cell { terrain: .River, elevation: 0u8 }
+                }
+                // Compare the entire original crossing, including the deep truss row.
+                if y >= START_Y + 8u64 && y <= START_Y + 23u64 {
+                    assert c.terrain == demo.cell(x - START_X, y - START_Y).terrain
+                }
+            }
+            assert width == 3u64 && first > 0u64 && first + width < w.width
+            assert w.cell(first - 1u64, y).terrain is .Ground && w.cell(first + width, y).terrain is .Ground
+            if y > 0u64 { assert first <= previous + 1u64 && previous <= first + 1u64 }
+            previous = first
+        }
+    }
+}
+
+// Scan each boundary in both directions. Count only uninterrupted exposed
+// rock on the same side of the boundary, including faces far from the Core.
+priv fn longest_face(w: World, rows: bool) -> u64 {
+    let length = if rows { w.width } else { w.height }
+    let count = if rows { w.height } else { w.width }
+    let longest = 0u64
+    for line in 1u64..count {
+        let left = 0u64
+        let right = 0u64
+        for t in 0..length {
+            let a = if rows { w.cell(t, line - 1u64) } else { w.cell(line - 1u64, t) }
+            let b = if rows { w.cell(t, line) } else { w.cell(line, t) }
+            left = if a.terrain is .Cliff && b.elevation == 1u8 { left + 1u64 } else { 0u64 }
+            right = if b.terrain is .Cliff && a.elevation == 1u8 { right + 1u64 } else { 0u64 }
+            longest = std.num.max(longest, std.num.max(left, right))
+        }
+    }
+    longest
+}
+
+test "cliffs break up long straight edges and mirrored valley walls" {
+    for seed in terrain_seeds() {
+        let w = World.new_zone1_core_test(seed)
+        let longest = std.num.max(longest_face(w, true), longest_face(w, false))
+        std.r#test.assert_eq("seed $seed has a straight cliff face of $longest tiles", longest <= 10u64, true)
+        let asymmetric = 0u64
+        for y in 0..(w.height / 2u64) {
+            for x in 0..w.width {
+                let north = w.cell(x, y).terrain
+                let south = w.cell(x, w.height - 1u64 - y).terrain
+                if (north is .Cliff) != (south is .Cliff) { asymmetric += 1u64 }
+            }
+        }
+        assert asymmetric >= w.cells.len() / 16u64
+    }
+}
+
+test "cliffs and distant bends vary when the Core and local crossing repeat" {
+    for seed in 1u64..=36u64 {
+        let first = World.new_zone1_core_test(seed)
+        let other = World.new_zone1_core_test(seed + 36u64)
+        assert first.core_site == other.core_site
+        let cliffs = 0u64
+        let river = 0u64
+        for i in 0..first.cells.len() {
+            let a = first.cells[i].terrain
+            let b = other.cells[i].terrain
+            if a is .Ford || b is .Ford { assert a == b }
+            if (a is .River) != (b is .River) {
+                let y = i / first.width
+                assert y < START_Y + 8u64 || y > START_Y + 23u64
+                river += 1u64
+            }
+            if (a is .Cliff) != (b is .Cliff) { cliffs += 1u64 }
+        }
+        assert cliffs >= first.cells.len() / 8u64 && river >= first.height
+    }
+}
+
+test "all three starter patches vary independently of the repeating Core and ford at every size" {
+    for clearance in MIN_CLEARANCE..=MAX_CLEARANCE {
+        let first_iron = 0u64
+        let second_iron = 0u64
+        let coal = 0u64
+        for seed in 1u64..=36u64 {
+            let a = starter_deposits(WorldSettings { seed: seed, clearance: clearance })
+            let b = starter_deposits(WorldSettings { seed: seed + 36u64, clearance: clearance })
+            if a.first_iron != b.first_iron { first_iron += 1u64 }
+            if a.second_iron != b.second_iron { second_iron += 1u64 }
+            if a.coal != b.coal { coal += 1u64 }
+        }
+        // Each patch moves in at least half the pairs, even on the widest opening.
+        assert first_iron >= 18u64 && second_iron >= 18u64 && coal >= 18u64
+    }
+}

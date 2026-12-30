@@ -22,6 +22,8 @@ pub const TEX_ORE_VEIN: i32 = 18
 pub const TEX_BOLT_ICON: i32 = 19
 pub const TEX_GROUND_TILE: i32 = 21
 pub const TEX_SPLITTER_SOUTH: i32 = 22
+priv const TEX_ALPINE_GROUND: i32 = 28
+priv const TEX_ALPINE_DETAILS: i32 = 29
 pub const BLEND_ALPHA: i32 = 0
 pub const BLEND_ADDITIVE: i32 = 1
 
@@ -46,6 +48,9 @@ pub const CAM_MAX_ZOOM: f32 = 2.20
 
 // Align the build dock with the GRID card.
 priv const HUD_LEFT: f32 = 18.0
+priv const PRODUCTION_TOP: f32 = 16.0
+priv const PRODUCTION_H: f32 = 66.0
+priv const PRODUCTION_W: f32 = 452.0
 pub const DOCK_SLOTS: i32 = 6
 pub const DOCK_SLOT_W: f32 = 74.0
 pub const DOCK_SLOT_H: f32 = 66.0
@@ -74,7 +79,7 @@ pub struct FtInput {
     pub mouse_right_down: i32 = 0,
     pub mouse_mid_down: i32 = 0,
 
-    pub mouse_left_pressed: i32 = 0,
+    pub mouse_left_pressed: i32 = 0, // 0 = none, otherwise SDL click count
     pub mouse_left_released: i32 = 0,
     pub mouse_right_pressed: i32 = 0,
 
@@ -84,6 +89,10 @@ pub struct FtInput {
     pub pause_pressed: i32 = 0,
     pub mute_pressed: i32 = 0,
     pub tab_pressed: i32 = 0,
+    pub debug_pressed: i32 = 0,
+    pub escape_pressed: i32 = 0,
+    pub digit_pressed: i32 = -1,
+    pub backspace_pressed: i32 = 0,
     pub quit_requested: i32 = 0,
 }
 
@@ -95,6 +104,7 @@ pub extern service GpuHost {
     fn begin_frame(cam_x: f32, cam_y: f32, cam_zoom: f32, time_sec: f32) = "ft_begin_frame"
 
     fn draw_river(@ptr terrain: [u8], cols: i32, rows: i32, half_w: f32, half_h: f32) = "ft_draw_river"
+    fn draw_rock_faces(@ptr terrain: [u8], cols: i32, rows: i32, half_w: f32, half_h: f32) = "ft_draw_rock_faces"
 
     fn draw_cliff_terrain(origin_x: f32, origin_y: f32, cols: i32, rows: i32, border: i32, lift: f32) = "ft_draw_cliff_terrain"
 
@@ -252,10 +262,19 @@ priv fn screen_to_surface(w: sim.World, sx: f32, sy: f32, cam: Camera25D, vw: f3
     flat_tile(Vec2 { x: p.x, y: p.y + lift })
 }
 
+// A short window needs more vertical space between the fixed-size HUD
+// and dock. Use the same limit on restart and during cursor zoom.
+priv fn minimum_zoom(vh: f32) -> f32 {
+    if vh < 675.0 { 0.42 } else { CAM_MIN_ZOOM }
+}
+
 /// Zoom smoothly anchored at the exact world point under `(mx, my)`.
 pub fn Camera25D.zoom_at(mut cam: Camera25D, factor: f32, mx: f32, my: f32, vw: f32, vh: f32) {
     let old_zoom = cam.zoom
-    let new_zoom = clamp_f32(old_zoom * factor, CAM_MIN_ZOOM, CAM_MAX_ZOOM)
+    // A taller resize can leave the camera below the new minimum. Keep
+    // that view until the player zooms in, so zooming out never reverses.
+    let lower = std.f32.min(old_zoom, minimum_zoom(vh))
+    let new_zoom = clamp_f32(old_zoom * factor, lower, CAM_MAX_ZOOM)
     if new_zoom == old_zoom { return }
     let wx = (mx - vw * 0.5) / old_zoom + cam.x
     let wy = (my - vh * 0.5) / old_zoom + cam.y
@@ -298,10 +317,28 @@ pub fn Camera25D.apply_controls(mut cam: Camera25D, inp: FtInput, dt: f32) {
         cam.x += ix * speed
         cam.y += iy * speed
     }
+}
 
-    // Soft world pan clamp comfortably inside the endless tiled alpine world
-    cam.x = clamp_f32(cam.x, -1650.0, 2550.0)
-    cam.y = clamp_f32(cam.y, -80.0, 2350.0)
+priv fn Camera25D.confine(mut cam: Camera25D, world: sim.World) {
+    if world.settings.is_none() {
+        // The small painted quarry has a fixed apron around the illustration.
+        cam.x = clamp_f32(cam.x, -1650.0, 2550.0)
+        cam.y = clamp_f32(cam.y, -80.0, 2350.0)
+        return
+    }
+
+    // Constrain the camera centre in tile space so all four tips of the
+    // playable diamond are reachable, without panning into empty corners.
+    let a = cam.x / HALF_W
+    let b = cam.y / HALF_H
+    let tx = (a + b) * 0.5
+    let ty = (b - a) * 0.5
+    let x = clamp_f32(tx, 0.0, world.width.to_f32())
+    let y = clamp_f32(ty, 0.0, world.height.to_f32())
+    if x == tx && y == ty { return }
+    let p = tile_to_world(x, y)
+    cam.x = p.x
+    cam.y = p.y
 }
 
 // =========================================================================
@@ -345,7 +382,7 @@ priv fn belt_outlet(w: sim.World, pos: TilePos, belt: sim.Cell) -> Option<TilePo
     if !(belt.build is .RollerTrough) { return .None }
     let to = TilePos { x: pos.x + belt.dir.dx(), y: pos.y + belt.dir.dy() }
     if !sim.in_bounds(w.width, w.height, to.x, to.y) { return .None }
-    let dst = w.cell(to.x.to_u64(), to.y.to_u64())
+    let dst = w.building_cell(to.x.to_u64(), to.y.to_u64())
     if !sim.same_transport_level(belt, dst) { return .None }
     match dst.build {
         .RollerTrough | .Splitter | .Smelter | .Core => .Some(to),
@@ -361,7 +398,7 @@ priv fn belt_loop_dir(w: sim.World, x: u64, y: u64) -> Option<sim.Dir> {
 /// before editing either belt: the tile we leave now feeds only the gap,
 /// and the gap has no output until we choose one.
 priv fn trace_belt_loop(w: sim.World, x: u64, y: u64, drag_from: Option<TilePos>) -> Option<sim.Dir> {
-    let gap = w.cell(x, y)
+    let gap = w.building_cell(x, y)
     if gap.terrain is .River || !(gap.build is .Empty || gap.build is .RollerTrough) { return .None }
     let endpoint = TilePos { x: x.to_i64(), y: y.to_i64() }
     let outlet = belt_outlet(w, endpoint, gap)
@@ -423,7 +460,7 @@ pub fn apply_belt_drag_step(
     let cy = cur_y.to_u64()
     let px = prev_x.to_u64()
     let py = prev_y.to_u64()
-    let current = world.cell(cx, cy)
+    let current = world.building_cell(cx, cy)
     let prev = world.cell(px, py)
     if !sim.same_transport_level(prev, current) { return false }
 
@@ -505,27 +542,47 @@ pub fn dock_hit_slot(mx: f32, my: f32, vw: f32, vh: f32) -> Option<i32> {
     .None
 }
 
-priv struct RiverHint {
+priv struct ComparisonHint {
     priv x: f32,
     priv y: f32,
     priv width: f32,
     priv label: str,
 }
 
-priv const RIVER_HINT_H: f32 = 36.0
+priv const COMPARISON_HINT_H: f32 = 36.0
 
-priv fn river_hint(seed: u64, vw: f32, vh: f32) -> RiverHint needs { GpuHost } {
+priv fn comparison_hint(seed: u64, core_test: bool, paused: bool, vw: f32, vh: f32) -> ComparisonHint needs { GpuHost } {
+    if core_test {
+        let status = if paused { "PAUSED  ·  SEED $seed" } else { "SEED $seed" }
+        let label = "$status  ·  Place 2 smelters and run a belt to the marked Bastion gap"
+        let available = vw - 8.0 - 128.0
+        if measure_hud_text(label, 13.0) > available {
+            label = "$status  ·  2 smelters → gap"
+            if measure_hud_text(label, 13.0) > available { label = move status }
+        }
+        let width = measure_hud_text(label, 13.0) + 128.0
+        let x = clamp_f32((vw - width) * 0.5, 0.0, HUD_LEFT)
+        return ComparisonHint { x: x, y: 16.0, width: width, label: move label }
+    }
+    dock_hint("RIVER  ·  SEED $seed", vw, vh)
+}
+
+priv fn dock_hint(move label: str, vw: f32, vh: f32) -> ComparisonHint needs { GpuHost } {
     let dock = dock_layout(vw, vh)
-    let label = "RIVER  ·  SEED $seed"
     let width = measure_hud_text(label, 13.0) + 128.0
     let x = clamp_f32(vw - HUD_LEFT - width, 0.0, vw)
     let bottom = if x > dock.x + dock.w + 10.0 { dock.y + dock.h } else { dock.y - 10.0 }
-    RiverHint { x: x, y: bottom - RIVER_HINT_H, width: width, label: move label }
+    ComparisonHint { x: x, y: bottom - COMPARISON_HINT_H, width: width, label: move label }
+}
+
+priv fn core_comparison(w: sim.World, comparison: Option<u64>) -> bool {
+    comparison.is_some() && w.core_site.is_some()
 }
 
 pub struct UiState {
     pub cam: Camera25D,
-    pub river_seed: Option<u64> = .None,
+    pub settings_panel: SettingsPanel = SettingsPanel {},
+    pub comparison_seed: Option<u64> = .None,
     pub painted_channel: Vec<u64> = [],
     pub tool: sim.BuildKind = .RollerTrough,
     pub place_dir: sim.Dir = .East,
@@ -533,6 +590,7 @@ pub struct UiState {
     pub paused: bool = false,
     pub muted: bool = false,
     priv wait_for_release: bool = false,
+    priv settings_click: bool = false,
     pub drag_has_prev: bool = false,
     pub drag_prev_x: i64 = 0,
     pub drag_prev_y: i64 = 0,
@@ -549,12 +607,13 @@ pub fn UiState.new_default() -> UiState {
     }
 }
 
-/// Only the visible factory ticks. Both factories share the camera and tools.
+/// Only diagnostic sessions have a second world for Tab comparisons.
 pub struct DemoSession {
     pub world: sim.World,
     pub ui: UiState,
     priv other_world: Option<sim.World> = .None,
     priv other_seed: u64 = 0u64,
+    priv await_release: bool = false,
 }
 
 priv fn river_camera(world: sim.World) -> Camera25D {
@@ -570,9 +629,9 @@ priv fn river_camera(world: sim.World) -> Camera25D {
 }
 
 pub fn DemoSession.new(river_seed: Option<u64>) -> DemoSession {
-    let ui = UiState.new_default()
     if river_seed is .Some(seed) {
-        ui.river_seed = river_seed
+        let ui = UiState.new_default()
+        ui.comparison_seed = river_seed
         let other_seed = if seed == 0u64 { 1u64 } else { 0u64 }
         let world = sim.World.new_zone1_demo_seeded(seed)
         ui.cam = river_camera(world)
@@ -591,24 +650,187 @@ pub fn DemoSession.new(river_seed: Option<u64>) -> DemoSession {
             other_seed: other_seed,
         }
     }
-    DemoSession { world: sim.World.new_zone1_demo(), ui: move ui }
+    DemoSession.new_game(sim.WorldSettings {}, FtInput {})
+}
+
+/// The running quarry factory is a fixture for tests and visual QA.
+pub fn DemoSession.new_quarry_fixture() -> DemoSession {
+    DemoSession { world: sim.World.new_zone1_demo(), ui: UiState.new_default() }
+}
+
+pub fn DemoSession.new_core_test() -> DemoSession {
+    let origin = tile_to_world(sim.START_X.to_f32(), sim.START_Y.to_f32())
+    DemoSession {
+        world: sim.World.new_zone1_core_test(0u64),
+        ui: UiState {
+            cam: Camera25D { x: origin.x + 345.0, y: origin.y + 1040.0, zoom: 0.80 },
+            comparison_seed: .Some(0u64),
+        },
+        other_world: .Some(sim.World.new_zone1_core_test(19u64)),
+        other_seed: 19u64,
+    }
+}
+
+priv fn starting_camera(settings: sim.WorldSettings, inp: FtInput) -> Camera25D {
+    let site = sim.zone1_core_site(settings.seed)
+    let center = tile_to_world(site.x.to_f32() + 0.5, site.y.to_f32() + 0.5)
+    let vw = inp.win_w.to_f32()
+    let vh = inp.win_h.to_f32()
+    let size = settings.start_size().to_f32()
+    let half_w = vw * 0.5 - 24.0
+    let top = PRODUCTION_TOP + PRODUCTION_H + 6.0
+    let dock = dock_layout(vw, vh)
+    let bottom = dock.y - 6.0
+    let minimum = minimum_zoom(vh)
+    if half_w < size * HALF_W * minimum || bottom - top < size * HALF_H * 2.0 * minimum {
+        return Camera25D { x: center.x, y: center.y, zoom: CAM_MIN_ZOOM }
+    }
+
+    // Frame the starting square and both 3×3 iron patches between the HUD
+    // and dock. Keep the first seam above the Core if the window is short.
+    let ore = sim.starter_deposits(settings)
+    let first = tile_to_world(ore.first_iron.x.to_f32() + 0.5, ore.first_iron.y.to_f32() + 0.5)
+    let second = tile_to_world(ore.second_iron.x.to_f32() + 0.5, ore.second_iron.y.to_f32() + 0.5)
+    let coal = tile_to_world(ore.coal.x.to_f32() + 0.5, ore.coal.y.to_f32() + 0.5)
+    let left = std.f32.min(center.x - size * HALF_W, std.f32.min(first.x, second.x) - 3.0 * HALF_W)
+    let right = std.f32.max(center.x + size * HALF_W, std.f32.max(first.x, second.x) + 3.0 * HALF_W)
+    let back = std.f32.min(center.y - size * HALF_H, first.y - 3.0 * HALF_H)
+    let front = std.f32.max(center.y + size * HALF_H, second.y + 3.0 * HALF_H)
+    let fit = std.f32.min(2.0 * half_w / (right - left), (bottom - top) / (front - back))
+    let zoom = clamp_f32(fit, minimum, 0.66)
+    let side = half_w / zoom
+    let above = (vh * 0.5 - top) / zoom
+    let below = (bottom - vh * 0.5) / zoom
+    if fit < minimum {
+        // Shift the Core right so the seams can extend beside the HUD.
+        // Keep the entire starting diamond between the two panels, then
+        // narrow the vertical interval for each projected miner target.
+        let cx = std.f32.min(vw * 0.5 + 154.0, vw - (right - center.x) * zoom - 8.0)
+        let low = top + size * HALF_H * zoom
+        let last = bottom - size * HALF_H * zoom
+        let high = last
+        for patch in [first, second] {
+            for dx in [-1.0f32, 0.0, 1.0] {
+                for dy in [-1.0f32, 0.0, 1.0] {
+                    let x = cx + (patch.x - center.x + (dx - dy) * HALF_W) * zoom
+                    let y = (patch.y - center.y + (dx + dy) * HALF_H) * zoom
+                    let start = if x <= HUD_LEFT + PRODUCTION_W + 6.0 { top } else { 6.0 }
+                    let end = if x <= dock.x + dock.w + 6.0 { bottom } else { vh - 6.0 }
+                    low = std.f32.max(low, start - y)
+                    high = std.f32.min(high, end - y)
+                }
+            }
+        }
+        // If a smaller viewport cannot fit both seams, favour the first
+        // while keeping the starting square clear of the dock.
+        let cy = if low <= high { clamp_f32(vh * 0.5, low, high) } else { std.f32.min(low, last) }
+        return Camera25D {
+            x: center.x + (vw * 0.5 - cx) / zoom,
+            y: center.y + (vh * 0.5 - cy) / zoom,
+            zoom: zoom,
+        }
+    }
+    let target_x = std.f32.min(center.x + 110.0, coal.x - 3.0 * HALF_W + side)
+    Camera25D {
+        x: clamp_f32(target_x, right - side, left + side),
+        y: clamp_f32(center.y - 60.0, front - below, back + above),
+        zoom: zoom,
+    }
+}
+
+pub fn DemoSession.new_game(settings: sim.WorldSettings, inp: FtInput) -> DemoSession {
+    DemoSession {
+        world: sim.World.generate(settings),
+        ui: UiState {
+            cam: starting_camera(settings, inp),
+            settings_panel: SettingsPanel { draft: settings.normalized() },
+        },
+    }
+}
+
+priv fn DemoSession.restart(mut demo: DemoSession, inp: FtInput) {
+    let fresh = DemoSession.new_game(demo.ui.settings_panel.draft, inp)
+    fresh.ui.settings_panel.view = demo.ui.settings_panel.view
+    fresh.ui.settings_panel.balance = demo.ui.settings_panel.balance
+    fresh.world.set_balance(fresh.ui.settings_panel.balance)
+    fresh.ui.paused = demo.ui.paused
+    fresh.ui.muted = demo.ui.muted
+    demo = move fresh
+}
+
+// Both diagnostic views must rescale partial work on every balance change.
+priv fn DemoSession.apply_balance(mut demo: DemoSession, balance: sim.Balance) {
+    demo.world.set_balance(balance)
+    if demo.other_world.take() is .Some(other) {
+        other.set_balance(balance)
+        demo.other_world = .Some(move other)
+    }
+}
+
+priv fn UiState.held_controls(ui: UiState, inp: FtInput) -> bool {
+    (!ui.settings_click && inp.mouse_left_down != 0) || inp.mouse_right_down != 0 || inp.mouse_mid_down != 0 ||
+    inp.key_w != 0 || inp.key_a != 0 || inp.key_s != 0 || inp.key_d != 0 ||
+    inp.key_zoom_in != 0 || inp.key_zoom_out != 0
 }
 
 pub fn DemoSession.step(mut demo: DemoSession, inp: FtInput, dt: f32) needs { GpuHost } {
+    if demo.ui.settings_panel.open || inp.debug_pressed != 0 {
+        demo.ui.hover_active = false
+        demo.ui.drag_has_prev = false
+        demo.ui.drag_tiles.clear()
+        demo.ui.remove_origin = .None
+        demo.ui.wait_for_release = false
+        let current = demo.world.settings ?? sim.WorldSettings { seed: demo.ui.comparison_seed ?? 0u64 }
+        let action = demo.ui.settings_panel.step(inp, current)
+        let balance = demo.ui.settings_panel.balance
+        if balance != demo.world.balance { demo.apply_balance(balance) }
+        if action is .Restart { demo.restart(inp) }
+        demo.ui.settings_click = !demo.ui.settings_panel.open && inp.mouse_left_pressed != 0
+        demo.await_release = demo.ui.held_controls(inp)
+        return
+    }
+    // A settings click owns its whole SDL sequence, including held frames.
+    // A fresh press can arrive in the same poll as the previous release.
+    if inp.mouse_left_pressed == 1 { demo.ui.settings_click = false }
+    if demo.await_release {
+        demo.await_release = demo.ui.held_controls(inp)
+        return
+    }
     if inp.tab_pressed != 0 && demo.other_world.take() is .Some(other) {
         std.mem.swap(mut demo.world, mut other)
         demo.other_world = .Some(move other)
-        let seed = demo.ui.river_seed ?? 0u64
-        demo.ui.river_seed = .Some(demo.other_seed)
+        let seed = demo.ui.comparison_seed ?? 0u64
+        demo.ui.comparison_seed = .Some(demo.other_seed)
         demo.other_seed = seed
         demo.ui.wait_for_release = true
     }
     step_ui_interaction(mut demo.world, mut demo.ui, inp, dt)
 }
 
+pub fn DemoSession.should_quit(demo: DemoSession, inp: FtInput) -> bool {
+    inp.quit_requested != 0 || (inp.escape_pressed != 0 && !demo.ui.settings_panel.open)
+}
+
+pub fn DemoSession.step_live(mut demo: DemoSession, inp: FtInput, dt_ns: u64, mut acc_ns: u64) needs { GpuHost } {
+    let panel_was_open = demo.ui.settings_panel.open
+    demo.step(inp, dt_ns.to_f32() / 1_000_000_000.0)
+    // Neither entering nor leaving the panel charges elapsed menu time to a world.
+    if demo.ui.paused || panel_was_open || demo.ui.settings_panel.open {
+        acc_ns = 0u64
+        return
+    }
+    acc_ns += dt_ns
+    let steps: u64 = 0u64
+    while acc_ns >= TICK_NS && steps < 4u64 {
+        demo.world.step_tick()
+        acc_ns -= TICK_NS
+        steps += 1u64
+    }
+}
+
 pub fn UiState.preview_dir(ui: UiState, w: sim.World) -> sim.Dir {
     if ui.hover_active && ui.tool is .RollerTrough && !ui.belt_rotated &&
-       w.cell(ui.hover_gx, ui.hover_gy).build is .Empty {
+       w.building_cell(ui.hover_gx, ui.hover_gy).build is .Empty {
         return belt_loop_dir(w, ui.hover_gx, ui.hover_gy) ?? ui.place_dir
     }
     ui.place_dir
@@ -641,8 +863,10 @@ pub fn step_ui_interaction(
     }
 
     // Clickable 6-slot Build Dock (blocks click-through to the world!)
+    let left_pressed = !ui.settings_click && inp.mouse_left_pressed != 0
+    let left_down = !ui.settings_click && inp.mouse_left_down != 0
     let over_dock = is_over_dock(inp.mouse_x, inp.mouse_y, vw, vh)
-    if over_dock && inp.mouse_left_pressed != 0 {
+    if over_dock && left_pressed {
         match dock_hit_slot(inp.mouse_x, inp.mouse_y, vw, vh) {
             .Some(0) => { ui.tool = .RollerTrough; GpuHost.audio_sfx(SFX_CLICK) }
             .Some(1) => { ui.tool = .Splitter; GpuHost.audio_sfx(SFX_CLICK) }
@@ -657,8 +881,9 @@ pub fn step_ui_interaction(
 
     // Smooth camera pan & cursor-centered zoom
     ui.cam.apply_controls(inp, dt)
+    ui.cam.confine(world)
 
-    if inp.mouse_left_down == 0 || inp.mouse_left_released != 0 || inp.mouse_left_pressed != 0 {
+    if !left_down || inp.mouse_left_released != 0 || left_pressed {
         ui.drag_has_prev = false
     }
     if inp.mouse_right_down == 0 || inp.mouse_right_pressed != 0 {
@@ -666,13 +891,15 @@ pub fn step_ui_interaction(
     }
     let dragging = ui.drag_has_prev && ui.tool is .RollerTrough
     let tp = screen_to_surface(world, inp.mouse_x, inp.mouse_y, ui.cam, vw, vh)
-    let over_hint = false
-    if ui.river_seed is .Some(seed) {
-        let hint = river_hint(seed, vw, vh)
-        over_hint = inp.mouse_x >= hint.x - 1.0 && inp.mouse_x <= hint.x + hint.width + 1.0 &&
-                    inp.mouse_y >= hint.y - 1.0 && inp.mouse_y <= hint.y + RIVER_HINT_H + 1.0
+    let over_status = !core_comparison(world, ui.comparison_seed) &&
+                      inp.mouse_x >= HUD_LEFT && inp.mouse_x <= std.f32.min(vw - HUD_LEFT, HUD_LEFT + PRODUCTION_W) &&
+                      inp.mouse_y >= PRODUCTION_TOP && inp.mouse_y <= PRODUCTION_TOP + PRODUCTION_H
+    if ui.comparison_seed is .Some(seed) {
+        let hint = comparison_hint(seed, world.core_site.is_some(), ui.paused, vw, vh)
+        over_status = over_status || (inp.mouse_x >= hint.x - 1.0 && inp.mouse_x <= hint.x + hint.width + 1.0 &&
+                      inp.mouse_y >= hint.y - 1.0 && inp.mouse_y <= hint.y + COMPARISON_HINT_H + 1.0)
     }
-    let hover_active = !over_hint && !over_dock && sim.in_bounds(world.width, world.height, tp.x, tp.y)
+    let hover_active = !over_status && !over_dock && sim.in_bounds(world.width, world.height, tp.x, tp.y)
     let hover_ux = if hover_active { tp.x.to_u64() } else { 0u64 }
     let hover_uy = if hover_active { tp.y.to_u64() } else { 0u64 }
     ui.hover_active = hover_active
@@ -687,8 +914,8 @@ pub fn step_ui_interaction(
 
     // A held button alone can start a stroke. After Tab or crossing the hint,
     // keep the camera and tools live but require a release before editing.
-    if ui.wait_for_release || over_hint {
-        ui.wait_for_release = inp.mouse_left_down != 0 || inp.mouse_right_down != 0
+    if ui.wait_for_release || over_status {
+        ui.wait_for_release = left_down || inp.mouse_right_down != 0
         ui.drag_has_prev = false
         ui.drag_tiles.clear()
         ui.remove_origin = .None
@@ -707,7 +934,7 @@ pub fn step_ui_interaction(
     // Build & Remove interaction (with smart auto-turning belt drag-routing!)
     if hover_active {
         if ui.tool is .RollerTrough {
-            if inp.mouse_left_pressed != 0 || inp.mouse_left_down != 0 {
+            if left_pressed || left_down {
                 if !ui.drag_has_prev {
                     ui.drag_tiles.clear()
                     ui.drag_tiles.push(tp)
@@ -734,8 +961,8 @@ pub fn step_ui_interaction(
                 ui.drag_prev_y = tp.y
             }
         } else {
-            let drag_wall = (ui.tool is .Wall) && inp.mouse_left_down != 0
-            if inp.mouse_left_pressed != 0 || drag_wall {
+            let drag_wall = (ui.tool is .Wall) && left_down
+            if left_pressed || drag_wall {
                 let cur = world.cell(hover_ux, hover_uy)
                 let already_same = cur.build == ui.tool && cur.dir == ui.place_dir
                 if !already_same && world.place(hover_ux, hover_uy, ui.tool, ui.place_dir) {
@@ -1098,6 +1325,61 @@ priv fn draw_plateau_grid(w: sim.World, stamp: sim.PlateauStamp) needs { GpuHost
     }
 }
 
+// A grid line only needs to split where the ledge changes its elevation.
+// Keep long flat runs together even at minimum zoom on a large display.
+priv fn draw_grid_line(w: sim.World, fixed: u64, start: u64, end: u64, along_x: bool, width: f32) needs { GpuHost } {
+    let a = fixed.to_f32()
+    let b = start.to_f32()
+    let flat = for stamp in w.plateaus {
+        let origin = if along_x { stamp.y } else { stamp.x }
+        let length = if along_x { stamp.height } else { stamp.width }
+        if fixed > origin - stamp.border && fixed < origin + length + stamp.border {
+            break false
+        }
+    } else { true }
+    if flat {
+        let p = if along_x { tile_to_world(b, a) } else { tile_to_world(a, b) }
+        let q = if along_x { tile_to_world(end.to_f32(), a) } else { tile_to_world(a, end.to_f32()) }
+        draw_world_line(p, q, width, 0.79, 0.94, 1.0, 0.32)
+        return
+    }
+    let p = if along_x { surface_to_world(w, b, a) } else { surface_to_world(w, a, b) }
+    for i in (start + 1u64)..=end {
+        let v = i.to_f32()
+        let q = if along_x { surface_to_world(w, v, a) } else { surface_to_world(w, a, v) }
+        if q.y != p.y + (v - b) * HALF_H {
+            if v > b + 1.0 {
+                let edge = if along_x { surface_to_world(w, v - 1.0, a) } else { surface_to_world(w, a, v - 1.0) }
+                draw_world_line(p, edge, width, 0.79, 0.94, 1.0, 0.32)
+                p = edge
+            }
+        } else if i < end { continue }
+        draw_world_line(p, q, width, 0.79, 0.94, 1.0, 0.32)
+        p = q
+        b = v
+    }
+}
+
+priv fn draw_global_grid(w: sim.World, zoom: f32, bounds: TileBounds) needs { GpuHost } {
+    let width = 1.15 / zoom
+    for y in bounds.y0..=bounds.y1 {
+        draw_grid_line(w, y, bounds.x0, bounds.x1, true, width)
+    }
+    for x in bounds.x0..=bounds.x1 {
+        draw_grid_line(w, x, bounds.y0, bounds.y1, false, width)
+    }
+
+    let .Some(settings) = w.settings else { return }
+    let .Some(site) = w.core_site else { return }
+    let size = settings.start_size().to_f32()
+    let x = site.x.to_f32() + 0.5 - size * 0.5
+    let y = site.y.to_f32() + 0.5 - size * 0.5
+    for side in [0.0f32, size] {
+        draw_world_line(tile_to_world(x, y + side), tile_to_world(x + size, y + side), 2.4 / zoom, 1.0, 0.78, 0.27, 0.94)
+        draw_world_line(tile_to_world(x + side, y), tile_to_world(x + side, y + size), 2.4 / zoom, 1.0, 0.78, 0.27, 0.94)
+    }
+}
+
 priv fn draw_surface_grid(w: sim.World, hv: WorldHover) needs { GpuHost } {
     if !hv.active || hv.gx >= w.width || hv.gy >= w.height { return }
     let hc = w.cell(hv.gx, hv.gy)
@@ -1127,10 +1409,30 @@ priv fn draw_surface_grid(w: sim.World, hv: WorldHover) needs { GpuHost } {
         }
     }
 
-    if !(hc.build is .Empty) {
+    if !(hc.build is .Empty) && !w.is_core_pad(hv.gx, hv.gy) {
         let hp = surface_to_world(w, hv.gx.to_f32() + 0.5, hv.gy.to_f32() + 0.5)
         let sc: f32 = if hc.build is .Core { 2.7 } else if hc.build is .Smelter || hc.build is .Miner { 2.05 } else { 1.08 }
         draw_world_sprite(TEX_ISO_DIAMOND, BLEND_ALPHA, hp.x, hp.y, 112.0 * sc, 60.0 * sc, 0, 0.98, 0.74, 0.24, 0.72)
+    }
+}
+
+// Keep the pad on the ground until the pointer reaches it or an adjacent
+// tile. Then reveal all four edges, even those hidden by buildings.
+priv fn draw_core_pad(w: sim.World, hv: WorldHover, above_buildings: bool) needs { GpuHost } {
+    let .Some(site) = w.core_site else { return }
+    let nearby = hv.active && hv.gx + 2u64 >= site.x && hv.gx <= site.x + 2u64 &&
+                 hv.gy + 2u64 >= site.y && hv.gy <= site.y + 2u64
+    if nearby != above_buildings { return }
+    let x = site.x.to_f32() - 1.0
+    let y = site.y.to_f32() - 1.0
+    let blocked = nearby && w.is_core_pad(hv.gx, hv.gy)
+    let r: f32 = if blocked { 1.0 } else { 0.44 }
+    let g: f32 = if blocked { 0.36 } else { 0.94 }
+    let b: f32 = if blocked { 0.20 } else { 1.0 }
+    for side in [0.0f32, 3.0] {
+        let a: f32 = if blocked { 1.0 } else if side == 0.0 { 0.50 } else { 0.80 }
+        draw_world_line(tile_to_world(x, y + side), tile_to_world(x + 3.0, y + side), 2.5, r, g, b, a)
+        draw_world_line(tile_to_world(x + side, y), tile_to_world(x + side, y + 3.0), 2.5, r, g, b, a)
     }
 }
 
@@ -1176,11 +1478,234 @@ priv fn draw_cargo(w: sim.World, x: u64, y: u64, c: sim.Cell) needs { GpuHost } 
     }
 }
 
+// Keep the procedural floor attached to the map through every pan and zoom.
+// Both hashes are zero for the reference seed. UVs are in world units.
+priv fn alpine_offset(seed: u64) -> Vec2 {
+    Vec2 { x: 2048.0 * hash_unit(seed, 0u64, 0u64), y: 2048.0 * hash_unit(0u64, seed, 0u64) }
+}
+
+priv fn draw_ground(w: sim.World, seed: u64, cam: Camera25D, vw: f32, vh: f32) needs { GpuHost } {
+    // A single world-anchored quad follows the viewport, including the
+    // unplayable scenery beyond each map corner and wide desktop windows.
+    let width = vw / cam.zoom + 4.0
+    let height = vh / cam.zoom + 4.0
+    let x = cam.x - width * 0.5 + 3350.0
+    let y = cam.y - height * 0.5 + 1400.0
+    if w.core_site.is_some() {
+        let uv = alpine_offset(seed)
+        let origin = tile_to_world(sim.START_X.to_f32(), sim.START_Y.to_f32())
+        let u = uv.x + x - origin.x
+        let v = uv.y + y - origin.y
+        GpuHost.draw_world_quad(
+            TEX_ALPINE_GROUND, BLEND_ALPHA,
+            cam.x, cam.y, width, height,
+            u, v, u + width, v + height,
+            0.0, 0, 1.0, 1.0, 1.0, 1.0,
+        )
+        return
+    }
+
+    // The prebuilt quarry has its own illustration with a tiled apron.
+    let du = 14.8 / 7600.0
+    let dv = 10.125 / 5200.0
+    GpuHost.draw_world_quad(
+        TEX_GROUND_TILE, BLEND_ALPHA,
+        cam.x, cam.y, width, height,
+        x * du, y * dv, (x + width) * du, (y + height) * dv,
+        0.0, 0, 1.0, 1.0, 1.0, 1.0,
+    )
+    let bg_cx = TERRAIN_X0 + TERRAIN_W * 0.5
+    let bg_cy = TERRAIN_Y0 + TERRAIN_H * 0.5
+    draw_world_sprite(TEX_TERRAIN, BLEND_ALPHA, bg_cx, bg_cy, TERRAIN_W, TERRAIN_H, 0, 1.0, 1.0, 1.0, 1.0)
+}
+
+// The atlas contains four padded square cutouts. The upper pair have their
+// seams close to the middle, while the lower pair are anchored at the roots.
+priv fn draw_alpine_detail(
+    p: Vec2, u: f32, v: f32, anchor_y: f32, width: f32, height: f32,
+    angle: f32, flip: i32, light: f32, opacity: f32,
+) needs { GpuHost } {
+    draw_tinted_detail(p, u, v, anchor_y, width, height, angle, flip, light, light, light, opacity)
+}
+
+priv fn draw_tinted_detail(
+    p: Vec2, u: f32, v: f32, anchor_y: f32, width: f32, height: f32,
+    angle: f32, flip: i32, r: f32, g: f32, b: f32, opacity: f32,
+) needs { GpuHost } {
+    GpuHost.draw_world_quad(
+        TEX_ALPINE_DETAILS, BLEND_ALPHA,
+        p.x, p.y - (anchor_y - 0.5) * height, width, height,
+        u, v, u + 0.5, v + 0.5, angle, flip,
+        r, g, b, opacity,
+    )
+}
+
+// The pale facets of the iron cutout take both warm copper and cool crystal
+// tints. Coal has a separate, darker silhouette in the right-hand quadrant.
+@derive(Copy)
+priv struct Mineral {
+    u: f32 = 0.0,
+    r: f32 = 1.0,
+    g: f32 = 1.0,
+    b: f32 = 1.0,
+}
+
+priv fn mineral(terrain: sim.TileKind) -> Option<Mineral> {
+    match terrain {
+        .IronOre => .Some(Mineral {}),
+        .CoalOre => .Some(Mineral { u: 0.5 }),
+        .CopperOre => .Some(Mineral { g: 0.71, b: 0.49 }),
+        .CrystalOre => .Some(Mineral { r: 0.53, g: 0.93 }),
+        _ => .None,
+    }
+}
+
+priv fn draw_deposit(center: Vec2, ore: Mineral, large: bool, salt: u64) needs { GpuHost } {
+    let size = hash_unit(4u64, 0u64, salt)
+    let width = if large { 156.0 + 56.0 * size } else { 63.0 + 48.0 * size }
+    let p = Vec2 {
+        x: center.x + 21.0 * (hash_unit(5u64, 0u64, salt) - 0.5),
+        y: center.y + 12.0 * (hash_unit(6u64, 0u64, salt) - 0.5),
+    }
+    let height = width * (0.84 + 0.23 * hash_unit(1u64, 0u64, salt))
+    let flip = (salt & 1u64).to_i32()
+    let angle = (hash_unit(2u64, 0u64, salt) - 0.5) * 0.39
+    let light = 0.83 + 0.17 * hash_unit(3u64, 0u64, salt)
+    draw_world_sprite(TEX_SHADOW, BLEND_ALPHA, p.x + 3.0, p.y + 3.0, width * 1.25, height * 0.63, 0, 1.0, 1.0, 1.0, 0.44)
+    // Let more of the rock's natural colour show through the thinner perimeter.
+    let fade = if large { 0.0 } else { 0.38 }
+    let r = light * (ore.r + (1.0 - ore.r) * fade)
+    let g = light * (ore.g + (1.0 - ore.g) * fade)
+    let b = light * (ore.b + (1.0 - ore.b) * fade)
+    draw_tinted_detail(p, ore.u, 0.0, 0.53, width, height, angle, flip, r, g, b, 0.98)
+}
+
+// A broad seam may cover the meeting point of four matching ore cells.
+// The smaller outcrops still mark every individual miner site at the edge.
+priv fn shared_deposit(w: sim.World, x: u64, y: u64) -> Option<Mineral> {
+    let ore = w.cell(x, y).terrain
+    let style = mineral(ore)
+    if style.is_none() || x + 1u64 >= w.width || y + 1u64 >= w.height ||
+       w.cell(x + 1u64, y).terrain != ore || w.cell(x, y + 1u64).terrain != ore ||
+       w.cell(x + 1u64, y + 1u64).terrain != ore { return .None }
+    style
+}
+
+priv fn cliff_or_margin(w: sim.World, x: i64, y: i64) -> bool {
+    !sim.in_bounds(w.width, w.height, x, y) || w.cell(x.to_u64(), y.to_u64()).terrain is .Cliff
+}
+
+@derive(Copy)
+priv struct AlpineRoot {
+    p: Vec2,
+    corner: bool = false,
+}
+
+// Within the map, foliage is rooted only in unbuildable rock.
+priv fn alpine_root(w: sim.World, x: i64, y: i64, salt: u64) -> Option<AlpineRoot> {
+    let tx = x.to_f32() + 0.21 + 0.56 * hash_unit(1u64, 0u64, salt)
+    let ty = y.to_f32() + 0.21 + 0.56 * hash_unit(2u64, 0u64, salt)
+    if !sim.in_bounds(w.width, w.height, x, y) {
+        // The river continues from its nearest end beyond the map boundary.
+        if x >= 0 && x < w.width.to_i64() {
+            let row = if y < 0 { 0u64 } else { w.height - 1u64 }
+            let t = w.cell(x.to_u64(), row).terrain
+            if t is .River || t is .Ford { return .None }
+        }
+        return .Some(AlpineRoot { p: tile_to_world(tx, ty) })
+    }
+    let gx = x.to_u64()
+    let gy = y.to_u64()
+    if !(w.cell(gx, gy).terrain is .Cliff) { return .None }
+    let east = gx + 1u64 < w.width && w.cell(gx + 1u64, gy).terrain is .Ground
+    let south = gy + 1u64 < w.height && w.cell(gx, gy + 1u64).terrain is .Ground
+    if !east && !south {
+        // Sparse stands on broad shelves break up long expanses of rock.
+        // Leave the sloped rim of a playable plateau clear.
+        if surface_lift(w, tx, ty, false) > 0.0 || !cliff_or_margin(w, x - 1, y - 1) ||
+           hash_unit(gx, gy, salt ^ 23u64) > 0.33 { return .None }
+        return .Some(AlpineRoot { p: tile_to_world(tx, ty) })
+    }
+    // The lifted ledge has a deeper front slope than the flat rock mesh.
+    let foot = if surface_lift(w, tx, ty, false) > 0.0 { 0.86 } else { 0.53 }
+    if east { tx = x.to_f32() + foot }
+    if south { ty = y.to_f32() + foot }
+    .Some(AlpineRoot { p: surface_to_world(w, tx, ty), corner: east && south })
+}
+
+priv fn draw_alpine_scenery(w: sim.World, seed: u64, cam: Camera25D, vw: f32, vh: f32) needs { GpuHost } {
+    // At fixed depth, tile centres are spaced two half-widths apart.
+    // Continue the groves outside the map without a straight cutoff.
+    let back = screen_to_world(0.0, 0.0, cam, vw, vh)
+    let front = screen_to_world(vw, vh, cam, vw, vh)
+    let first = floor_i64(back.y / HALF_H) - 4
+    let last = floor_i64(front.y / HALF_H) + 6
+    for depth in first..=last {
+        let start = floor_i64((depth.to_f32() + back.x / HALF_W) * 0.5) - 1
+        let end = floor_i64((depth.to_f32() + front.x / HALF_W) * 0.5) + 1
+        for x in start..=end {
+            let y = depth - x
+            if !cliff_or_margin(w, x, y) { continue }
+            let i = (x + 32768).to_u64()
+            let j = (y + 32768).to_u64()
+            let salt = tile_hash(i, j, seed)
+            let grove = hash_unit(i / 3u64, j / 3u64, seed)
+            let outside = !sim.in_bounds(w.width, w.height, x, y)
+            let density = if outside { 0.025 + 0.29 * grove * grove } else { 0.10 + 0.64 * grove * grove }
+            if outside && hash_unit(i, j, salt) > density { continue }
+            let .Some(site) = alpine_root(w, x, y, salt) else { continue }
+            if !site.corner && hash_unit(i, j, salt) > density { continue }
+            let root = site.p
+            // Keep the summit visible above the rim. Tall pines need at
+            // least two clear tiles in the projected direction of the crown.
+            let high = cliff_or_margin(w, x - 1, y - 1) && cliff_or_margin(w, x - 2, y - 2)
+            let pine = (site.corner || high) && hash_unit(i, j, salt ^ 4u64) < 0.76
+            let size = hash_unit(i, j, salt ^ 5u64)
+            let span = if pine && high { 85.0 + 67.0 * size } else if pine { 68.0 + 29.0 * size } else { 54.0 + 39.0 * size }
+            let light = 0.78 + 0.22 * hash_unit(i, j, salt ^ 6u64)
+            let flip = (salt & 1u64).to_i32()
+            draw_world_sprite(TEX_SHADOW, BLEND_ALPHA, root.x + span * 0.08, root.y + span * 0.04,
+                              span * 1.22, span * 0.47, 0, 1.0, 1.0, 1.0, 0.69)
+            if pine {
+                draw_alpine_detail(root, 0.0, 0.5, 0.79, span * 0.84, span, 0.0, flip, light, 1.0)
+            } else {
+                draw_alpine_detail(root, 0.5, 0.5, 0.69, span, span, 0.0, flip, light, 1.0)
+            }
+        }
+    }
+}
+
+@derive(Copy)
+priv struct TileBounds {
+    x0: u64, y0: u64,
+    x1: u64, y1: u64,
+}
+
+// Inverting the four corners bounds the visible isometric diamond. Keep
+// enough overscan for chimney smoke, tall structures, and their shadows.
+priv fn visible_tiles(w: sim.World, cam: Camera25D, vw: f32, vh: f32) -> TileBounds {
+    let left = -256.0 * cam.zoom
+    let right = vw - left
+    let top = -160.0 * cam.zoom
+    let bottom = vh + 384.0 * cam.zoom
+    let back = screen_to_tile(left, top, cam, vw, vh)
+    let east = screen_to_tile(right, top, cam, vw, vh)
+    let front = screen_to_tile(right, bottom, cam, vw, vh)
+    let west = screen_to_tile(left, bottom, cam, vw, vh)
+    TileBounds {
+        x0: std.num.clamp(back.x, 0, w.width.to_i64()).to_u64(),
+        y0: std.num.clamp(east.y, 0, w.height.to_i64()).to_u64(),
+        x1: std.num.clamp(front.x + 1, 0, w.width.to_i64()).to_u64(),
+        y1: std.num.clamp(west.y + 1, 0, w.height.to_i64()).to_u64(),
+    }
+}
+
 pub fn submit_world_25d(
     w: sim.World,
     time_sec: f32,
     hv: WorldHover,
-    painted_channel: [u64],
+    ui: UiState,
+    vw: f32, vh: f32,
 ) needs { GpuHost } {
     let hover_active = hv.active
     let hover_gx = hv.gx
@@ -1188,18 +1713,10 @@ pub fn submit_world_25d(
     let tool = hv.tool
     let place_dir = hv.dir
     let show_ghost = hv.show_ghost
-    // 1. Draw tiled ground beneath the feathered plateau and river gorge.
-    GpuHost.draw_world_quad(
-        TEX_GROUND_TILE, BLEND_ALPHA,
-        450.0, 1200.0, 7600.0, 5200.0,
-        0.0, 0.0, 14.8, 10.125,
-        0.0, 0,
-        1.0, 1.0, 1.0, 1.0,
-    )
-
-    let bg_cx = TERRAIN_X0 + TERRAIN_W * 0.5
-    let bg_cy = TERRAIN_Y0 + TERRAIN_H * 0.5
-    draw_world_sprite(TEX_TERRAIN, BLEND_ALPHA, bg_cx, bg_cy, TERRAIN_W, TERRAIN_H, 0, 1.0, 1.0, 1.0, 1.0)
+    // 1. Draw ground beneath the feathered plateau and river gorge.
+    let seed = if w.settings is .Some(settings) { settings.seed } else { 0u64 }
+    draw_ground(w, seed, ui.cam, vw, vh)
+    let bounds = visible_tiles(w, ui.cam, vw, vh)
 
     // Send only terrain, keeping bridges, belts and their shadows above the water.
     // The byte values correspond to the river mask in gpu25d.h.
@@ -1213,21 +1730,35 @@ pub fn submit_world_25d(
             _ => 0u8,
         })
     }
-    for i in painted_channel {
+    for i in ui.painted_channel {
         if w.cells[i].terrain is .Ground { terrain[i] = 5u8 }
     }
     GpuHost.draw_river(terrain, w.width.to_i32(), w.height.to_i32(), HALF_W, HALF_H)
+    if w.core_site.is_some() {
+        // The lifted stamp already paints its own rim. Exclude its whole
+        // footprint from the flat cliffs after the river has used the mask.
+        for stamp in w.plateaus {
+            for y in (stamp.y - stamp.border)..(stamp.y + stamp.height + stamp.border) {
+                for x in (stamp.x - stamp.border)..(stamp.x + stamp.width + stamp.border) {
+                    terrain[sim.cell_idx(w.width, x, y)] = 4u8
+                }
+            }
+        }
+        GpuHost.draw_rock_faces(terrain, w.width.to_i32(), w.height.to_i32(), HALF_W, HALF_H)
+    }
 
     // 2. Subtle Mineral Ore Patch Decals on resource tiles (so Miner placement spots read naturally!)
-    for y in 0..w.height {
-        for x in 0..w.width {
-            let c = w.cell(x, y)
-            let is_ore = c.terrain is .IronOre || c.terrain is .CoalOre ||
-                         c.terrain is .CopperOre || c.terrain is .CrystalOre
-            if is_ore {
+    for y in bounds.y0..bounds.y1 {
+        for x in bounds.x0..bounds.x1 {
+            let terrain_kind = w.cells[sim.cell_idx(w.width, x, y)].terrain
+            if mineral(terrain_kind) is .Some(ore) {
                 let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
+                if w.core_site.is_some() {
+                    draw_deposit(p, ore, false, tile_hash(x, y, seed))
+                    continue
+                }
                 let flip = if (tile_hash(x, y, 7u64) & 1u64) == 1u64 { 1 } else { 0 }
-                match c.terrain {
+                match terrain_kind {
                     .IronOre => {
                         draw_world_sprite(TEX_ORE_VEIN, BLEND_ALPHA, p.x, p.y, 118.0, 64.0, flip, 0.56, 0.62, 0.70, 0.78)
                     }
@@ -1247,18 +1778,32 @@ pub fn submit_world_25d(
         }
     }
 
+    if w.core_site.is_some() {
+        for y in bounds.y0..bounds.y1 {
+            for x in bounds.x0..bounds.x1 {
+                if w.cells[sim.cell_idx(w.width, x, y)].terrain is .Ground { continue }
+                let .Some(ore) = shared_deposit(w, x, y) else { continue }
+                let p = tile_to_world(x.to_f32() + 1.0, y.to_f32() + 1.0)
+                draw_deposit(p, ore, true, tile_hash(x, y, seed ^ 7u64))
+            }
+        }
+    }
+
     // 3. The rock, placement grid, shadows and belts all share one projection.
     for stamp in w.plateaus {
         let origin = tile_to_world(stamp.x.to_f32(), stamp.y.to_f32())
         GpuHost.draw_cliff_terrain(origin.x, origin.y, stamp.width.to_i32(), stamp.height.to_i32(), stamp.border.to_i32(), PLATEAU_LIFT)
     }
+    if w.core_site.is_some() { draw_alpine_scenery(w, seed, ui.cam, vw, vh) }
+    if ui.settings_panel.view.global_grid { draw_global_grid(w, ui.cam.zoom, bounds) }
     draw_surface_grid(w, hv)
 
     // 4. Two-Layer Grounding Contact AO & Directional Cast Shadows under all buildings/belts
-    for y in 0..w.height {
-        for x in 0..w.width {
-            let c = w.cell(x, y)
-            if c.build is .Empty { continue }
+    for y in bounds.y0..bounds.y1 {
+        for x in bounds.x0..bounds.x1 {
+            let i = sim.cell_idx(w.width, x, y)
+            if w.cells[i].build is .Empty { continue }
+            let c = w.cells[i]
             let p = surface_to_world(w, x.to_f32() + 0.5, y.to_f32() + 0.5)
             match c.build {
                 .Core => {
@@ -1288,9 +1833,11 @@ pub fn submit_world_25d(
     }
 
     // 5. Warm Additive Ground Light Spill (Active Blast Smelter molten firebox spill & Central Core cyan glow!)
-    for y in 0..w.height {
-        for x in 0..w.width {
-            let c = w.cell(x, y)
+    for y in bounds.y0..bounds.y1 {
+        for x in bounds.x0..bounds.x1 {
+            let i = sim.cell_idx(w.width, x, y)
+            if w.cells[i].build is .Empty { continue }
+            let c = w.cells[i]
             let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
             if c.build is .Smelter {
                 let active = (c.out_item is .None) && c.in_count > 0u64
@@ -1310,68 +1857,63 @@ pub fn submit_world_25d(
         }
     }
 
+    draw_core_pad(w, hv, false)
+
     // 6. Back-to-Front Painter's Order (depth = tx + ty):
     //    Pass A draws Belts/Splitters at `depth`;
     //    Pass B draws Items at `depth - 1` (strictly ON TOP of Belt(d-1), Belt(d) AND Belt(d+1) in all 4 dirs,
     //    while still naturally occluded behind tall Buildings at `d+1` drawn in Pass C!);
     //    Pass C draws Monumental Hero Buildings & Bastion Walls at `depth` + local additive glows.
-    let max_depth = w.width + w.height - 1u64
-    for depth in 0..(max_depth + 1u64) {
-        // Pass A: Belts, Bridges, Corners & Splitters at `depth`
-        if depth < max_depth {
-            let x_start: u64 = if depth >= w.height { depth - w.height + 1u64 } else { 0u64 }
-            let x_end: u64 = if depth < w.width { depth + 1u64 } else { w.width }
-            for x in x_start..x_end {
-                let y = depth - x
-                let c = w.cell(x, y)
-                draw_transport(w, x, y, c)
-            }
+    let min_depth = bounds.x0 + bounds.y0
+    let max_depth = bounds.x1 + bounds.y1
+    let previous: Vec<u64> = []
+    let current: Vec<u64> = []
+    for depth in min_depth..max_depth {
+        // Only occupied tiles participate in the three drawing passes.
+        // The extra empty depth flushes the last row's cargo.
+        let x_start = if depth >= bounds.y1 { std.num.max(bounds.x0, depth - bounds.y1 + 1u64) } else { bounds.x0 }
+        let x_end = std.num.min(depth - bounds.y0 + 1u64, bounds.x1)
+        current.clear()
+        for x in x_start..x_end {
+            let y = depth - x
+            let i = sim.cell_idx(w.width, x, y)
+            if w.cells[i].build is .Empty { continue }
+            current.push(x)
+            draw_transport(w, x, y, w.cells[i])
         }
-
-        // Pass B: Moving & Backed-Up Belt Items at `item_depth = depth - 1`
-        if depth >= 1u64 {
-            let item_depth = depth - 1u64
-            let ix_start: u64 = if item_depth >= w.height { item_depth - w.height + 1u64 } else { 0u64 }
-            let ix_end: u64 = if item_depth < w.width { item_depth + 1u64 } else { w.width }
-            for x in ix_start..ix_end {
-                let y = item_depth - x
-                let c = w.cell(x, y)
-                draw_cargo(w, x, y, c)
-            }
+        for x in previous {
+            let y = depth - 1u64 - x
+            draw_cargo(w, x, y, w.cell(x, y))
         }
-
-        // Pass C: Monumental Hero Buildings & Bastion Walls at `depth`
-        if depth < max_depth {
-            let x_start: u64 = if depth >= w.height { depth - w.height + 1u64 } else { 0u64 }
-            let x_end: u64 = if depth < w.width { depth + 1u64 } else { w.width }
-            for x in x_start..x_end {
-                let y = depth - x
-                let c = w.cell(x, y)
-                if c.build is .Core || c.build is .Smelter || c.build is .Miner || c.build is .Wall {
-                    let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
-                    draw_building_sprite(c.build, c.dir, false, false, p.x, p.y, 1.0, 1.0, 1.0, 1.0)
-
-                    // Local additive glow accents directly over firebox grate & Core reactor!
-                    if c.build is .Smelter {
-                        let active = (c.out_item is .None) && c.in_count > 0u64
-                        if active {
-                            let flick = 0.85 + 0.15 * std.f32.sin(time_sec * 7.8 + x.to_f32() * 2.3)
-                            let fx_sign: f32 = if dir_flip_x(c.dir) == 0 { -1.0 } else { 1.0 }
-                            draw_world_sprite(TEX_GLOW, BLEND_ADDITIVE, p.x + fx_sign * 52.0, p.y - 24.0, 106.0, 96.0, 0, 1.0, 0.48, 0.10, 0.52 * flick)
-                        }
-                    } else if c.build is .Core {
-                        let pulse = 0.84 + 0.16 * std.f32.sin(time_sec * 2.8)
-                        draw_world_sprite(TEX_GLOW, BLEND_ADDITIVE, p.x, p.y - 88.0, 156.0, 148.0, 0, 0.22, 0.88, 1.0, 0.48 * pulse)
+        for x in current {
+            let y = depth - x
+            let c = w.cell(x, y)
+            if c.build is .Core || c.build is .Smelter || c.build is .Miner || c.build is .Wall {
+                let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
+                draw_building_sprite(c.build, c.dir, false, false, p.x, p.y, 1.0, 1.0, 1.0, 1.0)
+                // Local additive glow accents directly over firebox grate & Core reactor!
+                if c.build is .Smelter {
+                    let active = (c.out_item is .None) && c.in_count > 0u64
+                    if active {
+                        let flick = 0.85 + 0.15 * std.f32.sin(time_sec * 7.8 + x.to_f32() * 2.3)
+                        let fx_sign: f32 = if dir_flip_x(c.dir) == 0 { -1.0 } else { 1.0 }
+                        draw_world_sprite(TEX_GLOW, BLEND_ADDITIVE, p.x + fx_sign * 52.0, p.y - 24.0, 106.0, 96.0, 0, 1.0, 0.48, 0.10, 0.52 * flick)
                     }
+                } else if c.build is .Core {
+                    let pulse = 0.84 + 0.16 * std.f32.sin(time_sec * 2.8)
+                    draw_world_sprite(TEX_GLOW, BLEND_ADDITIVE, p.x, p.y - 88.0, 156.0, 148.0, 0, 0.22, 0.88, 1.0, 0.48 * pulse)
                 }
             }
         }
+        std.mem.swap(mut previous, mut current)
     }
 
     // 7. Gentle Wispy Smoke Plumes from Blast Smelter Twin Smokestacks & Subtle Crusher Dust from Miner Hopper
-    for y in 0..w.height {
-        for x in 0..w.width {
-            let c = w.cell(x, y)
+    for y in bounds.y0..bounds.y1 {
+        for x in bounds.x0..bounds.x1 {
+            let i = sim.cell_idx(w.width, x, y)
+            if w.cells[i].build is .Empty { continue }
+            let c = w.cells[i]
             let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
             if c.build is .Smelter {
                 let active = (c.out_item is .None) && c.in_count > 0u64
@@ -1392,10 +1934,16 @@ pub fn submit_world_25d(
     for stamp in w.plateaus {
         if show_plateau_grid(hv, stamp) { draw_plateau_grid(w, stamp) }
     }
+    draw_core_pad(w, hv, true)
+    let gap_x = sim.START_X + 27u64
+    let gap_y = sim.START_Y + 15u64
+    if core_comparison(w, ui.comparison_seed) && w.cell(gap_x, gap_y).build is .Empty {
+        draw_tile_frame(tile_to_world(gap_x.to_f32() + 0.5, gap_y.to_f32() + 0.5), 1.0, 0.80, 0.22, 1.0)
+    }
 
     // 8. Real Translucent Sprite Placement Ghost + Glowing I/O Chevrons (empty/buildable hover)
     if hover_active && hover_gx < w.width && hover_gy < w.height {
-        let hc = w.cell(hover_gx, hover_gy)
+        let hc = w.building_cell(hover_gx, hover_gy)
         let hp = surface_to_world(w, hover_gx.to_f32() + 0.5, hover_gy.to_f32() + 0.5)
         let inspecting = !(hc.build is .Empty)
 
@@ -1472,7 +2020,7 @@ pub fn submit_world_25d(
 pub struct HudState {
     pub vw: f32,
     pub vh: f32,
-    pub river_seed: Option<u64> = .None,
+    pub comparison_seed: Option<u64> = .None,
     pub cam: Camera25D,
     pub tool: sim.BuildKind,
     pub place_dir: sim.Dir,
@@ -1539,12 +2087,42 @@ priv fn compute_smelter_stats(w: sim.World) -> SmelterStats {
     SmelterStats { total: total, running: running, blocked: blocked }
 }
 
-priv fn power_sat_milli(w: sim.World) -> u64 {
-    if w.power_demand_mw == 0u64 || w.power_supply_mw >= w.power_demand_mw {
-        1000u64
-    } else {
-        (w.power_supply_mw * 1000u64) / w.power_demand_mw
+// Estimate the current production pace, rounding after summing running machines.
+// Even at less than one item per minute a machine can still make progress.
+priv fn estimated_rate(rated: u64, saturation: u64) -> str {
+    let scaled = rated * saturation
+    if scaled > 0u64 && scaled < sim.POWER_SCALE { return "<1/m" }
+    let rounded = (scaled + sim.POWER_SCALE / 2u64) / sim.POWER_SCALE
+    "${rounded}/m"
+}
+
+priv fn building_spec(w: sim.World, c: sim.Cell) -> str {
+    let b = w.balance
+    let belt = b.value(.BeltRate)
+    match c.build {
+        .Core => "+${b.value(.CorePower)} MW Supply · Central Item Sink",
+        .Miner => {
+            let rated = b.value(.MinerRate)
+            let sat = if c.out_item is .None { w.power_saturation() } else { 0u64 }
+            let rate = if sat == sim.POWER_SCALE { "${rated}/m Ore Out" } else { "${estimated_rate(rated, sat)} of ${rated}/m" }
+            "$rate · ${b.value(.MinerPower)} MW · Dir ${dir_short(c.dir)}"
+        }
+        .Smelter => {
+            let rated = b.value(.SmelterRate)
+            let sat = if c.out_item is .None && c.in_count > 0u64 { w.power_saturation() } else { 0u64 }
+            let rate = if sat == sim.POWER_SCALE { "${rated}/m Ore → ${rated}/m Plate" } else { "${estimated_rate(rated, sat)} of ${rated}/m" }
+            "$rate · ${b.value(.SmelterPower)} MW · Ore ${c.in_count}/${b.value(.SmelterBuffer)}"
+        }
+        .RollerTrough => if c.is_bridge { "${belt}/m max · Bridge · 0 MW" } else { "${belt}/m max · Auto-Bridge · 0 MW" },
+        .Splitter => "${belt}/m max · ${belt / 2u64}/m + ${belt / 2u64}/m balanced · 0 MW",
+        .Wall => "Ferro-Steel Choke Armor · 0 MW",
+        .Empty => "",
     }
+}
+
+priv fn cycle_percent(b: sim.Balance, c: sim.Cell) -> u64 {
+    let period = if c.build is .Miner { b.miner_period() } else { b.smelter_period() }
+    (c.work_ticks * 100u64) / (period * 1000u64)
 }
 
 /// Crisp 4-edge hairline border drawn AROUND `(x, y, w, h)` so it never fills behind
@@ -1699,17 +2277,18 @@ priv fn draw_dock_slot(
     submit_hud_text(lx, sy + 49.5, lbl_sz, lr, lg, lb, 0.98, name_lbl)
 }
 
-pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
+priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
     let vw = hs.vw
     let vh = hs.vh
     let power_ok = w.power_supply_mw >= w.power_demand_mw
-    let sat_milli = power_sat_milli(w)
+    let saturation = w.power_saturation()
 
     // 1. Top-Left GRID Power Card (translucent graphite glass + amber hairline; distinctive crimson on overload)
     let gx = HUD_LEFT
-    let gy: f32 = 16.0
-    let gw: f32 = 228.0
-    let gh: f32 = 66.0
+    let gy = PRODUCTION_TOP
+    let row_width = std.f32.min(PRODUCTION_W, vw - 2.0 * HUD_LEFT)
+    let gw = std.f32.min(228.0, (row_width - 10.0) * 0.53)
+    let gh = PRODUCTION_H
 
     let pr: f32 = if power_ok { 0.94 } else { 0.98 }
     let pg: f32 = if power_ok { 0.68 } else { 0.28 }
@@ -1739,10 +2318,11 @@ pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
     if power_ok {
         submit_hud_text(gx + 36.0, gy + 9.0, 10.5, 0.64, 0.70, 0.76, 0.92, "GRID")
     } else {
-        submit_hud_text(gx + 36.0, gy + 9.0, 10.5, 1.0, 0.54, 0.48, 1.0, "GRID OVERLOAD")
+        submit_hud_text(gx + 36.0, gy + 9.0, 10.5, 1.0, 0.54, 0.48, 1.0, if gw < 220.0 { "OVERLOAD" } else { "GRID OVERLOAD" })
     }
     let grid_val = "${w.power_demand_mw} / ${w.power_supply_mw} MW"
-    submit_hud_text(gx + 36.0, gy + 23.0, 19.0, 0.97, 0.98, 0.99, 1.0, grid_val)
+    let grid_size: f32 = if gw < 220.0 || w.power_demand_mw >= 1000u64 { 15.0 } else { 19.0 }
+    submit_hud_text(gx + 36.0, gy + 42.0 - grid_size, grid_size, 0.97, 0.98, 0.99, 1.0, grid_val)
 
     // Right status pill badge (% load, PAUSED, or MUTE)
     let pct_u64 = if w.power_supply_mw > 0u64 {
@@ -1794,10 +2374,13 @@ pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
 
     // 1b. Companion IRON PLATE Throughput Card (power-scaled rate vs total rated capacity & blocked state)
     let ix = gx + gw + 10.0
-    let iw: f32 = 214.0
+    let iw = row_width - gw - 10.0
     let sm = compute_smelter_stats(w)
-    let est_pm = (sm.running * 30u64 * sat_milli + 500u64) / 1000u64
-    let cap_pm = sm.total * 30u64
+    let rated = w.balance.value(.SmelterRate)
+    let running_pm = sm.running * rated
+    let cap_pm = sm.total * rated
+    let producing = running_pm > 0u64 && saturation > 0u64
+    let below_capacity = running_pm < cap_pm || (!power_ok && cap_pm > 0u64)
 
     if sm.blocked > 0u64 {
         draw_glass_panel_styled(
@@ -1822,45 +2405,48 @@ pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
         )
     }
 
-    submit_hud_text(ix + 12.0, gy + 9.0, 10.5, 0.64, 0.70, 0.76, 0.92, "IRON PLATE")
+    let heading = if !producing { "IRON PLATE" } else if iw < 190.0 { "PLATES · EST." } else { "IRON PLATE · EST." }
+    submit_hud_text(ix + 12.0, gy + 9.0, 10.5, 0.64, 0.70, 0.76, 0.92, heading)
     if sm.blocked > 0u64 {
-        let hdr_w = measure_hud_text("IRON PLATE", 10.5)
+        let hdr_w = measure_hud_text(heading, 10.5)
         draw_status_light(ix + 12.0 + hdr_w + 10.0, gy + 14.0, 0.98, 0.44, 0.22, 0.42)
         submit_hud_text(ix + 12.0 + hdr_w + 18.0, gy + 9.5, 9.5, 1.0, 0.56, 0.34, 0.98, "BLOCKED")
     }
 
-    let rate_str = if est_pm > 0u64 { "+${est_pm}/m" } else { "0/m" }
-    let rr: f32 = if sm.blocked > 0u64 && est_pm == 0u64 {
+    let estimate = estimated_rate(running_pm, saturation)
+    let rate_str = if producing && !estimate.starts_with("<") { "+$estimate" } else { move estimate }
+    let rr: f32 = if sm.blocked > 0u64 && !producing {
         1.0
-    } else if est_pm < cap_pm {
+    } else if below_capacity {
         0.98
-    } else if est_pm == 0u64 {
+    } else if !producing {
         0.74
     } else {
         0.97
     }
-    let rg: f32 = if sm.blocked > 0u64 && est_pm == 0u64 {
+    let rg: f32 = if sm.blocked > 0u64 && !producing {
         0.60
-    } else if est_pm < cap_pm {
+    } else if below_capacity {
         0.84
-    } else if est_pm == 0u64 {
+    } else if !producing {
         0.78
     } else {
         0.98
     }
-    let rb: f32 = if sm.blocked > 0u64 && est_pm == 0u64 {
+    let rb: f32 = if sm.blocked > 0u64 && !producing {
         0.40
-    } else if est_pm < cap_pm {
+    } else if below_capacity {
         0.56
-    } else if est_pm == 0u64 {
+    } else if !producing {
         0.84
     } else {
         0.99
     }
-    submit_hud_text(ix + 12.0, gy + 23.0, 19.0, rr, rg, rb, 1.0, rate_str)
+    let rate_size: f32 = if cap_pm >= 10000u64 || iw < 210.0 { 15.0 } else { 19.0 }
+    submit_hud_text(ix + 12.0, gy + 42.0 - rate_size, rate_size, rr, rg, rb, 1.0, rate_str)
 
-    if est_pm != cap_pm && cap_pm > 0u64 {
-        let rw = measure_hud_text(rate_str, 19.0)
+    if below_capacity {
+        let rw = measure_hud_text(rate_str, rate_size)
         let cap_str = "of ${cap_pm}/m"
         submit_hud_text(ix + 12.0 + rw + 6.0, gy + 30.0, 10.5, 0.62, 0.68, 0.74, 0.90, cap_str)
     }
@@ -1868,31 +2454,35 @@ pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
     if sm.blocked > 0u64 && sm.running == 0u64 {
         let sub_str = "${sm.blocked}× blocked · ${w.total_plates_smelted} made"
         submit_hud_text(ix + 12.0, gy + 48.0, 10.5, 1.0, 0.58, 0.36, 0.96, sub_str)
+    } else if sm.running > 0u64 && saturation == 0u64 {
+        submit_hud_text(ix + 12.0, gy + 48.0, 10.5, 1.0, 0.58, 0.36, 0.96, "No power · ${w.total_plates_smelted} made")
     } else if sm.blocked > 0u64 && sm.running > 0u64 {
         let sub_str = "${sm.running} run · ${sm.blocked} blocked"
         submit_hud_text(ix + 12.0, gy + 48.0, 10.5, 0.96, 0.74, 0.32, 0.96, sub_str)
-    } else if sm.running > 0u64 && sat_milli < 1000u64 {
+    } else if sm.running > 0u64 && !power_ok {
         let sub_str = "${sm.running}× slow · ${w.total_plates_smelted} made"
         submit_hud_text(ix + 12.0, gy + 48.0, 10.5, 0.96, 0.74, 0.32, 0.96, sub_str)
     } else if sm.running > 0u64 {
         let sub_str = "${sm.running}× online · ${w.total_plates_smelted} made"
         submit_hud_text(ix + 12.0, gy + 48.0, 10.5, 0.46, 0.84, 0.58, 0.94, sub_str)
     } else {
-        let sub_str = "${sm.total}× idle · ${w.total_plates_smelted} made"
+        let sub_str = if sm.total == 0u64 { "No smelters · ${w.total_plates_smelted} made" } else { "${sm.total}× idle · ${w.total_plates_smelted} made" }
         submit_hud_text(ix + 12.0, gy + 48.0, 10.5, 0.60, 0.66, 0.72, 0.90, sub_str)
     }
 
     // Crisp mini Iron Plate icon on right side of card
-    GpuHost.hud_sprite(TEX_ITEM_PLATE, BLEND_ALPHA, ix + iw - 42.0, gy + 16.0, 32.0, 32.0, 0.0, 0, 1.0, 1.0, 1.0, 1.0)
+    if iw >= 210.0 && cap_pm < 10000u64 {
+        GpuHost.hud_sprite(TEX_ITEM_PLATE, BLEND_ALPHA, ix + iw - 42.0, gy + 16.0, 32.0, 32.0, 0.0, 0, 1.0, 1.0, 1.0, 1.0)
+    }
 
     // 2. Top-Right On-Demand Hover Ratio Popup (compare-B left amber stripe + leader line!)
     if hs.hover_active && hs.hover_gx < w.width && hs.hover_gy < w.height {
-        let hc = w.cell(hs.hover_gx, hs.hover_gy)
+        let hc = w.building_cell(hs.hover_gx, hs.hover_gy)
         if !(hc.build is .Empty) {
             let pw: f32 = 356.0
             let ph: f32 = 94.0
             let px = vw - pw - 20.0
-            let py: f32 = 16.0
+            let py = if px < ix + iw + 10.0 { gy + gh + 10.0 } else { gy }
 
             let smelter_blocked = (hc.build is .Smelter) && !(hc.out_item is .None)
             let miner_blocked = (hc.build is .Miner) && !(hc.out_item is .None)
@@ -1961,31 +2551,7 @@ pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
                 .Empty => "",
             }
 
-            let eff_sm = (30u64 * sat_milli + 500u64) / 1000u64
-            let eff_mn = (60u64 * sat_milli + 500u64) / 1000u64
-            let spec = match hc.build {
-                .Core => "+24 MW Supply · Central Item Sink",
-                .Miner => if miner_blocked {
-                    "0/m of 60/m · 6 MW · Dir ${dir_short(hc.dir)}"
-                } else if !power_ok {
-                    "${eff_mn}/m of 60/m · 6 MW · Dir ${dir_short(hc.dir)}"
-                } else {
-                    "60/m Ore Out · 6 MW · Dir ${dir_short(hc.dir)}"
-                },
-                .Smelter => if smelter_blocked {
-                    "0/m of 30/m · 6 MW"
-                } else if smelter_running && !power_ok {
-                    "${eff_sm}/m of 30/m · 6 MW"
-                } else if !smelter_running {
-                    "0/m of 30/m · 6 MW"
-                } else {
-                    "30/m Ore → 30/m Plate · 6 MW"
-                },
-                .RollerTrough => "60/m Quarry Belt · Auto-Bridge · 0 MW",
-                .Splitter => "60/m → 30/m + 30/m Split · 0 MW",
-                .Wall => "Ferro-Steel Choke Armor · 0 MW",
-                .Empty => "",
-            }
+            let spec = building_spec(w, hc)
 
             submit_hud_text(px + 16.0, py + 12.0, 15.5, 0.96, 0.97, 0.99, 1.0, title)
 
@@ -1993,7 +2559,7 @@ pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
             let st_lbl = if st_mode == 3 {
                 "BLOCKED"
             } else if st_mode == 2 {
-                if hc.build is .Core { "OVERLOAD" } else { "LOW PWR" }
+                if hc.build is .Core { "OVERLOAD" } else if saturation == 0u64 { "NO PWR" } else { "LOW PWR" }
             } else if st_mode == 1 {
                 "ACTIVE"
             } else {
@@ -2032,9 +2598,8 @@ pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
                 submit_hud_text(px + pw - 14.0 - fw, py + 66.5, 11.5, 1.0, 0.58, 0.36, 1.0, "FULL")
             } else if hc.build is .Smelter || hc.build is .Miner {
                 let miner = hc.build is .Miner
-                let period = if miner { sim.MINER_PERIOD_TICKS } else { sim.SMELTER_PERIOD_TICKS }
                 let cycle = if miner { "CRUSHING CYCLE" } else { "SMELTING CYCLE" }
-                let pct = (hc.work_ticks * 100u64) / (period * 1000u64)
+                let pct = cycle_percent(w.balance, hc)
                 let label = "${pct}%"
                 let cw = measure_hud_text(label, 11.5)
                 let red: f32 = if miner { 0.30 } else { 0.93 }
@@ -2045,7 +2610,7 @@ pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
                 submit_hud_text(px + pw - 14.0 - cw, py + 66.5, 11.5, red, green, blue, 1.0, label)
             } else {
                 let status = match hc.build {
-                    .Core => "Grid Online · Mined ${w.total_ore_mined} Ore",
+                    .Core => if power_ok { "Grid Online · Mined ${w.total_ore_mined} Ore" } else { "Grid Overload · Mined ${w.total_ore_mined} Ore" },
                     .RollerTrough | .Splitter => match hc.item {
                         .IronOre => "Cargo: Iron Ore",
                         .IronPlate => "Cargo: Iron Plate",
@@ -2059,16 +2624,23 @@ pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
             }
         }
     }
+}
+
+pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
+    let vw = hs.vw
+    let vh = hs.vh
+    // Only the dedicated Core placement comparison omits production panels.
+    if !core_comparison(w, hs.comparison_seed) { draw_production_hud(w, hs) }
 
     // 3. Bottom-left build dock
     let dock = dock_layout(vw, vh)
-    if hs.river_seed is .Some(seed) {
-        let hint = river_hint(seed, vw, vh)
+    if hs.comparison_seed is .Some(seed) {
+        let hint = comparison_hint(seed, w.core_site.is_some(), hs.paused, vw, vh)
         let x = hint.x
         let y = hint.y
         let width = hint.width
         draw_glass_panel_styled(
-            x, y, width, RIVER_HINT_H,
+            x, y, width, COMPARISON_HINT_H,
             0.072, 0.084, 0.098, 0.86,
             0.58, 0.66, 0.74, 0.25,
             0.34, 0.84, 0.92, 2,

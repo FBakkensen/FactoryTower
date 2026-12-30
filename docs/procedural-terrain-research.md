@@ -2,7 +2,9 @@
 
 > **Goal:** Replace the single static `terrain_zone1.jpg` backdrop with true, deterministic, seed-driven **Alpine-Canyon (`2A + 2B`)** worlds in FactoryTower (`wgpu-native` + `SDL3` + pure Blood `sim/`) — matching or beating `terrain_zone1.jpg`'s painterly daylight quality while staying **100% strategically playable**, **exact 1:1 on our 90° grid**, and **100% custom agent-generated art** (zero stock packs).
 >
-> **Grounded in codebase:** Built directly around `sim/types.blood` (`MAP_W = 48`, `MAP_H = 32`, `TileKind`, `elevation: u8`), `sim/world.blood` (`build_zone1_terrain`), `app/engine.blood` (`HALF_W = 56.0`, `HALF_H = 30.0`, slope `30/56 = 0.5357`), and `app/gpu25d.c` (`WGSL_QUAD`, Vulkan `wgpu-native v29.0.1.1`, mipmapped `RGBA8UnormSrgb` textures, `repeat_mip_sampler`).
+> **Original research context.** This blueprint used `sim/types.blood` (`MAP_W = 48`, `MAP_H = 32`, `TileKind`, `elevation: u8`), `sim/world.blood` (`build_zone1_terrain`), `app/engine.blood` (`HALF_W = 56.0`, `HALF_H = 30.0`, slope `30/56 = 0.5357`), and `app/gpu25d.c` (`WGSL_QUAD`, Vulkan `wgpu-native v29.0.1.1`, mipmapped `RGBA8UnormSrgb` textures, `repeat_mip_sampler`).
+>
+> **Current build.** [Ordinary play and the Core diagnostic](STATUS.md#generated-core-sites) now use a [128×96 generator](../sim/terrain.blood) with variable 3×3 starter deposits. The demo and river diagnostics retain the 48×32 layout used in the examples below.
 
 ---
 
@@ -305,7 +307,7 @@ All assets follow our locked `2A + 2B` realistic near-future Alpine-Canyon art s
 
 ### 6.3 Recommended Rollout Steps
 
-1. **Step 1 (`sim/`):** Implement `sim/worldgen.blood` + `sim/worldgen_tests.blood` (deterministic seeded `48×32` Alpine-Canyon generator + BFS playability validator over `100` random seeds). Keep existing `14/14` factory simulation tests green.
+1. **Step 1 (`sim/`):** Implement `sim/worldgen.blood` + `sim/worldgen_tests.blood` (deterministic seeded `48×32` Alpine-Canyon generator + BFS playability validator over `100` random seeds). Keep the existing factory simulation tests passing.
 2. **Step 2 (Custom Assets — Narrow):** Generate the 4 seamless ground textures, `noise_macro.png`, `river_caustics.png`, and the `cliff_atlas.png` (15 Dual-Grid cases on `56:30` iso angle) in `2A + 2B` style.
 3. **Step 3 (`app/` Terrain & River Shader):** Add `terrain_splat_pipe` + `river_pipe` in `app/gpu25d.c` (renders ground plateau + animated turquoise river gorge & shallow Fords cleanly in 2 draw calls).
 4. **Step 4 (`app/` Dual-Grid Cliffs & Props):** Add Dual-Grid cliff autotiler + talus/scree decals + Poisson-disk pine/boulder scattering with auto-clear on build. Verify depth sorting behind/in front of buildings & bridges.
