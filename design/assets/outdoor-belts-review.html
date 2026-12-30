@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Outdoor Heavy-Mining Belt Options</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+    color: var(--foreground, #e5e7eb);
+    line-height: 1.35;
+  }
+  .wrap {
+    width: 100%;
+    max-width: 728px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 560px) {
+    .wrap { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--card, #181c22);
+    border: 1px solid var(--border, rgba(255,255,255,0.14));
+    border-radius: var(--radius, 10px);
+    padding: 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+  .title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #f9fafb;
+  }
+  .badge {
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    padding: 2px 6px;
+    border-radius: 4px;
+    white-space: nowrap;
+    background: rgba(245,158,11,0.2);
+    color: #fbbf24;
+  }
+  .imgbox {
+    width: 100%;
+    height: 310px;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #808080;
+  }
+  .imgbox img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .sub {
+    font-size: 11.5px;
+    color: var(--muted-foreground, #9ca3af);
+  }
+  .sub strong { color: var(--foreground, #f3f4f6); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="head">
+      <span class="title">Belt A · Quarry Steel-Apron</span>
+      <span class="badge">Open-Pit Mining</span>
+    </div>
+    <div class="imgbox"><img src="/home/fbakkensen/repos/FactoryTower/design/assets/belt-opt1-apron.jpg" alt="Quarry Steel-Apron Conveyor"></div>
+    <div class="sub"><strong>Heavy overlapping iron pans:</strong> concrete footing pads, ochre clamp stanchions, flared rusted spill-guards. Pure outdoor quarry muscle.</div>
+  </div>
+
+  <div class="card">
+    <div class="head">
+      <span class="title">Belt B · Outdoor Drag-Chain Trough</span>
+      <span class="badge">Heavy Foundry</span>
+    </div>
+    <div class="imgbox"><img src="/home/fbakkensen/repos/FactoryTower/design/assets/belt-opt3-drag-chain.jpg" alt="Outdoor Drag-Chain Quarry Trough"></div>
+    <div class="sub"><strong>Low-profile dual iron chains &amp; flight bars:</strong> bolted concrete sleepers, dark greased steel bed so silver plates &amp; glowing ore pop sharply on top.</div>
+  </div>
+</div>
+</body>
+</html>

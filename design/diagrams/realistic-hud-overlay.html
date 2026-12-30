@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Realistic 2.5D HUD Overlay Mockup</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+    color: var(--foreground, #e5e7eb);
+    line-height: 1.35;
+  }
+  .wrap {
+    width: 100%;
+    max-width: 728px;
+  }
+  .controls {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+  }
+  .seg {
+    display: inline-flex;
+    gap: 3px;
+    background: var(--card, #181c22);
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    border-radius: var(--radius, 8px);
+    padding: 3px;
+  }
+  .btn {
+    padding: 4px 9px;
+    font-size: 11.5px;
+    font-weight: 600;
+    font-family: inherit;
+    border: none;
+    border-radius: calc(var(--radius, 8px) - 3px);
+    background: transparent;
+    color: var(--muted-foreground, #9ca3af);
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+  }
+  .btn:hover { color: #f9fafb; }
+  .btn.active { background: #f59e0b; color: #111827; }
+  .btn.active-danger { background: #ef4444; color: #fff; }
+
+  /* 16:9 Game Frame */
+  .frame {
+    position: relative;
+    width: 100%;
+    height: 410px;
+    border-radius: var(--radius, 10px);
+    overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.18);
+    background: #11161b;
+    user-select: none;
+  }
+  .bg-img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    transition: filter 0.25s;
+  }
+  .bg-img.hidden { display: none; }
+  .bg-img.brownout { filter: brightness(0.76) saturate(0.82); }
+
+  /* Subtle top/bottom gradient scrims so crisp HUD stays effortless to read on bright daylight too */
+  .scrim-top {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 82px;
+    background: linear-gradient(180deg, rgba(10,14,18,0.58) 0%, rgba(10,14,18,0) 100%);
+    pointer-events: none;
+  }
+  .scrim-bot {
+    position: absolute;
+    bottom: 0; left: 0; right: 0;
+    height: 76px;
+    background: linear-gradient(0deg, rgba(10,14,18,0.68) 0%, rgba(10,14,18,0) 100%);
+    pointer-events: none;
+  }
+  .vignette {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    box-shadow: inset 0 0 48px rgba(239, 68, 68, 0.55);
+    opacity: 0;
+    transition: opacity 0.2s;
+  }
+  .vignette.on { opacity: 1; }
+
+  /* Subtle 2.5D Isometric Placement Ghost Overlay */
+  svg.iso-overlay {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  /* Crisp Minimal Industrial HUD */
+  .hud-panel {
+    background: rgba(13, 17, 23, 0.78);
+    border: 1px solid rgba(203, 213, 225, 0.22);
+    border-radius: 6px;
+    backdrop-filter: blur(6px);
+    box-shadow: 0 4px 14px rgba(0,0,0,0.45);
+  }
+  .tl {
+    position: absolute;
+    top: 10px; left: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .pwr-box {
+    padding: 6px 9px;
+    width: 186px;
+  }
+  .row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .lbl {
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: #94a3b8;
+  }
+  .val {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .track {
+    width: 100%;
+    height: 5px;
+    background: rgba(30, 41, 59, 0.9);
+    border-radius: 3px;
+    overflow: hidden;
+    margin-top: 3px;
+  }
+  .fill { height: 100%; border-radius: 3px; transition: width 0.2s, background 0.2s; }
+  .res-box {
+    padding: 5px 9px;
+    display: flex;
+    gap: 10px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10.5px;
+    color: #f1f5f9;
+  }
+  .dot {
+    display: inline-block;
+    width: 6px; height: 6px;
+    border-radius: 1.5px;
+    margin-right: 4px;
+    vertical-align: middle;
+  }
+
+  /* Top Right: Wave + Expansion */
+  .tr {
+    position: absolute;
+    top: 10px; right: 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 5px;
+  }
+  .wave-box {
+    padding: 6px 10px;
+    text-align: right;
+  }
+  .wtag {
+    font-size: 9.5px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 1.5px 5px;
+    border-radius: 3px;
+  }
+  .wt-live { background: rgba(239,68,68,0.28); color: #fca5a5; }
+  .wt-calm { background: rgba(245,158,11,0.22); color: #fde68a; }
+  .wsub {
+    margin-top: 3px;
+    font-size: 10px;
+    color: #cbd5e1;
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+  }
+  .zone-chip {
+    padding: 3px 8px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    color: #7dd3fc;
+    border-color: rgba(56, 189, 248, 0.38);
+  }
+
+  /* Floating In-World Hover Ratio Tooltip (compact, anchored near machine) */
+  .hover-card {
+    position: absolute;
+    left: 222px;
+    top: 196px;
+    width: 196px;
+    padding: 7px 9px;
+    border-color: rgba(251, 191, 36, 0.55);
+  }
+  .hc-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+    font-weight: 700;
+    color: #fff;
+  }
+  .hc-ok {
+    font-size: 9px;
+    font-weight: 700;
+    padding: 1px 4px;
+    border-radius: 3px;
+    background: rgba(52,211,153,0.2);
+    color: #6ee7b7;
+  }
+  .hc-warn {
+    font-size: 9px;
+    font-weight: 700;
+    padding: 1px 4px;
+    border-radius: 3px;
+    background: rgba(239,68,68,0.26);
+    color: #fca5a5;
+  }
+  .hc-io {
+    margin-top: 4px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10px;
+    color: #fde68a;
+  }
+  .hc-sub {
+    margin-top: 2px;
+    font-size: 10px;
+    color: #cbd5e1;
+  }
+
+  /* Bottom Center Build Dock */
+  .dock {
+    position: absolute;
+    left: 50%;
+    bottom: 10px;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 4px;
+    padding: 4px 5px;
+    border-radius: 8px;
+  }
+  .slot {
+    width: 52px;
+    padding: 4px 2px;
+    border-radius: 4px;
+    border: 1px solid rgba(255,255,255,0.08);
+    background: rgba(23, 30, 40, 0.8);
+    color: #cbd5e1;
+    text-align: center;
+    cursor: pointer;
+    position: relative;
+    font-family: inherit;
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .slot:hover { border-color: rgba(251,191,36,0.55); color: #fff; }
+  .slot.sel {
+    border-color: #f59e0b;
+    background: rgba(245,158,11,0.24);
+    color: #fef3c7;
+  }
+  .sk {
+    position: absolute;
+    top: 1.5px; left: 3.5px;
+    font-size: 8px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    color: #94a3b8;
+  }
+  .si { display: block; font-size: 13px; line-height: 1.15; margin-top: 1px; }
+  .sn { display: block; font-size: 8.5px; font-weight: 600; margin-top: 1px; }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="controls">
+    <div class="seg">
+      <button class="btn active" id="b-2a" onclick="setBiome('2a')">2A · Alpine Pass</button>
+      <button class="btn" id="b-2b" onclick="setBiome('2b')">2B · Canyon Gorge</button>
+    </div>
+    <div class="seg">
+      <button class="btn active" id="s-wave" onclick="setMode('wave')">Wave Live</button>
+      <button class="btn" id="s-brown" onclick="setMode('brownout')">Brownout</button>
+    </div>
+    <div class="seg">
+      <button class="btn active" id="d-std" onclick="setDensity('std')">Standard HUD</button>
+      <button class="btn" id="d-min" onclick="setDensity('min')">Ultra-Clean</button>
+    </div>
+  </div>
+
+  <div class="frame">
+    <img id="img-2a" class="bg-img" src="/home/fbakkensen/repos/FactoryTower/design/concepts/02a-alpine-frontier-industrial.jpg" alt="Alpine Pass 2.5D">
+    <img id="img-2b" class="bg-img hidden" src="/home/fbakkensen/repos/FactoryTower/design/concepts/02b-canyon-ironworks-gorge.jpg" alt="Canyon Gorge 2.5D">
+
+    <div class="scrim-top"></div>
+    <div class="scrim-bot"></div>
+    <div class="vignette" id="vig"></div>
+
+    <!-- Subtle 90-degree isometric placement highlight showing snapped tile + pointer line to hover card -->
+    <svg class="iso-overlay" viewBox="0 0 728 410" xmlns="http://www.w3.org/2000/svg">
+      <!-- Isometric building selection diamond around mid-upper foundry -->
+      <polygon id="sel-iso" points="384,96 446,126 384,158 322,126" fill="rgba(251,191,36,0.12)" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="5 3"/>
+      <line id="sel-line" x1="358" y1="145" x2="316" y2="196" stroke="#fbbf24" stroke-width="1.2" stroke-opacity="0.7"/>
+    </svg>
+
+    <!-- Top Left HUD -->
+    <div class="tl">
+      <div class="hud-panel pwr-box">
+        <div class="row">
+          <span class="lbl">Grid</span>
+          <span class="val" id="pwr-val" style="color:#fbbf24">74 / 60 MW</span>
+        </div>
+        <div class="track"><div class="fill" id="pwr-fill" style="width:100%; background:#f59e0b"></div></div>
+        <div class="row" style="margin-top:5px">
+          <span class="lbl">Capacitors</span>
+          <span class="val" id="cap-val" style="color:#38bdf8">64% · -14 MW</span>
+        </div>
+        <div class="track"><div class="fill" id="cap-fill" style="width:64%; background:#38bdf8"></div></div>
+      </div>
+
+      <div class="hud-panel res-box" id="res-strip">
+        <span><i class="dot" style="background:#cbd5e1"></i>Fe +60/m</span>
+        <span><i class="dot" style="background:#f59e0b"></i>Ammo +60/m</span>
+        <span><i class="dot" style="background:#38bdf8"></i>Arc +30/m</span>
+      </div>
+    </div>
+
+    <!-- Top Right HUD -->
+    <div class="tr">
+      <div class="hud-panel wave-box">
+        <div class="row">
+          <span class="wtag wt-live" id="w-tag">WAVE 6 · LIVE</span>
+          <span class="val" id="w-left" style="color:#f8fafc">14 left</span>
+        </div>
+        <div class="wsub" id="w-sub">
+          <span>● 9× Quad-Mech</span>
+          <span style="color:#fdba74">■ 5× Tank</span>
+        </div>
+      </div>
+      <div class="hud-panel zone-chip" id="z-chip">ZONE 1 · BRIDGE READY →</div>
+    </div>
+
+    <!-- Hover Ratio Card -->
+    <div class="hud-panel hover-card" id="hover-card">
+      <div class="hc-head">
+        <span>Ordnance Foundry</span>
+        <span class="hc-ok" id="hc-st">100% SYNC</span>
+      </div>
+      <div class="hc-io">60/m Plate → 60/m Shells</div>
+      <div class="hc-sub">12 MW · Feeds 4× Bastion Gun</div>
+    </div>
+
+    <!-- Bottom Minimal Build Dock -->
+    <div class="hud-panel dock">
+      <button class="slot sel" onclick="pick(this)"><span class="sk">1</span><span class="si">═</span><span class="sn">Trough</span></button>
+      <button class="slot" onclick="pick(this)"><span class="sk">2</span><span class="si">╬</span><span class="sn">Splitter</span></button>
+      <button class="slot" onclick="pick(this)"><span class="sk">3</span><span class="si">⛏</span><span class="sn">Miner</span></button>
+      <button class="slot" onclick="pick(this)"><span class="sk">4</span><span class="si">▣</span><span class="sn">Smelter</span></button>
+      <button class="slot" onclick="pick(this)"><span class="sk">5</span><span class="si">⚙</span><span class="sn">Foundry</span></button>
+      <button class="slot" onclick="pick(this)"><span class="sk">6</span><span class="si">⚡</span><span class="sn">Power</span></button>
+      <button class="slot" onclick="pick(this)"><span class="sk">7</span><span class="si">▮</span><span class="sn">Cap Bank</span></button>
+      <button class="slot" onclick="pick(this)"><span class="sk">8</span><span class="si">🛡</span><span class="sn">Wall</span></button>
+      <button class="slot" onclick="pick(this)"><span class="sk">9</span><span class="si">⟿</span><span class="sn">AutoGun</span></button>
+      <button class="slot" onclick="pick(this)"><span class="sk">0</span><span class="si">✦</span><span class="sn">Arc Pylon</span></button>
+    </div>
+  </div>
+</div>
+
+<script>
+let biome = '2a', mode = 'wave', density = 'std';
+
+function pick(el) {
+  document.querySelectorAll('.slot').forEach(s => s.classList.remove('sel'));
+  el.classList.add('sel');
+}
+
+function setBiome(b) {
+  biome = b;
+  document.getElementById('b-2a').classList.toggle('active', b === '2a');
+  document.getElementById('b-2b').classList.toggle('active', b === '2b');
+  document.getElementById('img-2a').classList.toggle('hidden', b !== '2a');
+  document.getElementById('img-2b').classList.toggle('hidden', b !== '2b');
+}
+
+function setMode(m) {
+  mode = m;
+  document.getElementById('s-wave').className = 'btn' + (m === 'wave' ? ' active' : '');
+  document.getElementById('s-brown').className = 'btn' + (m === 'brownout' ? ' active-danger' : '');
+  const brown = m === 'brownout';
+  document.getElementById('img-2a').classList.toggle('brownout', brown);
+  document.getElementById('img-2b').classList.toggle('brownout', brown);
+  document.getElementById('vig').classList.toggle('on', brown);
+
+  const pv = document.getElementById('pwr-val');
+  const pf = document.getElementById('pwr-fill');
+  const cv = document.getElementById('cap-val');
+  const cf = document.getElementById('cap-fill');
+  const hs = document.getElementById('hc-st');
+
+  if (brown) {
+    pv.textContent = '74 / 40 MW!'; pv.style.color = '#f87171';
+    pf.style.background = '#ef4444';
+    cv.textContent = '0% · BROWNOUT'; cv.style.color = '#f87171';
+    cf.style.width = '4%'; cf.style.background = '#ef4444';
+    hs.textContent = '55% BROWNOUT'; hs.className = 'hc-warn';
+  } else {
+    pv.textContent = '74 / 60 MW'; pv.style.color = '#fbbf24';
+    pf.style.background = '#f59e0b';
+    cv.textContent = '64% · -14 MW'; cv.style.color = '#38bdf8';
+    cf.style.width = '64%'; cf.style.background = '#38bdf8';
+    hs.textContent = '100% SYNC'; hs.className = 'hc-ok';
+  }
+}
+
+function setDensity(d) {
+  density = d;
+  document.getElementById('d-std').classList.toggle('active', d === 'std');
+  document.getElementById('d-min').classList.toggle('active', d === 'min');
+  const clean = d === 'min';
+  document.getElementById('res-strip').classList.toggle('hidden', clean);
+  document.getElementById('z-chip').classList.toggle('hidden', clean);
+  document.getElementById('hover-card').classList.toggle('hidden', clean);
+  document.getElementById('sel-iso').classList.toggle('hidden', clean);
+  document.getElementById('sel-line').classList.toggle('hidden', clean);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,77 @@
+# AGENTS.md — FactoryTower Project Guide
+
+> Lasting instructions, architecture rules, workflow conventions, and environment gotchas for any agent or contributor working on **FactoryTower**.
+
+---
+
+## 1. Project Identity & Core Vision
+- **Game:** **FactoryTower** — a native Linux **Factorio + Tower Defense** hybrid combining steady-flow logistics, exact calculable Base-12/Base-60 ratios, and automation-driven scale progression (`Scale 1 → 2 → 3`) with telegraphed waves, tactical killboxes, power-vs-ammo tradeoffs, and a two-way research loop (ammo out → Scavenger Drones belt enemy salvage back to Core Lab).
+- **Language & Stack:** Written in **Blood (`v0.0.26`)** with a pure deterministic simulation (`sim/`, `caps: []`) and a native Vulkan 2.5D Isometric Sprite Engine (`app/`, `wgpu-native v29` + `SDL3` + `FreeType` + `libpng`/`libjpeg` + procedural `SDL3` audio).
+- **Visual Direction (D-001, D-020, D-021):** Grounded near-future heavy industrial blending **Concept 2A (Alpine Frontier)** and **Concept 2B (Canyon Ironworks)** — sunlit rocky alpine plateaus, terraced red-ochre cliffs, vivid turquoise river gorges, weathered cast-iron/ochre-yellow/slate-steel machinery, molten orange furnace glow, and clean cyan Core energy.
+  - **Zero Factorio lookalikes:** Never copy Factorio yellow-chevron rubber belts, ribbed concrete walls, or rusty desert/biter aesthetics. Tier 1 belt is the approved **Outdoor Quarry Steel-Apron Conveyor**.
+  - **100% Custom Assets Only:** NEVER download or import generic CC0/stock asset or texture packs (e.g., Poly Haven, AmbientCG). Every sprite, tile, and terrain piece must be custom-generated in our unified `2A + 2B` style.
+  - **No Flat Schematic Mockups for Visual Art:** Never ask the user to judge visual look/scale using flat SVG box diagrams — always show custom-rendered assets or real engine renders.
+
+---
+
+## 2. Working Style & Delegation Rules
+- **Visual-First, Narrow-First Pacing:** The user is a visual person. Iterate one narrow step at a time, visually approve art/gameplay slices before scaling wide, and never rush ahead without alignment.
+- **Role Split:**
+  - **Main Agent:** Acts as Game Designer, Visual Director, Architect, and Reviewer — stays focused on design clarity, visual evaluation, documentation, and QA sign-off.
+  - **Subagents:** Handle actual implementation, asset matting, tests, and research:
+    - Use **Gemini Neon (High)** for complex systems (engine/rendering, shaders, simulation architecture, multi-file refactors).
+    - Use **Gemini Helium (High)** for simpler tasks (unit/regression tests, sprite matting scripts, build/QA tooling, web research).
+- **Living Documentation:** Keep decisions and specs updated in `docs/` (`STATUS.md`, `README.md`, `decisions.md`, `visual-direction.md`, `game-design.md`, `phase-1-slice.md`, `procedural-terrain-research.md`, `simulation-research.md`, `tech-notes.md`).
+
+---
+
+## 3. Hard Technical & Environment Rules
+
+### Blood Language (`v0.0.26`)
+- Always read [`.agents/skills/blood/SKILL.md`](.agents/skills/blood/SKILL.md) before writing or editing `.blood` code.
+- **Syntax gotchas in Blood `0.0.26`:**
+  - No `let mut` — local variables are mutable until borrowed.
+  - No inherent `impl Type {}` — use companion methods `pub fn Type.method(arg: Type, ...)`; `impl` is for traits only.
+  - Do not name parameters `self`.
+  - Use `@overflow(wrap)` for intentional wrapping arithmetic (e.g., FNV hashes).
+- **Clang 23.1.5 miscompile warning:** Always build dev binaries with `blood build --dev app.main -o factorytower` (avoid `-O2/-O3` until Clang/Blood resolves the loop-vectorization warning).
+
+### Hyprland / Omarchy Desktop Window Launch (CRITICAL)
+- The user runs **Omarchy Linux (Hyprland)** and wants `./factorytower` to ALWAYS open in **floating mode** (`1280×720`, centered).
+- A permanent exact-class rule is already installed in `~/.config/hypr/hyprland.lua`:
+  ```lua
+  o.window("^factorytower$", { float = true, center = true, size = { 1280, 720 } })
+  ```
+- **Just run `./factorytower`** — Hyprland floats and centers it automatically from frame 0.
+- **NEVER run `hyprctl` window-matching/toggling scripts** after launch (broad title matches previously caught the T3 Code window itself!).
+
+### Mandatory Automated Visual, UX & Video QA Gate (D-022)
+Before presenting ANY playable build or engine change to the user:
+1. Run `./scripts/qa_verify.sh` — this executes:
+   - `blood check`
+   - `blood lint` (must report **0 lint findings**)
+   - `blood test` (all `sim/` + `app/` tests must pass)
+   - `blood build --dev app.main -o factorytower`
+   - `./factorytower --qa design/qa` (headless Vulkan pan/zoom void checks, 4-phase moving + backed-up belt pixel-diff item visibility checks, simulated real-input UI/UX journeys, and 90-frame live 60 TPS gameplay clip)
+   - `ffmpeg` assembly of `design/qa/sheet_world.png`, `design/qa/sheet_belts.png`, `design/qa/sheet_ux.png`, and `design/qa/gameplay_clip.mp4`.
+2. **Visually inspect** the generated contact sheets (`sheet_world.png`, `sheet_belts.png`, `sheet_ux.png`) and watch `gameplay_clip.mp4` directly — never trust console `PASS` alone.
+
+---
+
+## 4. Repository Map
+
+| Path | Purpose |
+|---|---|
+| `workspace.blood` | Blood workspace manifest (`members: ["sim", "app"]`) |
+| `sim/` | Pure deterministic 60 TPS simulation (`caps: []`), Base-12/60 rates, `TILE_UNITS = 240`, integer power math, tests (`world_tests.blood`) |
+| `app/` | Native Vulkan 2.5D isometric sprite engine (`gpu25d.c/h`, `audio3d.c/h`, `engine.blood`, `main.blood`, `engine_tests.blood`) + `--qa` harness |
+| `assets/sprites/` | Custom agent-generated, premultiplied-alpha matted game sprites (`core.png`, `smelter.png`, `miner.png`, `wall.png`, `bridge.png`, `belt_apron.png`, `terrain_zone1.jpg`) |
+| `scripts/qa_verify.sh` | One-command check/lint/test/build/headless-QA/contact-sheet/MP4 gate |
+| `docs/` | Living design spec, decision log (`decisions.md`), current status (`STATUS.md`), and engineering research |
+| `design/` | Approved concept art, raw custom asset sources, interactive design diagrams, renders, and QA contact sheets/video |
+| `.agents/skills/blood/` | Installed Blood `v0.0.26` language & CLI skill reference |
+
+---
+
+## 5. Exact Where-We-Are & Next Up
+See [`docs/STATUS.md`](docs/STATUS.md) for the live milestone status, verified test/QA numbers, known placeholders, and the exact next milestone (**Procedural Worlds & Modular 2.5D Terrain Assets**, blueprint in [`docs/procedural-terrain-research.md`](docs/procedural-terrain-research.md)).

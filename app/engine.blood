@@ -1,0 +1,1392 @@
+namespace app
+
+pub const TEX_WHITE: i32 = 0
+pub const TEX_TERRAIN: i32 = 1
+pub const TEX_CORE: i32 = 2
+pub const TEX_SMELTER: i32 = 3
+pub const TEX_MINER: i32 = 4
+pub const TEX_WALL: i32 = 5
+pub const TEX_BRIDGE: i32 = 6
+pub const TEX_BELT: i32 = 7
+pub const TEX_SHADOW: i32 = 8
+pub const TEX_GLOW: i32 = 9
+pub const TEX_SMOKE: i32 = 10
+pub const TEX_ITEM_ORE: i32 = 11
+pub const TEX_ITEM_PLATE: i32 = 12
+pub const TEX_ITEM_COAL: i32 = 13
+pub const TEX_SPLITTER: i32 = 14
+pub const TEX_CORNER: i32 = 15
+pub const TEX_ARROW: i32 = 16
+pub const TEX_ISO_DIAMOND: i32 = 17
+pub const TEX_ORE_VEIN: i32 = 18
+pub const TEX_BOLT_ICON: i32 = 19
+pub const TEX_GROUND_TILE: i32 = 21
+
+pub const BLEND_ALPHA: i32 = 0
+pub const BLEND_ADDITIVE: i32 = 1
+
+pub const SFX_PLACE: i32 = 1
+pub const SFX_REMOVE: i32 = 2
+pub const SFX_CLICK: i32 = 3
+
+// Exact isometric tile projection constants (slope 30/56 = 0.5357 matching sprite perspective!)
+pub const HALF_W: f32 = 56.0
+pub const HALF_H: f32 = 30.0
+
+// Terrain image placement in world space (16:9 aligned to Zone 1 cliffs, plateau & turquoise river gorge)
+pub const TERRAIN_W: f32 = 3600.0
+pub const TERRAIN_H: f32 = 2025.0
+pub const TERRAIN_X0: f32 = -1400.0
+pub const TERRAIN_Y0: f32 = -160.0
+
+pub const CAM_MIN_ZOOM: f32 = 0.45
+pub const CAM_MAX_ZOOM: f32 = 2.20
+
+// Bottom-center clickable Build Dock geometry
+pub const DOCK_SLOTS: i32 = 6
+pub const DOCK_SLOT_W: f32 = 74.0
+pub const DOCK_SLOT_H: f32 = 66.0
+pub const DOCK_GAP: f32 = 6.0
+pub const DOCK_PAD: f32 = 8.0
+pub const DOCK_MARGIN_BOTTOM: f32 = 14.0
+
+@repr(C)
+pub struct FtInput {
+    pub win_w: i32 = 1280,
+    pub win_h: i32 = 720,
+    pub mouse_x: f32 = 0.0,
+    pub mouse_y: f32 = 0.0,
+    pub wheel_y: f32 = 0.0,
+    pub pan_dx: f32 = 0.0,
+    pub pan_dy: f32 = 0.0,
+
+    pub key_w: i32 = 0,
+    pub key_a: i32 = 0,
+    pub key_s: i32 = 0,
+    pub key_d: i32 = 0,
+    pub key_zoom_in: i32 = 0,
+    pub key_zoom_out: i32 = 0,
+
+    pub mouse_left_down: i32 = 0,
+    pub mouse_right_down: i32 = 0,
+    pub mouse_mid_down: i32 = 0,
+
+    pub mouse_left_pressed: i32 = 0,
+    pub mouse_left_released: i32 = 0,
+    pub mouse_right_pressed: i32 = 0,
+
+    pub tool_pressed: i32 = 0,
+    pub rotate_pressed: i32 = 0,
+    pub remove_pressed: i32 = 0,
+    pub pause_pressed: i32 = 0,
+    pub mute_pressed: i32 = 0,
+    pub quit_requested: i32 = 0,
+}
+
+pub extern service GpuHost {
+    fn init(width: u32, height: u32, headless: i32) -> i32 = "ft_init"
+    fn shutdown() = "ft_shutdown"
+    fn poll_input(mut out: FtInput) -> i32 = "ft_poll_input"
+
+    fn begin_frame(cam_x: f32, cam_y: f32, cam_zoom: f32, time_sec: f32) = "ft_begin_frame"
+
+    fn draw_world_quad(
+        tex_id: i32,
+        blend_mode: i32,
+        wx: f32, wy: f32,
+        w: f32, h: f32,
+        u0: f32, v0: f32, u1: f32, v1: f32,
+        rot_rad: f32,
+        flip_x: i32,
+        r: f32, g: f32, b: f32, a: f32,
+    ) = "ft_draw_world_quad"
+
+    fn hud_sprite(
+        tex_id: i32,
+        blend_mode: i32,
+        x: f32, y: f32,
+        w: f32, h: f32,
+        rot_rad: f32,
+        flip_x: i32,
+        r: f32, g: f32, b: f32, a: f32,
+    ) = "ft_hud_sprite"
+
+    fn hud_rect(x: f32, y: f32, w: f32, h: f32, r: f32, g: f32, b: f32, a: f32) = "ft_hud_rect"
+    fn hud_line(x0: f32, y0: f32, x1: f32, y1: f32, thickness: f32, r: f32, g: f32, b: f32, a: f32) = "ft_hud_line"
+    fn hud_text(x: f32, y: f32, px_size: f32, r: f32, g: f32, b: f32, a: f32, text: std.ffi.CStr) = "ft_hud_text"
+
+    fn render_frame() -> i32 = "ft_render_frame"
+    fn readback_rgba(@ptr mut out_buf: [u8], buf_len: u32) -> i32 = "ft_readback_rgba"
+    fn write_png_rgba(path: std.ffi.CStr, @ptr rgba: [u8], w: u32, h: u32) -> i32 = "ft_write_png_rgba"
+
+    fn audio_sfx(kind: i32) = "ft_audio_sfx"
+    fn audio_set_muted(muted: i32) = "ft_audio_set_muted"
+
+    fn now_ns() -> u64 = "ft_now_ns"
+    fn sleep_ms(ms: u32) = "ft_sleep_ms"
+}
+
+// =========================================================================
+// Core 2.5D Isometric Projection & Camera Math
+// =========================================================================
+
+@derive(Copy, Eq)
+pub struct TilePos {
+    pub x: i64,
+    pub y: i64,
+}
+
+@derive(Copy)
+pub struct Vec2 {
+    pub x: f32,
+    pub y: f32,
+}
+
+@derive(Copy)
+pub struct Camera25D {
+    pub x: f32,
+    pub y: f32,
+    pub zoom: f32,
+}
+
+pub fn clamp_f32(v: f32, lo: f32, hi: f32) -> f32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+pub fn floor_i64(x: f32) -> i64 {
+    let i = x.to_i64()
+    if x < i.to_f32() { i - 1 } else { i }
+}
+
+pub fn Camera25D.zone1_default() -> Camera25D {
+    // Frames the Zone 1 alpine cliffs, full starter factory (Miner -> Splitter -> 2x Smelters ->
+    // Quarry Apron belts -> Bastion Wall) AND the winding Turquoise River Gorge on the right!
+    Camera25D {
+        x: 500.0,
+        y: 830.0,
+        zoom: 0.74,
+    }
+}
+
+pub fn tile_to_world(tx: f32, ty: f32) -> Vec2 {
+    Vec2 {
+        x: (tx - ty) * HALF_W,
+        y: (tx + ty) * HALF_H,
+    }
+}
+
+pub fn world_to_screen(wx: f32, wy: f32, cam: Camera25D, vw: f32, vh: f32) -> Vec2 {
+    Vec2 {
+        x: (wx - cam.x) * cam.zoom + vw * 0.5,
+        y: (wy - cam.y) * cam.zoom + vh * 0.5,
+    }
+}
+
+pub fn screen_to_world(sx: f32, sy: f32, cam: Camera25D, vw: f32, vh: f32) -> Vec2 {
+    Vec2 {
+        x: (sx - vw * 0.5) / cam.zoom + cam.x,
+        y: (sy - vh * 0.5) / cam.zoom + cam.y,
+    }
+}
+
+/// Closed-form inverse of `tile_to_world` + camera transform.
+/// Tile `(gx, gy)` spans `[gx, gx+1) x [gy, gy+1)` with center at `(gx+0.5, gy+0.5)`.
+pub fn screen_to_tile(sx: f32, sy: f32, cam: Camera25D, vw: f32, vh: f32) -> TilePos {
+    let wp = screen_to_world(sx, sy, cam, vw, vh)
+    let a = wp.x / HALF_W
+    let b = wp.y / HALF_H
+    let tx_f = (a + b) * 0.5
+    let ty_f = (b - a) * 0.5
+    TilePos {
+        x: floor_i64(tx_f),
+        y: floor_i64(ty_f),
+    }
+}
+
+/// Zoom smoothly anchored at the exact world point under `(mx, my)`.
+pub fn Camera25D.zoom_at(mut cam: Camera25D, factor: f32, mx: f32, my: f32, vw: f32, vh: f32) {
+    let old_zoom = cam.zoom
+    let new_zoom = clamp_f32(old_zoom * factor, CAM_MIN_ZOOM, CAM_MAX_ZOOM)
+    if new_zoom == old_zoom { return }
+    let wx = (mx - vw * 0.5) / old_zoom + cam.x
+    let wy = (my - vh * 0.5) / old_zoom + cam.y
+    cam.zoom = new_zoom
+    cam.x = wx - (mx - vw * 0.5) / new_zoom
+    cam.y = wy - (my - vh * 0.5) / new_zoom
+}
+
+pub fn Camera25D.apply_controls(mut cam: Camera25D, inp: FtInput, dt: f32) {
+    let vw = inp.win_w.to_f32()
+    let vh = inp.win_h.to_f32()
+
+    // Cursor-centered mouse wheel zoom
+    if inp.wheel_y != 0.0 {
+        let factor: f32 = if inp.wheel_y > 0.0 {
+            1.0 + clamp_f32(inp.wheel_y, 0.0, 3.0) * 0.14
+        } else {
+            1.0 / (1.0 + clamp_f32(-inp.wheel_y, 0.0, 3.0) * 0.14)
+        }
+        cam.zoom_at(factor, inp.mouse_x, inp.mouse_y, vw, vh)
+    }
+    if inp.key_zoom_in != 0 {
+        cam.zoom_at(1.0 + 1.15 * dt, vw * 0.5, vh * 0.5, vw, vh)
+    }
+    if inp.key_zoom_out != 0 {
+        cam.zoom_at(1.0 / (1.0 + 1.15 * dt), vw * 0.5, vh * 0.5, vw, vh)
+    }
+
+    // Middle-mouse drag pan (1:1 world tracking)
+    if inp.mouse_mid_down != 0 && (inp.pan_dx != 0.0 || inp.pan_dy != 0.0) {
+        cam.x -= inp.pan_dx / cam.zoom
+        cam.y -= inp.pan_dy / cam.zoom
+    }
+
+    // Smooth WASD / Arrow panning scaled inversely with zoom
+    let ix: f32 = (if inp.key_d != 0 { 1.0 } else { 0.0 }) - (if inp.key_a != 0 { 1.0 } else { 0.0 })
+    let iy: f32 = (if inp.key_s != 0 { 1.0 } else { 0.0 }) - (if inp.key_w != 0 { 1.0 } else { 0.0 })
+    if ix != 0.0 || iy != 0.0 {
+        let speed = (680.0 / cam.zoom) * dt
+        cam.x += ix * speed
+        cam.y += iy * speed
+    }
+
+    // Soft world pan clamp comfortably inside the endless tiled alpine world
+    cam.x = clamp_f32(cam.x, -1650.0, 2550.0)
+    cam.y = clamp_f32(cam.y, -80.0, 2350.0)
+}
+
+// =========================================================================
+// Smart Auto-Turning Belt Drag-Routing & Dock Hit-Testing
+// =========================================================================
+
+/// Pure helper: given a previous tile and newly entered adjacent cardinal tile,
+/// returns the direction of travel so dragging belts automatically turns corners!
+pub fn sim_drag_dir(prev_x: i64, prev_y: i64, cur_x: i64, cur_y: i64) -> Option<sim.Dir> {
+    let dx = cur_x - prev_x
+    let dy = cur_y - prev_y
+    if dx == 1 && dy == 0 {
+        .Some(.East)
+    } else if dx == -1 && dy == 0 {
+        .Some(.West)
+    } else if dx == 0 && dy == 1 {
+        .Some(.South)
+    } else if dx == 0 && dy == -1 {
+        .Some(.North)
+    } else {
+        .None
+    }
+}
+
+/// Turns the previous belt tile to face the newly dragged tile and places the new belt.
+/// Returns true if the world changed (used to trigger placement SFX).
+pub fn apply_belt_drag_step(
+    mut world: sim.World,
+    prev_x: i64, prev_y: i64,
+    cur_x: i64, cur_y: i64,
+    mut place_dir: sim.Dir,
+) -> bool {
+    if !sim.in_bounds(world.width, world.height, cur_x, cur_y) { return false }
+    let changed = false
+
+    match sim_drag_dir(prev_x, prev_y, cur_x, cur_y) {
+        .Some(turn_dir) => {
+            place_dir = turn_dir
+            if sim.in_bounds(world.width, world.height, prev_x, prev_y) {
+                let pidx = sim.cell_idx(world.width, prev_x.to_u64(), prev_y.to_u64())
+                let pc = world.cells[pidx]
+                if (pc.build is .RollerTrough) && pc.dir != turn_dir {
+                    pc.dir = turn_dir
+                    world.cells[pidx] = pc
+                    changed = true
+                }
+            }
+            let cx = cur_x.to_u64()
+            let cy = cur_y.to_u64()
+            let cc = world.cell(cx, cy)
+            if !((cc.build is .RollerTrough) && cc.dir == turn_dir) {
+                if world.place(cx, cy, .RollerTrough, turn_dir) {
+                    changed = true
+                }
+            }
+        }
+        .None => {
+            if cur_x != prev_x || cur_y != prev_y {
+                let cx = cur_x.to_u64()
+                let cy = cur_y.to_u64()
+                let cc = world.cell(cx, cy)
+                if !((cc.build is .RollerTrough) && cc.dir == place_dir) {
+                    if world.place(cx, cy, .RollerTrough, place_dir) {
+                        changed = true
+                    }
+                }
+            }
+        }
+    }
+    changed
+}
+
+pub fn dock_total_width() -> f32 {
+    DOCK_SLOTS.to_f32() * DOCK_SLOT_W + (DOCK_SLOTS - 1).to_f32() * DOCK_GAP + DOCK_PAD * 2.0
+}
+
+pub fn dock_total_height() -> f32 {
+    DOCK_SLOT_H + DOCK_PAD * 2.0
+}
+
+pub fn is_over_dock(mx: f32, my: f32, vw: f32, vh: f32) -> bool {
+    let dw = dock_total_width()
+    let dh = dock_total_height()
+    let dx = (vw - dw) * 0.5
+    let dy = vh - dh - DOCK_MARGIN_BOTTOM
+    mx >= dx - 2.0 && mx <= dx + dw + 2.0 && my >= dy - 2.0 && my <= dy + dh + 2.0
+}
+
+/// Returns `.Some(0..5)` if `(mx, my)` hits a Build Dock slot, `.None` otherwise.
+pub fn dock_hit_slot(mx: f32, my: f32, vw: f32, vh: f32) -> Option<i32> {
+    let dw = dock_total_width()
+    let dh = dock_total_height()
+    let dx = (vw - dw) * 0.5
+    let dy = vh - dh - DOCK_MARGIN_BOTTOM
+    let sy = dy + DOCK_PAD
+    if my < sy || my > sy + DOCK_SLOT_H { return .None }
+    let i: i32 = 0
+    while i < DOCK_SLOTS {
+        let sx = dx + DOCK_PAD + i.to_f32() * (DOCK_SLOT_W + DOCK_GAP)
+        if mx >= sx && mx <= sx + DOCK_SLOT_W {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+@derive(Copy)
+pub struct UiState {
+    pub cam: Camera25D,
+    pub tool: sim.BuildKind = .RollerTrough,
+    pub place_dir: sim.Dir = .East,
+    pub paused: bool = false,
+    pub muted: bool = false,
+    pub drag_has_prev: bool = false,
+    pub drag_prev_x: i64 = 0,
+    pub drag_prev_y: i64 = 0,
+    pub hover_active: bool = false,
+    pub hover_gx: u64 = 0u64,
+    pub hover_gy: u64 = 0u64,
+}
+
+pub fn UiState.new_default() -> UiState {
+    UiState {
+        cam: Camera25D.zone1_default(),
+    }
+}
+
+/// Shared UI/UX interaction step used identically by live gameplay and headless `--qa` journeys.
+pub fn step_ui_interaction(
+    mut world: sim.World,
+    mut ui: UiState,
+    inp: FtInput,
+    dt: f32,
+) needs { GpuHost } {
+    let vw = inp.win_w.to_f32()
+    let vh = inp.win_h.to_f32()
+
+    // Keyboard tool selection, rotate, pause, mute
+    if inp.tool_pressed == 1 { ui.tool = .RollerTrough; GpuHost.audio_sfx(SFX_CLICK) }
+    if inp.tool_pressed == 2 { ui.tool = .Splitter; GpuHost.audio_sfx(SFX_CLICK) }
+    if inp.tool_pressed == 3 { ui.tool = .Miner; GpuHost.audio_sfx(SFX_CLICK) }
+    if inp.tool_pressed == 4 { ui.tool = .Smelter; GpuHost.audio_sfx(SFX_CLICK) }
+    if inp.tool_pressed == 5 { ui.tool = .Wall; GpuHost.audio_sfx(SFX_CLICK) }
+    if inp.rotate_pressed != 0 {
+        ui.place_dir = ui.place_dir.cw()
+        GpuHost.audio_sfx(SFX_CLICK)
+    }
+    if inp.pause_pressed != 0 {
+        ui.paused = !ui.paused
+        GpuHost.audio_sfx(SFX_CLICK)
+    }
+    if inp.mute_pressed != 0 {
+        ui.muted = !ui.muted
+        GpuHost.audio_set_muted(if ui.muted { 1 } else { 0 })
+    }
+
+    // Clickable 6-slot Build Dock (blocks click-through to the world!)
+    let over_dock = is_over_dock(inp.mouse_x, inp.mouse_y, vw, vh)
+    if over_dock && inp.mouse_left_pressed != 0 {
+        match dock_hit_slot(inp.mouse_x, inp.mouse_y, vw, vh) {
+            .Some(0) => { ui.tool = .RollerTrough; GpuHost.audio_sfx(SFX_CLICK) }
+            .Some(1) => { ui.tool = .Splitter; GpuHost.audio_sfx(SFX_CLICK) }
+            .Some(2) => { ui.tool = .Miner; GpuHost.audio_sfx(SFX_CLICK) }
+            .Some(3) => { ui.tool = .Smelter; GpuHost.audio_sfx(SFX_CLICK) }
+            .Some(4) => { ui.tool = .Wall; GpuHost.audio_sfx(SFX_CLICK) }
+            .Some(5) => { ui.place_dir = ui.place_dir.cw(); GpuHost.audio_sfx(SFX_CLICK) }
+            _ => {}
+        }
+        ui.drag_has_prev = false
+    }
+
+    // Smooth camera pan & cursor-centered zoom
+    ui.cam.apply_controls(inp, dt)
+
+    // Exact closed-form screen_to_tile hover pick
+    let tp = screen_to_tile(inp.mouse_x, inp.mouse_y, ui.cam, vw, vh)
+    let hover_active = !over_dock && sim.in_bounds(world.width, world.height, tp.x, tp.y)
+    let hover_ux = if hover_active { tp.x.to_u64() } else { 0u64 }
+    let hover_uy = if hover_active { tp.y.to_u64() } else { 0u64 }
+    ui.hover_active = hover_active
+    ui.hover_gx = hover_ux
+    ui.hover_gy = hover_uy
+
+    if inp.mouse_left_down == 0 || inp.mouse_left_released != 0 {
+        ui.drag_has_prev = false
+    }
+
+    // Build & Remove interaction (with smart auto-turning belt drag-routing!)
+    if hover_active {
+        if ui.tool is .RollerTrough {
+            if inp.mouse_left_pressed != 0 {
+                let cur = world.cell(hover_ux, hover_uy)
+                let already_same = (cur.build is .RollerTrough) && cur.dir == ui.place_dir
+                if !already_same && world.place(hover_ux, hover_uy, .RollerTrough, ui.place_dir) {
+                    GpuHost.audio_sfx(SFX_PLACE)
+                }
+                ui.drag_has_prev = true
+                ui.drag_prev_x = tp.x
+                ui.drag_prev_y = tp.y
+            } else if inp.mouse_left_down != 0 {
+                if ui.drag_has_prev {
+                    if tp.x != ui.drag_prev_x || tp.y != ui.drag_prev_y {
+                        if apply_belt_drag_step(mut world, ui.drag_prev_x, ui.drag_prev_y, tp.x, tp.y, mut ui.place_dir) {
+                            GpuHost.audio_sfx(SFX_PLACE)
+                        }
+                        ui.drag_prev_x = tp.x
+                        ui.drag_prev_y = tp.y
+                    }
+                } else {
+                    let cur = world.cell(hover_ux, hover_uy)
+                    let already_same = (cur.build is .RollerTrough) && cur.dir == ui.place_dir
+                    if !already_same && world.place(hover_ux, hover_uy, .RollerTrough, ui.place_dir) {
+                        GpuHost.audio_sfx(SFX_PLACE)
+                    }
+                    ui.drag_has_prev = true
+                    ui.drag_prev_x = tp.x
+                    ui.drag_prev_y = tp.y
+                }
+            }
+        } else {
+            let drag_wall = (ui.tool is .Wall) && inp.mouse_left_down != 0
+            if inp.mouse_left_pressed != 0 || drag_wall {
+                let cur = world.cell(hover_ux, hover_uy)
+                let already_same = cur.build == ui.tool && cur.dir == ui.place_dir
+                if !already_same && world.place(hover_ux, hover_uy, ui.tool, ui.place_dir) {
+                    GpuHost.audio_sfx(SFX_PLACE)
+                }
+            }
+        }
+
+        // Right-click / Right-drag or X removes smoothly
+        if inp.mouse_right_down != 0 || inp.mouse_right_pressed != 0 || inp.remove_pressed != 0 {
+            if world.remove(hover_ux, hover_uy) {
+                GpuHost.audio_sfx(SFX_REMOVE)
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Belt Connectivity, Corner Detection & Hot Plate Cooling Helpers
+// =========================================================================
+
+priv fn cell_outputs_to(w: sim.World, nx: i64, ny: i64, tx: i64, ty: i64) -> Option<sim.Dir> {
+    if !sim.in_bounds(w.width, w.height, nx, ny) { return .None }
+    let c = w.cell(nx.to_u64(), ny.to_u64())
+    match c.build {
+        .RollerTrough | .Miner | .Smelter => {
+            if nx + c.dir.dx() == tx && ny + c.dir.dy() == ty {
+                .Some(c.dir)
+            } else {
+                .None
+            }
+        }
+        .Splitter => {
+            if nx + c.dir.dx() == tx && ny + c.dir.dy() == ty {
+                .Some(c.dir)
+            } else if nx + c.dir.right().dx() == tx && ny + c.dir.right().dy() == ty {
+                .Some(c.dir.right())
+            } else {
+                .None
+            }
+        }
+        _ => .None,
+    }
+}
+
+/// Detect incoming belt flow direction into `(x, y)` for seamless corners & curved item gliding.
+pub fn belt_incoming_dir(w: sim.World, x: u64, y: u64, out_dir: sim.Dir) -> Option<sim.Dir> {
+    let xi = x.to_i64()
+    let yi = y.to_i64()
+    // 1. Check straight-behind first
+    let bx = xi - out_dir.dx()
+    let by = yi - out_dir.dy()
+    let straight = cell_outputs_to(w, bx, by, xi, yi)
+    // 2. Check left and right perpendicular neighbors
+    let ld = out_dir.ccw()
+    let rd = out_dir.cw()
+    let from_left = cell_outputs_to(w, xi - ld.dx(), yi - ld.dy(), xi, yi)
+    let from_right = cell_outputs_to(w, xi - rd.dx(), yi - rd.dy(), xi, yi)
+
+    if straight is .Some(_) {
+        straight
+    } else if from_left is .Some(_) {
+        from_left
+    } else if from_right is .Some(_) {
+        from_right
+    } else {
+        .None
+    }
+}
+
+/// Returns true when `(x, y)` has a perpendicular feeder (90-degree bend or T-merge!).
+pub fn is_belt_corner(w: sim.World, x: u64, y: u64, out_dir: sim.Dir) -> bool {
+    let xi = x.to_i64()
+    let yi = y.to_i64()
+    let ld = out_dir.ccw()
+    let rd = out_dir.cw()
+    let has_left = cell_outputs_to(w, xi - ld.dx(), yi - ld.dy(), xi, yi) is .Some(_)
+    let has_right = cell_outputs_to(w, xi - rd.dx(), yi - rd.dy(), xi, yi) is .Some(_)
+    has_left || has_right
+}
+
+/// Exact world-space render position (including quadratic Bezier curve & belt slat lift)
+/// of the cargo item currently sitting on belt/splitter tile `(x, y)`.
+pub fn belt_item_world_pos(w: sim.World, x: u64, y: u64) -> Vec2 {
+    let c = w.cell(x, y)
+    let t = clamp_f32(c.progress.to_f32() / sim.TILE_UNITS.to_f32(), 0.0, 1.0)
+    let in_dir = match belt_incoming_dir(w, x, y, c.dir) {
+        .Some(d) => d,
+        .None => c.dir,
+    }
+    // Quadratic Bezier: P0 = incoming edge (-0.5*in_dir), P1 = center (0,0), P2 = outgoing edge (+0.5*out_dir)
+    let u = 1.0 - t
+    let p0x = -in_dir.dx().to_f32() * 0.5
+    let p0y = -in_dir.dy().to_f32() * 0.5
+    let p2x = c.dir.dx().to_f32() * 0.5
+    let p2y = c.dir.dy().to_f32() * 0.5
+    let ox = u * u * p0x + t * t * p2x
+    let oy = u * u * p0y + t * t * p2y
+
+    let ip = tile_to_world(x.to_f32() + 0.5 + ox, y.to_f32() + 0.5 + oy)
+    let lift: f32 = if c.is_bridge { 13.0 } else { 10.0 }
+    Vec2 { x: ip.x, y: ip.y - lift }
+}
+
+/// Computes heat in `[0.0, 1.0]` for an Iron Plate based on upstream distance from a Smelter chute.
+priv fn plate_heat(w: sim.World, x: u64, y: u64, dir: sim.Dir, progress_t: f32) -> f32 {
+    let xi = x.to_i64()
+    let yi = y.to_i64()
+    // Check 1 tile upstream along opposite of dir (or all 4 neighbors for immediate chute discharge)
+    let bx1 = xi - dir.dx()
+    let by1 = yi - dir.dy()
+    if sim.in_bounds(w.width, w.height, bx1, by1) {
+        if w.cell(bx1.to_u64(), by1.to_u64()).build is .Smelter {
+            return clamp_f32(1.0 - progress_t * 0.30, 0.65, 1.0)
+        }
+    }
+    let bx2 = xi - dir.dx() * 2
+    let by2 = yi - dir.dy() * 2
+    if sim.in_bounds(w.width, w.height, bx2, by2) {
+        if w.cell(bx2.to_u64(), by2.to_u64()).build is .Smelter {
+            return clamp_f32(0.65 - progress_t * 0.58, 0.0, 0.65)
+        }
+    }
+    0.0
+}
+
+/// Isometric screen-space direction angle (radians) for our directional chevron arrow.
+pub fn dir_to_iso_angle(d: sim.Dir) -> f32 {
+    match d {
+        .East => 0.4918,       // atan2(+30, +56)
+        .South => 2.6498,      // atan2(+30, -56)
+        .West => -2.6498,      // atan2(-30, -56)
+        .North => -0.4918,     // atan2(-30, +56)
+    }
+}
+
+priv fn dir_flip_x(d: sim.Dir) -> i32 {
+    match d {
+        .East | .West => 0,
+        .South | .North => 1,
+    }
+}
+
+@overflow(wrap)
+priv fn tile_hash(x: u64, y: u64, salt: u64) -> u64 {
+    let h = (x * 73856093u64) ^ (y * 19349663u64) ^ (salt * 83492791u64)
+    let h2 = (h ^ (h >> 17u64)) * 0xbf58476d1ce4e5b9u64
+    h2 ^ (h2 >> 31u64)
+}
+
+priv fn hash_unit(x: u64, y: u64, salt: u64) -> f32 {
+    (tile_hash(x, y, salt) & 1023u64).to_f32() / 1023.0
+}
+
+// =========================================================================
+// Sprite Drawing Helpers (World Space)
+// =========================================================================
+
+priv fn draw_world_sprite(
+    tex_id: i32, blend_mode: i32,
+    wx: f32, wy: f32, w: f32, h: f32,
+    flip_x: i32, r: f32, g: f32, b: f32, a: f32,
+) needs { GpuHost } {
+    GpuHost.draw_world_quad(
+        tex_id, blend_mode,
+        wx, wy, w, h,
+        0.0, 0.0, 1.0, 1.0,
+        0.0, flip_x,
+        r, g, b, a,
+    )
+}
+
+priv fn draw_building_sprite(
+    kind: sim.BuildKind, dir: sim.Dir, is_bridge: bool, is_corner: bool,
+    wx: f32, wy: f32, r: f32, g: f32, b: f32, a: f32,
+) needs { GpuHost } {
+    let fx = dir_flip_x(dir)
+    match kind {
+        .Core => {
+            // Monumental 2.8-tile wide Central Core (512x489)
+            let w: f32 = 314.0
+            let h: f32 = 300.0
+            let cy = wy + w * 0.268 - h * 0.5
+            draw_world_sprite(TEX_CORE, BLEND_ALPHA, wx, cy, w, h, 0, r, g, b, a)
+        }
+        .Smelter => {
+            // Monumental 2.1-tile wide Hero Blast Smelter (512x482)
+            let w: f32 = 236.0
+            let h: f32 = 222.0
+            let cy = wy + w * 0.268 - h * 0.5
+            draw_world_sprite(TEX_SMELTER, BLEND_ALPHA, wx, cy, w, h, fx, r, g, b, a)
+        }
+        .Miner => {
+            // Monumental 2.05-tile wide Industrial Drill Rig (512x478)
+            let w: f32 = 228.0
+            let h: f32 = 213.0
+            let cy = wy + w * 0.268 - h * 0.5
+            draw_world_sprite(TEX_MINER, BLEND_ALPHA, wx, cy, w, h, fx, r, g, b, a)
+        }
+        .Wall => {
+            // Sloped Ferro-Steel Bastion Wall (384x333)
+            let w: f32 = 132.0
+            let h: f32 = 114.0
+            let cy = wy + w * 0.268 - h * 0.5
+            draw_world_sprite(TEX_WALL, BLEND_ALPHA, wx, cy, w, h, fx, r, g, b, a)
+        }
+        .RollerTrough => {
+            if is_bridge {
+                // Cross-braced Steel Truss Auto-Bridge (384x356)
+                draw_world_sprite(TEX_BRIDGE, BLEND_ALPHA, wx, wy - 4.0, 118.0, 109.0, fx, r, g, b, a)
+            } else if is_corner {
+                // Seamless bolted-steel 90-degree corner transfer plate over outgoing apron stub
+                draw_world_sprite(TEX_BELT, BLEND_ALPHA, wx, wy + 2.0, 96.0, 74.0, fx, r, g, b, a)
+                draw_world_sprite(TEX_CORNER, BLEND_ALPHA, wx, wy - 1.0, 106.0, 82.0, 0, r, g, b, a)
+            } else {
+                // Quarry Steel-Apron Conveyor (384x295) sized for tight seamless tile overlap!
+                draw_world_sprite(TEX_BELT, BLEND_ALPHA, wx, wy + 2.0, 106.0, 81.0, fx, r, g, b, a)
+            }
+        }
+        .Splitter => {
+            // Heavy bolted-steel Dual Splitter junction matching belt_apron.png
+            draw_world_sprite(TEX_SPLITTER, BLEND_ALPHA, wx, wy - 3.0, 114.0, 95.0, fx, r, g, b, a)
+        }
+        .Empty => {}
+    }
+}
+
+priv fn draw_smoke_plume(wx: f32, wy: f32, time_sec: f32, phase: f32, scale: f32, alpha_mul: f32) needs { GpuHost } {
+    for k in 0u64..6u64 {
+        let raw = time_sec * 0.24 + phase + k.to_f32() * 0.166
+        let life = raw - floor_i64(raw).to_f32()
+        // Gentle alpine breeze drifting up and slightly right-northeast
+        let px = wx + life * 54.0 + std.f32.sin(time_sec * 1.1 + k.to_f32() * 2.1) * 8.0
+        let py = wy - life * 124.0
+        let sz = (32.0 + life * 78.0) * scale
+        let fade_in = clamp_f32(life * 4.5, 0.0, 1.0)
+        let fade_out = 1.0 - life
+        let alpha = fade_in * fade_out * fade_out * 0.62 * alpha_mul
+        if alpha > 0.015 {
+            GpuHost.draw_world_quad(
+                TEX_SMOKE, BLEND_ALPHA,
+                px, py, sz, sz * 0.88,
+                0.0, 0.0, 1.0, 1.0,
+                life * 0.9, 0,
+                0.92, 0.89, 0.86, alpha,
+            )
+        }
+    }
+}
+
+@derive(Copy)
+pub struct WorldHover {
+    pub active: bool = false,
+    pub gx: u64 = 0u64,
+    pub gy: u64 = 0u64,
+    pub tool: sim.BuildKind = .RollerTrough,
+    pub dir: sim.Dir = .East,
+    pub show_ghost: bool = false,
+}
+
+// =========================================================================
+// Full 2.5D Isometric World Render (Painter's Order + Additive Glows)
+// =========================================================================
+
+pub fn submit_world_25d(
+    w: sim.World,
+    time_sec: f32,
+    hv: WorldHover,
+) needs { GpuHost } {
+    let hover_active = hv.active
+    let hover_gx = hv.gx
+    let hover_gy = hv.gy
+    let tool = hv.tool
+    let place_dir = hv.dir
+    let show_ghost = hv.show_ghost
+    // 1. Endless Seamless Tiled Alpine Ground + Softly Feathered Custom Plateau & Turquoise River Terrain
+    GpuHost.draw_world_quad(
+        TEX_GROUND_TILE, BLEND_ALPHA,
+        450.0, 1200.0, 7600.0, 5200.0,
+        0.0, 0.0, 14.8, 10.125,
+        0.0, 0,
+        1.0, 1.0, 1.0, 1.0,
+    )
+
+    let bg_cx = TERRAIN_X0 + TERRAIN_W * 0.5
+    let bg_cy = TERRAIN_Y0 + TERRAIN_H * 0.5
+    draw_world_sprite(TEX_TERRAIN, BLEND_ALPHA, bg_cx, bg_cy, TERRAIN_W, TERRAIN_H, 0, 1.0, 1.0, 1.0, 1.0)
+
+    // 2. Subtle Mineral Ore Patch Decals on resource tiles (so Miner placement spots read naturally!)
+    for y in 0..w.height {
+        for x in 0..w.width {
+            let c = w.cell(x, y)
+            let is_ore = c.terrain is .IronOre || c.terrain is .CoalOre ||
+                         c.terrain is .CopperOre || c.terrain is .CrystalOre
+            if is_ore {
+                let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
+                let flip = if (tile_hash(x, y, 7u64) & 1u64) == 1u64 { 1 } else { 0 }
+                match c.terrain {
+                    .IronOre => {
+                        draw_world_sprite(TEX_ORE_VEIN, BLEND_ALPHA, p.x, p.y, 118.0, 64.0, flip, 0.56, 0.62, 0.70, 0.78)
+                    }
+                    .CoalOre => {
+                        draw_world_sprite(TEX_ORE_VEIN, BLEND_ALPHA, p.x, p.y, 118.0, 64.0, flip, 0.22, 0.23, 0.27, 0.84)
+                    }
+                    .CopperOre => {
+                        draw_world_sprite(TEX_ORE_VEIN, BLEND_ALPHA, p.x, p.y, 118.0, 64.0, flip, 0.86, 0.52, 0.30, 0.80)
+                    }
+                    .CrystalOre => {
+                        draw_world_sprite(TEX_ORE_VEIN, BLEND_ALPHA, p.x, p.y, 118.0, 64.0, flip, 0.28, 0.88, 0.98, 0.84)
+                        draw_world_sprite(TEX_GLOW, BLEND_ADDITIVE, p.x, p.y, 130.0, 74.0, 0, 0.16, 0.82, 0.98, 0.28)
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    // 3. Subtle Hover-Proximity Isometric Grid Diamonds (ultra-clean default, precise when building!)
+    if hover_active && hover_gx < w.width && hover_gy < w.height && show_ghost {
+        let hxi = hover_gx.to_i64()
+        let hyi = hover_gy.to_i64()
+        let dy: i64 = -2
+        while dy <= 2 {
+            let dx: i64 = -2
+            while dx <= 2 {
+                let gx = hxi + dx
+                let gy = hyi + dy
+                if sim.in_bounds(w.width, w.height, gx, gy) {
+                    let dist = (if dx < 0 { -dx } else { dx }) + (if dy < 0 { -dy } else { dy })
+                    if dist > 0 && dist <= 2 {
+                        let c = w.cell(gx.to_u64(), gy.to_u64())
+                        if !(c.terrain is .Cliff) {
+                            let p = tile_to_world(gx.to_f32() + 0.5, gy.to_f32() + 0.5)
+                            let ga: f32 = if dist == 1 { 0.18 } else { 0.08 }
+                            draw_world_sprite(TEX_ISO_DIAMOND, BLEND_ALPHA, p.x, p.y, 112.0, 60.0, 0, 0.85, 0.90, 0.95, ga)
+                        }
+                    }
+                }
+                dx += 1
+            }
+            dy += 1
+        }
+    }
+
+    // 3b. Ground Selection Diamond under inspected building (cleanly underneath building sprite!)
+    if hover_active && hover_gx < w.width && hover_gy < w.height {
+        let hc = w.cell(hover_gx, hover_gy)
+        if !(hc.build is .Empty) {
+            let hp = tile_to_world(hover_gx.to_f32() + 0.5, hover_gy.to_f32() + 0.5)
+            let sc: f32 = if hc.build is .Core { 2.7 } else if hc.build is .Smelter || hc.build is .Miner { 2.05 } else { 1.08 }
+            draw_world_sprite(TEX_ISO_DIAMOND, BLEND_ALPHA, hp.x, hp.y, 112.0 * sc, 60.0 * sc, 0, 0.98, 0.74, 0.24, 0.72)
+        }
+    }
+
+    // 4. Soft Contact & Cast Shadows under all placed buildings/belts (always beneath geometry!)
+    for y in 0..w.height {
+        for x in 0..w.width {
+            let c = w.cell(x, y)
+            if c.build is .Empty { continue }
+            let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
+            match c.build {
+                .Core => {
+                    draw_world_sprite(TEX_SHADOW, BLEND_ALPHA, p.x + 12.0, p.y + 16.0, 355.0, 198.0, 0, 1.0, 1.0, 1.0, 0.62)
+                }
+                .Smelter => {
+                    draw_world_sprite(TEX_SHADOW, BLEND_ALPHA, p.x + 10.0, p.y + 14.0, 274.0, 152.0, 0, 1.0, 1.0, 1.0, 0.60)
+                }
+                .Miner => {
+                    draw_world_sprite(TEX_SHADOW, BLEND_ALPHA, p.x + 10.0, p.y + 14.0, 260.0, 144.0, 0, 1.0, 1.0, 1.0, 0.56)
+                }
+                .Wall => {
+                    draw_world_sprite(TEX_SHADOW, BLEND_ALPHA, p.x + 8.0, p.y + 10.0, 146.0, 82.0, 0, 1.0, 1.0, 1.0, 0.54)
+                }
+                .RollerTrough | .Splitter => {
+                    if !c.is_bridge {
+                        draw_world_sprite(TEX_SHADOW, BLEND_ALPHA, p.x + 4.0, p.y + 12.0, 118.0, 64.0, 0, 1.0, 1.0, 1.0, 0.42)
+                    }
+                }
+                .Empty => {}
+            }
+        }
+    }
+
+    // 5. Warm Additive Ground Light Spill (Active Blast Smelter molten firebox spill & Central Core cyan glow!)
+    for y in 0..w.height {
+        for x in 0..w.width {
+            let c = w.cell(x, y)
+            let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
+            if c.build is .Smelter {
+                let active = c.in_count > 0u64 || c.work_ticks > 0u64 || !(c.out_item is .None)
+                if active {
+                    let flick = 0.88 + 0.12 * std.f32.sin(time_sec * 6.4 + x.to_f32() * 1.9 + y.to_f32() * 1.1)
+                    let fx_sign: f32 = if dir_flip_x(c.dir) == 0 { -1.0 } else { 1.0 }
+                    // Warm molten orange furnace spill onto rocky ground right in front of the arched firebox!
+                    let gx = p.x + fx_sign * 72.0
+                    let gy = p.y + 42.0
+                    draw_world_sprite(TEX_GLOW, BLEND_ADDITIVE, gx, gy, 270.0, 152.0, 0, 1.0, 0.46, 0.10, 0.58 * flick)
+                    draw_world_sprite(TEX_GLOW, BLEND_ADDITIVE, gx + fx_sign * 10.0, gy - 6.0, 150.0, 88.0, 0, 1.0, 0.68, 0.22, 0.44 * flick)
+                }
+            } else if c.build is .Core {
+                let pulse = 0.86 + 0.14 * std.f32.sin(time_sec * 2.6)
+                draw_world_sprite(TEX_GLOW, BLEND_ADDITIVE, p.x, p.y + 18.0, 320.0, 175.0, 0, 0.16, 0.84, 1.0, 0.34 * pulse)
+            }
+        }
+    }
+
+    // 6. Back-to-Front Painter's Order (depth = tx + ty):
+    //    Pass A draws Belts/Splitters at `depth`;
+    //    Pass B draws Items at `depth - 1` (strictly ON TOP of Belt(d-1), Belt(d) AND Belt(d+1) in all 4 dirs,
+    //    while still naturally occluded behind tall Buildings at `d+1` drawn in Pass C!);
+    //    Pass C draws Monumental Hero Buildings & Bastion Walls at `depth` + local additive glows.
+    let max_depth = w.width + w.height - 1u64
+    for depth in 0..(max_depth + 1u64) {
+        // Pass A: Belts, Bridges, Corners & Splitters at `depth`
+        if depth < max_depth {
+            let x_start: u64 = if depth >= w.height { depth - w.height + 1u64 } else { 0u64 }
+            let x_end: u64 = if depth < w.width { depth + 1u64 } else { w.width }
+            for x in x_start..x_end {
+                let y = depth - x
+                let c = w.cell(x, y)
+                if c.build is .RollerTrough || c.build is .Splitter {
+                    let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
+                    let corner = (c.build is .RollerTrough) && !c.is_bridge && is_belt_corner(w, x, y, c.dir)
+                    draw_building_sprite(c.build, c.dir, c.is_bridge, corner, p.x, p.y, 1.0, 1.0, 1.0, 1.0)
+                }
+            }
+        }
+
+        // Pass B: Moving & Backed-Up Belt Items at `item_depth = depth - 1`
+        if depth >= 1u64 {
+            let item_depth = depth - 1u64
+            let ix_start: u64 = if item_depth >= w.height { item_depth - w.height + 1u64 } else { 0u64 }
+            let ix_end: u64 = if item_depth < w.width { item_depth + 1u64 } else { w.width }
+            for x in ix_start..ix_end {
+                let y = item_depth - x
+                let c = w.cell(x, y)
+                if !(c.build is .RollerTrough || c.build is .Splitter) { continue }
+                if c.item is .None { continue }
+
+                let t = clamp_f32(c.progress.to_f32() / sim.TILE_UNITS.to_f32(), 0.0, 1.0)
+                let pos = belt_item_world_pos(w, x, y)
+
+                match c.item {
+                    .IronOre => {
+                        draw_world_sprite(TEX_ITEM_ORE, BLEND_ALPHA, pos.x, pos.y, 34.0, 34.0, 0, 1.0, 1.0, 1.0, 1.0)
+                    }
+                    .Coal => {
+                        draw_world_sprite(TEX_ITEM_COAL, BLEND_ALPHA, pos.x, pos.y, 32.0, 32.0, 0, 1.0, 1.0, 1.0, 1.0)
+                    }
+                    .IronPlate => {
+                        let heat = plate_heat(w, x, y, c.dir, t)
+                        if heat > 0.05 {
+                            // Subtle additive warm molten glow around freshly discharged hot plates!
+                            draw_world_sprite(TEX_GLOW, BLEND_ADDITIVE, pos.x, pos.y + 2.0, 64.0, 44.0, 0, 1.0, 0.44, 0.08, heat * 0.74)
+                        }
+                        // Smoothly cools from molten amber-orange -> bright gleaming metallic silver!
+                        let pr = 1.0
+                        let pg = 1.0 - heat * 0.46
+                        let pb = 1.0 - heat * 0.78
+                        draw_world_sprite(TEX_ITEM_PLATE, BLEND_ALPHA, pos.x, pos.y, 36.0, 36.0, 0, pr, pg, pb, 1.0)
+                    }
+                    .None => {}
+                }
+            }
+        }
+
+        // Pass C: Monumental Hero Buildings & Bastion Walls at `depth`
+        if depth < max_depth {
+            let x_start: u64 = if depth >= w.height { depth - w.height + 1u64 } else { 0u64 }
+            let x_end: u64 = if depth < w.width { depth + 1u64 } else { w.width }
+            for x in x_start..x_end {
+                let y = depth - x
+                let c = w.cell(x, y)
+                if c.build is .Core || c.build is .Smelter || c.build is .Miner || c.build is .Wall {
+                    let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
+                    draw_building_sprite(c.build, c.dir, false, false, p.x, p.y, 1.0, 1.0, 1.0, 1.0)
+
+                    // Local additive glow accents directly over firebox grate & Core reactor!
+                    if c.build is .Smelter {
+                        let active = c.in_count > 0u64 || c.work_ticks > 0u64 || !(c.out_item is .None)
+                        if active {
+                            let flick = 0.85 + 0.15 * std.f32.sin(time_sec * 7.8 + x.to_f32() * 2.3)
+                            let fx_sign: f32 = if dir_flip_x(c.dir) == 0 { -1.0 } else { 1.0 }
+                            draw_world_sprite(TEX_GLOW, BLEND_ADDITIVE, p.x + fx_sign * 52.0, p.y - 24.0, 106.0, 96.0, 0, 1.0, 0.48, 0.10, 0.52 * flick)
+                        }
+                    } else if c.build is .Core {
+                        let pulse = 0.84 + 0.16 * std.f32.sin(time_sec * 2.8)
+                        draw_world_sprite(TEX_GLOW, BLEND_ADDITIVE, p.x, p.y - 88.0, 156.0, 148.0, 0, 0.22, 0.88, 1.0, 0.48 * pulse)
+                    }
+                }
+            }
+        }
+    }
+
+    // 7. Gentle Wispy Smoke Plumes drifting from Active Blast Smelter Twin Smokestacks & Miner
+    for y in 0..w.height {
+        for x in 0..w.width {
+            let c = w.cell(x, y)
+            let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
+            if c.build is .Smelter {
+                let active = c.in_count > 0u64 || c.work_ticks > 0u64 || !(c.out_item is .None)
+                if active {
+                    let fx_sign: f32 = if dir_flip_x(c.dir) == 0 { 1.0 } else { -1.0 }
+                    draw_smoke_plume(p.x + fx_sign * 14.0, p.y - 138.0, time_sec, hash_unit(x, y, 13u64), 0.98, 0.92)
+                    draw_smoke_plume(p.x + fx_sign * 40.0, p.y - 128.0, time_sec, hash_unit(x, y, 29u64), 0.90, 0.84)
+                }
+            } else if c.build is .Miner {
+                let fx_sign: f32 = if dir_flip_x(c.dir) == 0 { 1.0 } else { -1.0 }
+                draw_smoke_plume(p.x + fx_sign * 52.0, p.y - 108.0, time_sec, hash_unit(x, y, 41u64), 0.65, 0.52)
+            }
+        }
+    }
+
+    // 8. Real Translucent Sprite Placement Ghost + Glowing I/O Chevrons (empty/buildable hover)
+    if hover_active && hover_gx < w.width && hover_gy < w.height {
+        let hc = w.cell(hover_gx, hover_gy)
+        let hp = tile_to_world(hover_gx.to_f32() + 0.5, hover_gy.to_f32() + 0.5)
+        let inspecting = !(hc.build is .Empty)
+
+        if !inspecting && show_ghost {
+            let valid = w.can_place(hover_gx, hover_gy, tool)
+            let gr: f32 = if valid { 0.42 } else { 1.00 }
+            let gg: f32 = if valid { 1.00 } else { 0.34 }
+            let gb: f32 = if valid { 0.62 } else { 0.30 }
+
+            draw_world_sprite(TEX_ISO_DIAMOND, BLEND_ALPHA, hp.x, hp.y, 114.0, 62.0, 0, gr, gg, gb, 0.82)
+            let is_br = (tool is .RollerTrough) && (hc.terrain is .River)
+            draw_building_sprite(tool, place_dir, is_br, false, hp.x, hp.y, gr, gg, gb, 0.62)
+
+            // Crisp Glowing Cyan Input & Warm-Amber Output Chevrons!
+            let out_ang = dir_to_iso_angle(place_dir)
+            let has_in = tool is .RollerTrough || tool is .Splitter || tool is .Smelter
+            let has_out = tool is .RollerTrough || tool is .Splitter || tool is .Smelter || tool is .Miner
+            let span: f32 = if tool is .Smelter || tool is .Miner { 0.98 } else { 0.54 }
+
+            if has_in {
+                let ip = tile_to_world(
+                    hover_gx.to_f32() + 0.5 - place_dir.dx().to_f32() * span,
+                    hover_gy.to_f32() + 0.5 - place_dir.dy().to_f32() * span,
+                )
+                GpuHost.draw_world_quad(
+                    TEX_ARROW, BLEND_ADDITIVE,
+                    ip.x, ip.y - 6.0, 34.0, 34.0,
+                    0.0, 0.0, 1.0, 1.0,
+                    out_ang, 0,
+                    0.22, 0.92, 1.0, 0.95,
+                )
+            }
+            if has_out {
+                let op = tile_to_world(
+                    hover_gx.to_f32() + 0.5 + place_dir.dx().to_f32() * span,
+                    hover_gy.to_f32() + 0.5 + place_dir.dy().to_f32() * span,
+                )
+                GpuHost.draw_world_quad(
+                    TEX_ARROW, BLEND_ADDITIVE,
+                    op.x, op.y - 6.0, 36.0, 36.0,
+                    0.0, 0.0, 1.0, 1.0,
+                    out_ang, 0,
+                    1.0, 0.70, 0.18, 0.98,
+                )
+            }
+            if tool is .Splitter {
+                let rd = place_dir.right()
+                let rp = tile_to_world(
+                    hover_gx.to_f32() + 0.5 + rd.dx().to_f32() * 0.54,
+                    hover_gy.to_f32() + 0.5 + rd.dy().to_f32() * 0.54,
+                )
+                GpuHost.draw_world_quad(
+                    TEX_ARROW, BLEND_ADDITIVE,
+                    rp.x, rp.y - 6.0, 34.0, 34.0,
+                    0.0, 0.0, 1.0, 1.0,
+                    dir_to_iso_angle(rd), 0,
+                    1.0, 0.70, 0.18, 0.95,
+                )
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Commercial-Grade 2.5D HUD (Exact compare-B-25d-sprites.png Polish!)
+// =========================================================================
+
+@derive(Copy)
+pub struct HudState {
+    pub vw: f32,
+    pub vh: f32,
+    pub cam: Camera25D,
+    pub tool: sim.BuildKind,
+    pub place_dir: sim.Dir,
+    pub paused: bool,
+    pub muted: bool,
+    pub hover_active: bool,
+    pub hover_gx: u64,
+    pub hover_gy: u64,
+    pub mouse_x: f32,
+    pub mouse_y: f32,
+}
+
+priv fn submit_hud_text(x: f32, y: f32, px_size: f32, r: f32, g: f32, b: f32, a: f32, s: str) needs { GpuHost } {
+    provide { std.mem.Arena } {
+        let res = try std.ffi.CStr.from_str(s)
+        if res is .Ok(cs) {
+            GpuHost.hud_text(x, y, px_size, r, g, b, a, cs)
+        }
+    }
+}
+
+priv fn dir_short(d: sim.Dir) -> str {
+    match d {
+        .North => "N",
+        .East => "E",
+        .South => "S",
+        .West => "W",
+    }
+}
+
+priv fn count_active_smelters(w: sim.World) -> u64 {
+    let n: u64 = 0u64
+    for i in 0..w.cells.len() {
+        let c = w.cells[i]
+        if c.build is .Smelter {
+            if c.in_count > 0u64 || c.work_ticks > 0u64 || !(c.out_item is .None) {
+                n += 1u64
+            }
+        }
+    }
+    n
+}
+
+priv fn draw_glass_panel(x: f32, y: f32, w: f32, h: f32, border_r: f32, border_g: f32, border_b: f32, top_accent: bool) needs { GpuHost } {
+    // Soft outer drop shadow
+    GpuHost.hud_rect(x - 2.0, y + 2.0, w + 6.0, h + 4.0, 0.02, 0.02, 0.03, 0.45)
+    // Crisp 1.5px frame border
+    GpuHost.hud_rect(x - 1.5, y - 1.5, w + 3.0, h + 3.0, border_r, border_g, border_b, 0.85)
+    // Sleek dark translucent charcoal-slate interior
+    GpuHost.hud_rect(x, y, w, h, 0.082, 0.098, 0.115, 0.90)
+    if top_accent {
+        GpuHost.hud_rect(x, y, w, 2.5, border_r, border_g, border_b, 0.96)
+    }
+}
+
+priv fn draw_dock_slot(
+    sx: f32, sy: f32, key_lbl: str, name_lbl: str,
+    tex_id: i32, icon_w: f32, icon_h: f32,
+    selected: bool, hovered: bool,
+) needs { GpuHost } {
+    let br: f32 = if selected { 0.96 } else if hovered { 0.62 } else { 0.28 }
+    let bg: f32 = if selected { 0.72 } else if hovered { 0.68 } else { 0.33 }
+    let bb: f32 = if selected { 0.22 } else if hovered { 0.74 } else { 0.38 }
+    let ba: f32 = if selected { 0.98 } else if hovered { 0.88 } else { 0.72 }
+
+    GpuHost.hud_rect(sx - 1.5, sy - 1.5, DOCK_SLOT_W + 3.0, DOCK_SLOT_H + 3.0, br, bg, bb, ba)
+    if selected {
+        GpuHost.hud_rect(sx, sy, DOCK_SLOT_W, DOCK_SLOT_H, 0.20, 0.16, 0.08, 0.94)
+        GpuHost.hud_rect(sx, sy, DOCK_SLOT_W, 2.5, 0.98, 0.74, 0.24, 1.0)
+    } else if hovered {
+        GpuHost.hud_rect(sx, sy, DOCK_SLOT_W, DOCK_SLOT_H, 0.15, 0.18, 0.21, 0.92)
+    } else {
+        GpuHost.hud_rect(sx, sy, DOCK_SLOT_W, DOCK_SLOT_H, 0.10, 0.12, 0.145, 0.90)
+    }
+
+    // Small hotkey index top-left
+    submit_hud_text(sx + 5.0, sy + 4.0, 11.0, 0.64, 0.70, 0.75, 0.92, key_lbl)
+
+    // Actual miniature building sprite centered in slot!
+    if tex_id >= 0 {
+        let ix = sx + (DOCK_SLOT_W - icon_w) * 0.5
+        let iy = sy + 6.0 + (40.0 - icon_h) * 0.5
+        GpuHost.hud_sprite(tex_id, BLEND_ALPHA, ix, iy, icon_w, icon_h, 0.0, 0, 1.0, 1.0, 1.0, 1.0)
+    }
+
+    // Crisp bottom label
+    let lr: f32 = if selected { 0.98 } else { 0.84 }
+    let lg: f32 = if selected { 0.88 } else { 0.88 }
+    let lb: f32 = if selected { 0.66 } else { 0.92 }
+    submit_hud_text(sx + 10.0, sy + 49.0, 12.0, lr, lg, lb, 0.98, name_lbl)
+}
+
+pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
+    let vw = hs.vw
+    let vh = hs.vh
+
+    // 1. Top-Left GRID Power Card (matches compare-B-25d-sprites.png!)
+    let gx: f32 = 18.0
+    let gy: f32 = 16.0
+    let gw: f32 = 232.0
+    let gh: f32 = 66.0
+    let power_ok = w.power_supply_mw >= w.power_demand_mw
+    let pr: f32 = if power_ok { 0.95 } else { 0.96 }
+    let pg: f32 = if power_ok { 0.68 } else { 0.28 }
+    let pb: f32 = if power_ok { 0.18 } else { 0.22 }
+    draw_glass_panel(gx, gy, gw, gh, pr, pg, pb, true)
+
+    // Crisp lightning bolt icon on left
+    GpuHost.hud_sprite(TEX_BOLT_ICON, BLEND_ALPHA, gx + 10.0, gy + 12.0, 22.0, 28.0, 0.0, 0, pr, pg, pb, 1.0)
+
+    submit_hud_text(gx + 38.0, gy + 8.0, 11.5, 0.68, 0.73, 0.78, 0.95, "GRID")
+    let grid_val = "${w.power_demand_mw} / ${w.power_supply_mw} MW"
+    submit_hud_text(gx + 38.0, gy + 23.0, 19.5, 0.97, 0.98, 0.99, 1.0, grid_val)
+
+    // Right status pill badge (% load, PAUSED, or MUTE)
+    let pct_u64 = if w.power_supply_mw > 0u64 {
+        (w.power_demand_mw * 100u64) / w.power_supply_mw
+    } else {
+        0u64
+    }
+    let bx = gx + gw - 52.0
+    let by = gy + 10.0
+    if hs.paused {
+        GpuHost.hud_rect(bx - 16.0, by, 58.0, 20.0, 0.42, 0.24, 0.08, 0.94)
+        submit_hud_text(bx - 10.0, by + 4.0, 11.5, 0.98, 0.76, 0.28, 1.0, "PAUSED")
+    } else if hs.muted {
+        GpuHost.hud_rect(bx - 6.0, by, 48.0, 20.0, 0.22, 0.26, 0.30, 0.94)
+        submit_hud_text(bx + 2.0, by + 4.0, 11.5, 0.80, 0.86, 0.90, 1.0, "MUTE")
+    } else if !power_ok {
+        GpuHost.hud_rect(bx - 8.0, by, 50.0, 20.0, 0.46, 0.14, 0.14, 0.96)
+        let pct_str = "${pct_u64}%"
+        submit_hud_text(bx - 2.0, by + 4.0, 12.0, 1.0, 0.46, 0.40, 1.0, pct_str)
+    } else {
+        GpuHost.hud_rect(bx, by, 42.0, 20.0, 0.14, 0.34, 0.22, 0.92)
+        let pct_str = "${pct_u64}%"
+        submit_hud_text(bx + 7.0, by + 4.0, 12.0, 0.44, 0.92, 0.58, 1.0, pct_str)
+    }
+
+    // Amber power load bar
+    let bar_x = gx + 12.0
+    let bar_y = gy + 51.0
+    let bar_w = gw - 24.0
+    let bar_h: f32 = 6.0
+    GpuHost.hud_rect(bar_x, bar_y, bar_w, bar_h, 0.18, 0.22, 0.26, 0.95)
+    let ratio = if w.power_supply_mw > 0u64 {
+        clamp_f32(w.power_demand_mw.to_f32() / w.power_supply_mw.to_f32(), 0.0, 1.0)
+    } else {
+        0.0
+    }
+    GpuHost.hud_rect(bar_x, bar_y, bar_w * ratio, bar_h, pr, pg, pb, 0.98)
+
+    // 1b. Companion IRON PLATE Throughput Card
+    let ix = gx + gw + 10.0
+    let iw: f32 = 192.0
+    draw_glass_panel(ix, gy, iw, gh, 0.38, 0.44, 0.50, false)
+    let active_sm = count_active_smelters(w)
+    let rate_pm = active_sm * 30u64
+    submit_hud_text(ix + 12.0, gy + 8.0, 11.5, 0.68, 0.73, 0.78, 0.95, "IRON PLATE")
+    let rate_str = "+${rate_pm}/m"
+    submit_hud_text(ix + 12.0, gy + 23.0, 19.5, 0.97, 0.98, 0.99, 1.0, rate_str)
+    let sub_str = "${active_sm}× Smelters · ${w.total_plates_smelted} made"
+    submit_hud_text(ix + 12.0, gy + 47.0, 11.5, 0.48, 0.80, 0.56, 0.96, sub_str)
+    // Crisp mini Iron Plate icon on right side of card
+    GpuHost.hud_sprite(TEX_ITEM_PLATE, BLEND_ALPHA, ix + iw - 42.0, gy + 14.0, 32.0, 32.0, 0.0, 0, 1.0, 1.0, 1.0, 1.0)
+
+    // 2. Top-Right On-Demand Hover Ratio Popup (ONLY when hovering a placed building!)
+    if hs.hover_active && hs.hover_gx < w.width && hs.hover_gy < w.height {
+        let hc = w.cell(hs.hover_gx, hs.hover_gy)
+        if !(hc.build is .Empty) {
+            let pw: f32 = 348.0
+            let ph: f32 = 96.0
+            let px = vw - pw - 22.0
+            let py: f32 = 18.0
+
+            // Subtle amber leader line connecting popup to hovered building on screen!
+            let b_wp = tile_to_world(hs.hover_gx.to_f32() + 0.5, hs.hover_gy.to_f32() + 0.5)
+            let b_sp = world_to_screen(b_wp.x, b_wp.y - 44.0, hs.cam, vw, vh)
+            if b_sp.x > 40.0 && b_sp.x < px - 12.0 && b_sp.y > 40.0 && b_sp.y < vh - 96.0 {
+                let knee_x = px - 22.0
+                let knee_y = py + 44.0
+                GpuHost.hud_line(px, knee_y, knee_x, knee_y, 1.5, 0.92, 0.68, 0.22, 0.82)
+                GpuHost.hud_line(knee_x, knee_y, b_sp.x, b_sp.y, 1.5, 0.92, 0.68, 0.22, 0.72)
+                GpuHost.hud_rect(b_sp.x - 3.0, b_sp.y - 3.0, 6.0, 6.0, 0.98, 0.74, 0.24, 0.95)
+            }
+
+            draw_glass_panel(px, py, pw, ph, 0.92, 0.68, 0.20, true)
+
+            let title = match hc.build {
+                .Core => "CENTRAL CORE",
+                .Miner => "ORE MINER",
+                .Smelter => "BLAST SMELTER",
+                .RollerTrough => if hc.is_bridge { "STEEL TRUSS BRIDGE" } else { "QUARRY APRON BELT" },
+                .Splitter => "DUAL SPLITTER",
+                .Wall => "BASTION WALL",
+                .Empty => "",
+            }
+            let spec = match hc.build {
+                .Core => "+24 MW Supply · Central Item Sink",
+                .Miner => "60/m Ore Out · 6 MW · Dir ${dir_short(hc.dir)}",
+                .Smelter => "30/m Ore → 30/m Plate · 6 MW",
+                .RollerTrough => "60/m Quarry Belt · Auto-Bridge · 0 MW",
+                .Splitter => "60/m → 30/m + 30/m Split · 0 MW",
+                .Wall => "Ferro-Steel Choke Armor · 0 MW",
+                .Empty => "",
+            }
+
+            submit_hud_text(px + 14.0, py + 12.0, 16.5, 0.97, 0.98, 0.99, 1.0, title)
+
+            let is_active = match hc.build {
+                .Smelter => hc.in_count > 0u64 || hc.work_ticks > 0u64 || !(hc.out_item is .None),
+                .Miner | .Core | .Wall => true,
+                .RollerTrough | .Splitter => !(hc.item is .None),
+                .Empty => false,
+            }
+            let sx = px + pw - 78.0
+            if is_active {
+                GpuHost.hud_rect(sx, py + 16.0, 8.0, 8.0, 0.36, 0.92, 0.56, 1.0)
+                submit_hud_text(sx + 13.0, py + 13.0, 12.5, 0.44, 0.94, 0.60, 1.0, "ACTIVE")
+            } else {
+                GpuHost.hud_rect(sx + 10.0, py + 16.0, 8.0, 8.0, 0.62, 0.66, 0.70, 0.90)
+                submit_hud_text(sx + 23.0, py + 13.0, 12.5, 0.68, 0.72, 0.76, 0.95, "IDLE")
+            }
+
+            submit_hud_text(px + 14.0, py + 41.0, 13.5, 0.84, 0.88, 0.92, 0.96, spec)
+
+            if hc.build is .Smelter {
+                let needed = sim.SMELTER_PERIOD_TICKS * 1000u64
+                let cyc_pct = if needed > 0u64 {
+                    let raw = (hc.work_ticks * 100u64) / needed
+                    if raw > 100u64 { 100u64 } else { raw }
+                } else {
+                    0u64
+                }
+                submit_hud_text(px + 14.0, py + 69.0, 11.5, 0.64, 0.70, 0.76, 0.95, "SMELTING CYCLE")
+                let cbx = px + 124.0
+                let cby = py + 72.0
+                let cbw: f32 = 166.0
+                let cbh: f32 = 7.0
+                GpuHost.hud_rect(cbx, cby, cbw, cbh, 0.18, 0.22, 0.26, 0.95)
+                let cf = clamp_f32(cyc_pct.to_f32() / 100.0, 0.0, 1.0)
+                GpuHost.hud_rect(cbx, cby, cbw * cf, cbh, 0.95, 0.64, 0.16, 0.98)
+                let cp_str = "${cyc_pct}%"
+                submit_hud_text(cbx + cbw + 10.0, py + 68.0, 12.5, 0.96, 0.74, 0.26, 1.0, cp_str)
+            } else if hc.build is .Miner {
+                let needed = sim.MINER_PERIOD_TICKS * 1000u64
+                let cyc_pct = if needed > 0u64 {
+                    let raw = (hc.work_ticks * 100u64) / needed
+                    if raw > 100u64 { 100u64 } else { raw }
+                } else {
+                    0u64
+                }
+                submit_hud_text(px + 14.0, py + 69.0, 11.5, 0.64, 0.70, 0.76, 0.95, "DRILL CYCLE")
+                let cbx = px + 106.0
+                let cby = py + 72.0
+                let cbw: f32 = 184.0
+                let cbh: f32 = 7.0
+                GpuHost.hud_rect(cbx, cby, cbw, cbh, 0.18, 0.22, 0.26, 0.95)
+                let cf = clamp_f32(cyc_pct.to_f32() / 100.0, 0.0, 1.0)
+                GpuHost.hud_rect(cbx, cby, cbw * cf, cbh, 0.34, 0.86, 0.94, 0.98)
+                let cp_str = "${cyc_pct}%"
+                submit_hud_text(cbx + cbw + 10.0, py + 68.0, 12.5, 0.38, 0.90, 0.96, 1.0, cp_str)
+            } else {
+                let status = match hc.build {
+                    .Core => "Grid Online  ·  Mined ${w.total_ore_mined} Ore",
+                    .RollerTrough | .Splitter => match hc.item {
+                        .IronOre => "Cargo: Iron Ore",
+                        .IronPlate => "Cargo: Iron Plate",
+                        .Coal => "Cargo: Coal",
+                        .None => "Cargo: Clear",
+                    },
+                    .Wall => "Armor: Intact",
+                    _ => "",
+                }
+                submit_hud_text(px + 14.0, py + 68.0, 12.5, 0.38, 0.88, 0.94, 0.96, status)
+            }
+        }
+    }
+
+    // 3. Bottom-Center Clickable 6-Slot Build Dock with Actual Miniature Sprites!
+    let dw = dock_total_width()
+    let dh = dock_total_height()
+    let dx = (vw - dw) * 0.5
+    let dy = vh - dh - DOCK_MARGIN_BOTTOM
+    draw_glass_panel(dx, dy, dw, dh, 0.34, 0.40, 0.46, false)
+
+    let hov_slot = dock_hit_slot(hs.mouse_x, hs.mouse_y, vw, vh)
+    let sy = dy + DOCK_PAD
+    let sx0 = dx + DOCK_PAD
+
+    draw_dock_slot(
+        sx0 + 0.0 * (DOCK_SLOT_W + DOCK_GAP), sy, "1", "Belt",
+        TEX_BELT, 48.0, 37.0,
+        hs.tool is .RollerTrough, hov_slot == .Some(0),
+    )
+    draw_dock_slot(
+        sx0 + 1.0 * (DOCK_SLOT_W + DOCK_GAP), sy, "2", "Splitter",
+        TEX_SPLITTER, 44.0, 37.0,
+        hs.tool is .Splitter, hov_slot == .Some(1),
+    )
+    draw_dock_slot(
+        sx0 + 2.0 * (DOCK_SLOT_W + DOCK_GAP), sy, "3", "Miner",
+        TEX_MINER, 42.0, 39.0,
+        hs.tool is .Miner, hov_slot == .Some(2),
+    )
+    draw_dock_slot(
+        sx0 + 3.0 * (DOCK_SLOT_W + DOCK_GAP), sy, "4", "Smelter",
+        TEX_SMELTER, 42.0, 40.0,
+        hs.tool is .Smelter, hov_slot == .Some(3),
+    )
+    draw_dock_slot(
+        sx0 + 4.0 * (DOCK_SLOT_W + DOCK_GAP), sy, "5", "Wall",
+        TEX_WALL, 44.0, 38.0,
+        hs.tool is .Wall, hov_slot == .Some(4),
+    )
+
+    // Slot 5: [R] Dir (clickable rotate button showing live isometric direction chevron!)
+    let rsx = sx0 + 5.0 * (DOCK_SLOT_W + DOCK_GAP)
+    let r_hov = hov_slot == .Some(5)
+    let dir_name = "Dir ${dir_short(hs.place_dir)}"
+    draw_dock_slot(rsx, sy, "R", dir_name, -1, 0.0, 0.0, false, r_hov)
+    GpuHost.hud_sprite(
+        TEX_ARROW, BLEND_ALPHA,
+        rsx + (DOCK_SLOT_W - 28.0) * 0.5, sy + 13.0, 28.0, 28.0,
+        dir_to_iso_angle(hs.place_dir), 0,
+        0.96, 0.72, 0.22, 1.0,
+    )
+}

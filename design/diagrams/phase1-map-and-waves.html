@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Phase 1 Starter Pocket & Wave 1–5 Arc</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+    color: var(--foreground, #e5e7eb);
+    line-height: 1.4;
+  }
+  .wrap {
+    width: 100%;
+    max-width: 728px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .panel {
+    background: var(--card, #181c22);
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    border-radius: var(--radius, 10px);
+    padding: 12px;
+  }
+  .sec-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 9px;
+    gap: 8px;
+  }
+  .sec-title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--muted-foreground, #9ca3af);
+  }
+  .sec-hint {
+    font-size: 11px;
+    color: var(--muted-foreground, #9ca3af);
+  }
+  svg.map {
+    width: 100%;
+    height: 268px;
+    display: block;
+    background: #1a2126;
+    border-radius: 7px;
+    border: 1px solid rgba(255,255,255,0.08);
+  }
+
+  /* 5-Wave Escalation Strip */
+  .waves {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 7px;
+  }
+  @media (max-width: 600px) {
+    .waves { grid-template-columns: 1fr; }
+  }
+  .wcard {
+    background: #12161b;
+    border: 1px solid rgba(255,255,255,0.09);
+    border-radius: 7px;
+    padding: 8px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .wcard:hover { border-color: rgba(251,191,36,0.5); }
+  .wcard.active {
+    border-color: #f59e0b;
+    background: color-mix(in srgb, #f59e0b 11%, #12161b);
+  }
+  .wnum {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #fbbf24;
+  }
+  .wtitle {
+    font-size: 12px;
+    font-weight: 700;
+    color: #f8fafc;
+  }
+  .wteach {
+    font-size: 10.5px;
+    color: #94a3b8;
+  }
+  .wbar {
+    height: 4px;
+    border-radius: 2px;
+    background: #1e293b;
+    margin-top: auto;
+    overflow: hidden;
+  }
+  .wfill { height: 100%; border-radius: 2px; }
+
+  .detail-bar {
+    margin-top: 9px;
+    padding: 9px 11px;
+    background: #12161b;
+    border: 1px solid rgba(251,191,36,0.28);
+    border-radius: 7px;
+    font-size: 12px;
+    color: #e2e8f0;
+  }
+  .detail-bar strong { color: #fde68a; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- Starter Pocket Tactical Blueprint -->
+  <div class="panel">
+    <div class="sec-head">
+      <span class="sec-title">Zone 1 · Alpine-Canyon Starter Pocket (90° Grid Blueprint · ~48 × 32 Tiles)</span>
+      <span class="sec-hint">Natural cliffs &amp; turquoise river create 1 clean starter choke</span>
+    </div>
+    <svg class="map" viewBox="0 0 704 268" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <pattern id="g90" width="16" height="16" patternUnits="userSpaceOnUse">
+          <path d="M 16 0 L 0 0 0 16" fill="none" stroke="rgba(255,255,255,0.04)" stroke-width="1"/>
+        </pattern>
+        <linearGradient id="riv" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#195c68"/>
+          <stop offset="50%" stop-color="#288e9e"/>
+          <stop offset="100%" stop-color="#17515c"/>
+        </linearGradient>
+        <marker id="arR" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+          <path d="M0 1 L10 5 L0 9z" fill="#f87171"/>
+        </marker>
+      </defs>
+
+      <!-- Base Terrain -->
+      <rect width="704" height="268" fill="#2d3332"/>
+      <rect width="704" height="268" fill="url(#g90)"/>
+
+      <!-- Upper & Lower Alpine Basalt Cliff Walls -->
+      <path d="M 0 0 L 704 0 L 704 42 L 545 48 L 442 74 L 386 74 L 330 34 L 0 38 Z" fill="#171c20" stroke="#525b66" stroke-width="1.5"/>
+      <path d="M 0 268 L 704 268 L 704 224 L 545 218 L 442 192 L 386 192 L 330 234 L 0 230 Z" fill="#171c20" stroke="#525b66" stroke-width="1.5"/>
+
+      <!-- Turquoise River Gorge (separates Zone 1 from Zone 2!) -->
+      <path d="M 468 42 C 488 104, 462 162, 480 226 L 516 226 C 498 162, 524 104, 504 42 Z" fill="url(#riv)" stroke="#5eead4" stroke-opacity="0.35" stroke-width="1.3"/>
+      <!-- Natural Stone Ford where Zone 1 Waves Cross -->
+      <rect x="462" y="108" width="60" height="52" rx="3" fill="#444c54" stroke="#94a3b8" stroke-width="1.5"/>
+      <text x="492" y="137" text-anchor="middle" fill="#e2e8f0" font-size="9" font-weight="700">FORD</text>
+
+      <!-- Safe Factory Floor Zone Label -->
+      <rect x="24" y="48" width="208" height="18" rx="3" fill="rgba(15,23,42,0.7)"/>
+      <text x="32" y="60" fill="#94a3b8" font-size="9.5" font-weight="700" letter-spacing="0.06em">SAFE FACTORY FLOOR (BUILD ZONE)</text>
+
+      <!-- Central Core (West end) -->
+      <rect x="34" y="108" width="48" height="48" rx="6" fill="#1e293b" stroke="#38bdf8" stroke-width="2.2"/>
+      <circle cx="58" cy="132" r="11" fill="#0284c7" stroke="#bae6fd" stroke-width="1.5"/>
+      <text x="58" y="170" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-weight="700">CORE (+24 MW)</text>
+
+      <!-- Resource Veins (Cleanly spaced for 90° belts!) -->
+      <!-- Iron North -->
+      <rect x="136" y="72" width="46" height="28" rx="4" fill="#475569" stroke="#cbd5e1" stroke-width="1.3"/>
+      <text x="159" y="89" text-anchor="middle" fill="#f8fafc" font-size="9.5" font-weight="700">IRON ×2</text>
+
+      <!-- Iron Mid-South (2nd expansion patch inside Zone 1) -->
+      <rect x="244" y="190" width="46" height="26" rx="4" fill="#3f4a56" stroke="#94a3b8" stroke-dasharray="3 2" stroke-width="1.2"/>
+      <text x="267" y="206" text-anchor="middle" fill="#cbd5e1" font-size="8.5" font-weight="600">IRON #2</text>
+
+      <!-- Coal South-West -->
+      <rect x="136" y="174" width="46" height="28" rx="4" fill="#27303a" stroke="#94a3b8" stroke-width="1.3"/>
+      <text x="159" y="191" text-anchor="middle" fill="#cbd5e1" font-size="9.5" font-weight="700">COAL ×2</text>
+
+      <!-- Suggested Outbound Ammo & Inbound Salvage Flow Arrows -->
+      <path d="M 182 86 L 260 86 L 260 116 L 392 116" fill="none" stroke="#f59e0b" stroke-width="2.6"/>
+      <text x="318" y="109" text-anchor="middle" fill="#fde68a" font-size="8.5" font-weight="700">Ammo Out (60/m) →</text>
+
+      <path d="M 392 152 L 220 152 L 220 132 L 86 132" fill="none" stroke="#a78bfa" stroke-width="2.2" stroke-dasharray="5 3"/>
+      <text x="290" y="166" text-anchor="middle" fill="#ddd6fe" font-size="8.5" font-weight="700">← Salvage Return → Core Lab</text>
+
+      <!-- Bastion Chokepoint Line -->
+      <line x1="408" y1="76" x2="408" y2="190" stroke="#e2e8f0" stroke-width="6" stroke-linecap="round"/>
+      <circle cx="408" cy="108" r="6.5" fill="#f59e0b" stroke="#111827" stroke-width="1.4"/>
+      <circle cx="408" cy="134" r="6.5" fill="#38bdf8" stroke="#111827" stroke-width="1.4"/>
+      <circle cx="408" cy="160" r="6" fill="#a78bfa" stroke="#111827" stroke-width="1.4"/>
+      <text x="408" y="67" text-anchor="middle" fill="#f1f5f9" font-size="9" font-weight="700">BASTION LINE</text>
+
+      <!-- Enemy Wave Breach (Zone 2 side) -->
+      <rect x="572" y="114" width="106" height="40" rx="6" fill="#450a0a" stroke="#f87171" stroke-width="1.6"/>
+      <text x="625" y="131" text-anchor="middle" fill="#fecaca" font-size="9.5" font-weight="800">BREACH GATE</text>
+      <text x="625" y="145" text-anchor="middle" fill="#fca5a5" font-size="8.5">Waves 1–5 Spawn</text>
+
+      <line x1="570" y1="134" x2="528" y2="134" stroke="#f87171" stroke-width="2.8" stroke-dasharray="5 4" marker-end="url(#arR)"/>
+      <line x1="460" y1="134" x2="424" y2="134" stroke="#f87171" stroke-width="2.8" stroke-dasharray="5 4" marker-end="url(#arR)"/>
+
+      <!-- Future Zone 2 Preview Badge -->
+      <rect x="540" y="54" width="144" height="32" rx="5" fill="rgba(15,23,42,0.78)" stroke="#38bdf8" stroke-dasharray="3 2" stroke-width="1.1"/>
+      <text x="612" y="68" text-anchor="middle" fill="#7dd3fc" font-size="9" font-weight="700">ZONE 2 (COPPER + CRYSTAL)</text>
+      <text x="612" y="80" text-anchor="middle" fill="#94a3b8" font-size="8">Unlock Bridge after Wave 5!</text>
+    </svg>
+  </div>
+
+  <!-- Wave 1-5 Pacing Arc -->
+  <div class="panel">
+    <div class="sec-head">
+      <span class="sec-title">First 5 Waves · Pacing &amp; Teaching Curve (Click a wave to inspect)</span>
+      <span class="sec-hint">Goal: Beat Wave 5 to unlock Zone 2 Bridge</span>
+    </div>
+    <div class="waves">
+      <div class="wcard active" data-w="1" onclick="selWave(1)">
+        <span class="wnum">Wave 1</span>
+        <span class="wtitle">First Contact</span>
+        <span class="wteach">Teaches Iron → Ammo belt &amp; wall</span>
+        <div class="wbar"><div class="wfill" style="width:20%; background:#6ee7b7"></div></div>
+      </div>
+      <div class="wcard" data-w="2" onclick="selWave(2)">
+        <span class="wnum">Wave 2</span>
+        <span class="wtitle">Swarm Surge</span>
+        <span class="wteach">Tests belt saturation &amp; Coal Power</span>
+        <div class="wbar"><div class="wfill" style="width:40%; background:#fbbf24"></div></div>
+      </div>
+      <div class="wcard" data-w="3" onclick="selWave(3)">
+        <span class="wnum">Wave 3</span>
+        <span class="wtitle">Shielded Push</span>
+        <span class="wteach">Arc Pylons + Capacitor spikes!</span>
+        <div class="wbar"><div class="wfill" style="width:60%; background:#38bdf8"></div></div>
+      </div>
+      <div class="wcard" data-w="4" onclick="selWave(4)">
+        <span class="wnum">Wave 4</span>
+        <span class="wtitle">Salvage Rush</span>
+        <span class="wteach">Two-way Drones → Tech Packs</span>
+        <div class="wbar"><div class="wfill" style="width:80%; background:#c4b5fd"></div></div>
+      </div>
+      <div class="wcard" data-w="5" onclick="selWave(5)">
+        <span class="wnum">Wave 5 · Boss</span>
+        <span class="wtitle">Breacher Siege</span>
+        <span class="wteach">Full stress test → Zone 2 Unlock!</span>
+        <div class="wbar"><div class="wfill" style="width:100%; background:#f87171"></div></div>
+      </div>
+    </div>
+
+    <div class="detail-bar" id="w-detail">
+      <strong>Wave 1 — First Contact (8× Skitter-Drones):</strong> Light scouting pack crossing the river ford. Easily held by 1–2 Twin Autocannons powered off your Core's starter +24 MW — teaches mining, smelting, and watching shells flow onto your wall.
+    </div>
+  </div>
+</div>
+
+<script>
+const details = {
+  1: '<strong>Wave 1 — First Contact (8× Skitter-Drones):</strong> Light scouting pack crossing the river ford. Easily held by 1–2 Twin Autocannons powered off your Core\'s starter +24 MW — teaches mining, smelting, and watching shells flow onto your wall.',
+  2: '<strong>Wave 2 — Swarm Surge (20× Skitter-Drones):</strong> Larger rapid wave that drains under-fed guns dry! Rewards getting your first full 60/m Iron line + Coal Boiler (+72 MW) online and placing your first Scavenger Drone Bay.',
+  3: '<strong>Wave 3 — Shielded Push (14× Skitters + 4× Shielded Striders):</strong> Introduces energy shields that shrug off light bullets until an Arc Discharge Pylon cracks and slows them — triggering your first real wave-time power spike &amp; Capacitor test!',
+  4: '<strong>Wave 4 — Salvage Rush (20× Skitters + 8× Shielded Striders):</strong> Sustained dual-threat wave. Your Scavenger Drones return a steady stream of Enemy Cores so your Tech Assembler can craft Frontier Tech Packs to research the Steel Truss Bridge.',
+  5: '<strong>Wave 5 — Breacher Siege (1× Armored Breacher + Escort Pack):</strong> Phase 1 climax! Tests sustained ammo flow, Capacitor reserve under full Arc fire, and wall durability. Defeating it + feeding the Core Lab unlocks the Zone 2 River Bridge!'
+};
+
+function selWave(n) {
+  document.querySelectorAll('.wcard').forEach(c => c.classList.toggle('active', Number(c.dataset.w) === n));
+  document.getElementById('w-detail').innerHTML = details[n];
+}
+</script>
+</body>
+</html>

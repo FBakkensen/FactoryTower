@@ -1,0 +1,442 @@
+namespace sim
+
+pub struct World {
+    pub width: u64,
+    pub height: u64,
+    pub tick: u64,
+    pub cells: Vec<Cell>,
+
+    // Telemetry & verification counters
+    pub total_ore_mined: u64,
+    pub total_plates_smelted: u64,
+    pub total_items_delivered: u64,
+    pub power_supply_mw: u64,
+    pub power_demand_mw: u64,
+}
+
+pub fn cell_idx(w: u64, x: u64, y: u64) -> u64 {
+    y * w + x
+}
+
+pub fn in_bounds(w: u64, h: u64, x: i64, y: i64) -> bool {
+    x >= 0 && y >= 0 && x.to_u64() < w && y.to_u64() < h
+}
+
+priv fn build_zone1_terrain(w: u64, h: u64) -> Vec<Cell> {
+    let cells: Vec<Cell> = Vec.with_capacity(w * h)
+    for y in 0..h {
+        for x in 0..w {
+            let c = Cell {}
+            // Natural Alpine-Canyon basalt cliffs narrowing to the Bastion Line choke (x = 26..30)
+            let choke_dist = if x < 24u64 {
+                24u64 - x
+            } else if x > 30u64 {
+                x - 30u64
+            } else {
+                0u64
+            }
+            let top_cliff = if x >= 22u64 && x <= 32u64 {
+                if choke_dist == 0u64 { 8u64 } else { 8u64 - (choke_dist / 2u64) }
+            } else {
+                4u64
+            }
+            let bot_cliff = h - top_cliff
+
+            // Gentle winding turquoise river gorge around x = 32..34
+            let river_center: i64 = 33 + (if y < 10u64 { -1 } else if y > 22u64 { 1 } else { 0 })
+            let xi = x.to_i64()
+
+            if y < top_cliff || y >= bot_cliff {
+                c.terrain = .Cliff
+                c.elevation = 2u8
+            } else if xi >= river_center - 1 && xi <= river_center + 1 {
+                if y >= 13u64 && y <= 18u64 {
+                    c.terrain = .Ford
+                    c.elevation = 1u8
+                } else {
+                    c.terrain = .River
+                    c.elevation = 0u8
+                }
+            } else {
+                c.terrain = .Ground
+                c.elevation = 1u8
+            }
+
+            // Starter Zone 1 Resource Patches (cleanly aligned on 90-degree grid)
+            // Iron Patch #1 (North-West)
+            if x >= 9u64 && x <= 11u64 && y >= 8u64 && y <= 10u64 {
+                c.terrain = .IronOre
+            }
+            // Coal Patch (South-West)
+            if x >= 9u64 && x <= 11u64 && y >= 21u64 && y <= 23u64 {
+                c.terrain = .CoalOre
+            }
+            // Iron Patch #2 (Mid-South)
+            if x >= 18u64 && x <= 20u64 && y >= 21u64 && y <= 23u64 {
+                c.terrain = .IronOre
+            }
+            // Zone 2 Preview Patches (East of Turquoise River)
+            if x >= 38u64 && x <= 40u64 && y >= 8u64 && y <= 10u64 {
+                c.terrain = .CopperOre
+            }
+            if x >= 38u64 && x <= 40u64 && y >= 20u64 && y <= 22u64 {
+                c.terrain = .CrystalOre
+            }
+
+            cells.push(c)
+        }
+    }
+    cells
+}
+
+pub fn World.new_zone1_empty() -> World {
+    let cells = build_zone1_terrain(MAP_W, MAP_H)
+    let w = World {
+        width: MAP_W,
+        height: MAP_H,
+        tick: 0u64,
+        cells: move cells,
+        total_ore_mined: 0u64,
+        total_plates_smelted: 0u64,
+        total_items_delivered: 0u64,
+        power_supply_mw: 0u64,
+        power_demand_mw: 0u64,
+    }
+    let _ = w.place(4u64, 15u64, .Core, .East)
+    w.recompute_power()
+    w
+}
+
+/// Zone 1 pocket with a live starter Iron -> Splitter -> 2x Smelters -> Roller-Trough line
+/// plus starter Bastion Wall so the player immediately sees an exact 60/min factory running.
+pub fn World.new_zone1_demo() -> World {
+    let w = World.new_zone1_empty()
+
+    // 1x Iron Miner (60/m) -> T1 Roller-Trough -> Splitter (30/m + 30/m) -> 2x Blast Smelters (60/m Plates!)
+    let _ = w.place(10u64, 9u64, .Miner, .East)
+    let _ = w.place(11u64, 9u64, .RollerTrough, .East)
+    let _ = w.place(12u64, 9u64, .RollerTrough, .East)
+    let _ = w.place(13u64, 9u64, .Splitter, .East)
+
+    // Top branch -> Smelter 1 at (16, 9)
+    let _ = w.place(14u64, 9u64, .RollerTrough, .East)
+    let _ = w.place(15u64, 9u64, .RollerTrough, .East)
+    let _ = w.place(16u64, 9u64, .Smelter, .East)
+
+    // Right/South branch from Splitter -> Smelter 2 at (16, 12)
+    let _ = w.place(13u64, 10u64, .RollerTrough, .South)
+    let _ = w.place(13u64, 11u64, .RollerTrough, .South)
+    let _ = w.place(13u64, 12u64, .RollerTrough, .East)
+    let _ = w.place(14u64, 12u64, .RollerTrough, .East)
+    let _ = w.place(15u64, 12u64, .RollerTrough, .East)
+    let _ = w.place(16u64, 12u64, .Smelter, .East)
+
+    // Output Roller-Troughs merging both Smelters (60/m Iron Plates!) toward the Bastion Line
+    let _ = w.place(17u64, 9u64, .RollerTrough, .East)
+    let _ = w.place(18u64, 9u64, .RollerTrough, .East)
+    let _ = w.place(19u64, 9u64, .RollerTrough, .South)
+    let _ = w.place(19u64, 10u64, .RollerTrough, .South)
+    let _ = w.place(19u64, 11u64, .RollerTrough, .South)
+
+    let _ = w.place(17u64, 12u64, .RollerTrough, .East)
+    let _ = w.place(18u64, 12u64, .RollerTrough, .East)
+    let _ = w.place(19u64, 12u64, .RollerTrough, .East)
+    let _ = w.place(20u64, 12u64, .RollerTrough, .East)
+    let _ = w.place(21u64, 12u64, .RollerTrough, .East)
+    let _ = w.place(22u64, 12u64, .RollerTrough, .East)
+    let _ = w.place(23u64, 12u64, .RollerTrough, .East)
+    let _ = w.place(24u64, 12u64, .RollerTrough, .East)
+    let _ = w.place(25u64, 12u64, .RollerTrough, .East)
+
+    // Bastion Wall framing the choke point at x = 27
+    for y in 9u64..23u64 {
+        if y != 12u64 && y != 15u64 && y != 16u64 {
+            let _ = w.place(27u64, y, .Wall, .East)
+        }
+    }
+    // Sample Auto-Bridge across the Turquoise River Gorge (North crossing at y = 11)
+    for x in 31u64..36u64 {
+        let _ = w.place(x, 11u64, .RollerTrough, .East)
+    }
+
+    w.recompute_power()
+    w
+}
+
+pub fn World.cell(world: World, x: u64, y: u64) -> Cell {
+    world.cells[cell_idx(world.width, x, y)]
+}
+
+pub fn World.can_place(world: World, x: u64, y: u64, kind: BuildKind) -> bool {
+    if x >= world.width || y >= world.height { return false }
+    let c = world.cells[cell_idx(world.width, x, y)]
+    if c.terrain is .Cliff { return false }
+    if c.build is .Core { return false }
+
+    match kind {
+        .Empty => true,
+        .Core => c.terrain is .Ground,
+        .Miner => c.terrain is .IronOre || c.terrain is .CoalOre || c.terrain is .CopperOre || c.terrain is .CrystalOre,
+        .RollerTrough => true, // Auto-bridges over River tiles!
+        .Splitter => !(c.terrain is .River),
+        .Smelter => !(c.terrain is .River),
+        .Wall => !(c.terrain is .River),
+    }
+}
+
+pub fn World.place(mut world: World, x: u64, y: u64, kind: BuildKind, dir: Dir) -> bool {
+    if !world.can_place(x, y, kind) { return false }
+    let idx = cell_idx(world.width, x, y)
+    let c = world.cells[idx]
+    c.build = kind
+    c.dir = dir
+    c.is_bridge = (kind is .RollerTrough) && (c.terrain is .River)
+    c.item = .None
+    c.progress = 0u64
+    c.moved_tick = 0u64
+    c.in_item = .None
+    c.in_count = 0u64
+    c.work_ticks = 0u64
+    c.out_item = .None
+    c.split_toggle = false
+    world.cells[idx] = c
+    world.recompute_power()
+    true
+}
+
+pub fn World.remove(mut world: World, x: u64, y: u64) -> bool {
+    if x >= world.width || y >= world.height { return false }
+    let idx = cell_idx(world.width, x, y)
+    let c = world.cells[idx]
+    if c.build is .Core || c.build is .Empty { return false }
+    c.build = .Empty
+    c.is_bridge = false
+    c.item = .None
+    c.progress = 0u64
+    c.in_item = .None
+    c.in_count = 0u64
+    c.work_ticks = 0u64
+    c.out_item = .None
+    world.cells[idx] = c
+    world.recompute_power()
+    true
+}
+
+pub fn World.recompute_power(mut world: World) {
+    let supply: u64 = 0u64
+    let demand: u64 = 0u64
+    for i in 0..world.cells.len() {
+        match world.cells[i].build {
+            .Core => supply += CORE_POWER_MW,
+            .Miner => demand += MINER_POWER_MW,
+            .Smelter => demand += SMELTER_POWER_MW,
+            _ => {}
+        }
+    }
+    world.power_supply_mw = supply
+    world.power_demand_mw = demand
+}
+
+/// Try to insert `item` into target cell `(nx, ny)`.
+/// Returns true if accepted (belt/splitter empty, smelter has buffer space, or Core/Wall sink).
+priv fn World.try_accept(mut world: World, nx: i64, ny: i64, item: ItemKind, cur_tick: u64) -> bool {
+    if !in_bounds(world.width, world.height, nx, ny) { return false }
+    let idx = cell_idx(world.width, nx.to_u64(), ny.to_u64())
+    let dst = world.cells[idx]
+    match dst.build {
+        .RollerTrough | .Splitter => {
+            if dst.item is .None {
+                dst.item = item
+                dst.progress = 0u64
+                dst.moved_tick = cur_tick
+                world.cells[idx] = dst
+                true
+            } else {
+                false
+            }
+        }
+        .Smelter => {
+            if (item is .IronOre) && dst.in_count < 2u64 {
+                dst.in_item = .IronOre
+                dst.in_count += 1u64
+                world.cells[idx] = dst
+                true
+            } else {
+                false
+            }
+        }
+        .Core => {
+            world.total_items_delivered += 1u64
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Advance the deterministic simulation by exactly 1 fixed tick (1/60 s).
+pub fn World.step_tick(mut world: World) {
+    world.tick += 1u64
+    let cur_tick = world.tick
+    let w = world.width
+    let h = world.height
+
+    // 1. Advance items along Roller-Troughs & Splitters (iterative downstream pass so
+    //    adjacent belt chains advance smoothly in a single tick without 1-tick gaps).
+    let total = w * h
+    let progressed: Vec<bool> = Vec.filled(total, false)
+
+    // First advance progress counters for all belt/splitter items by T1_BELT_SPEED.
+    for i in 0..total {
+        let c = world.cells[i]
+        if (c.build is .RollerTrough || c.build is .Splitter) && !(c.item is .None) {
+            c.progress += T1_BELT_SPEED
+            if c.progress > TILE_UNITS {
+                c.progress = TILE_UNITS
+            }
+            world.cells[i] = c
+        }
+    }
+
+    // Propagate ready handoffs (progress >= TILE_UNITS) until fixed point (bounded by belt chain).
+    let changed = true
+    while changed {
+        changed = false
+        for y in 0..h {
+            for x in 0..w {
+                let idx = cell_idx(w, x, y)
+                if progressed[idx] { continue }
+                let c = world.cells[idx]
+                if !(c.build is .RollerTrough || c.build is .Splitter) { continue }
+                if c.item is .None || c.progress < TILE_UNITS || c.moved_tick == cur_tick { continue }
+
+                let handed = false
+                if c.build is .RollerTrough {
+                    let nx = x.to_i64() + c.dir.dx()
+                    let ny = y.to_i64() + c.dir.dy()
+                    handed = world.try_accept(nx, ny, c.item, cur_tick)
+                } else {
+                    // Splitter: alternates Straight (c.dir) and Right (c.dir.right())
+                    let d_first = if c.split_toggle { c.dir.right() } else { c.dir }
+                    let d_second = if c.split_toggle { c.dir } else { c.dir.right() }
+                    if world.try_accept(x.to_i64() + d_first.dx(), y.to_i64() + d_first.dy(), c.item, cur_tick) {
+                        handed = true
+                        let sc = world.cells[idx]
+                        sc.split_toggle = !c.split_toggle
+                        world.cells[idx] = sc
+                    } else if world.try_accept(x.to_i64() + d_second.dx(), y.to_i64() + d_second.dy(), c.item, cur_tick) {
+                        handed = true
+                        let sc = world.cells[idx]
+                        sc.split_toggle = !c.split_toggle
+                        world.cells[idx] = sc
+                    }
+                }
+
+                if handed {
+                    let sc = world.cells[idx]
+                    sc.item = .None
+                    sc.progress = 0u64
+                    world.cells[idx] = sc
+                    progressed[idx] = true
+                    changed = true
+                }
+            }
+        }
+    }
+
+    // 2. Step Production Machines (Miners & Blast Smelters)
+    // Compute integer power satisfaction (0..1000); full speed when supply >= demand.
+    let sat_num = if world.power_demand_mw == 0u64 || world.power_supply_mw >= world.power_demand_mw {
+        1000u64
+    } else {
+        (world.power_supply_mw * 1000u64) / world.power_demand_mw
+    }
+
+    for y in 0..h {
+        for x in 0..w {
+            let idx = cell_idx(w, x, y)
+            let c = world.cells[idx]
+
+            if c.build is .Miner {
+                // Try to output previously finished item first
+                if !(c.out_item is .None) {
+                    let nx = x.to_i64() + c.dir.dx()
+                    let ny = y.to_i64() + c.dir.dy()
+                    if world.try_accept(nx, ny, c.out_item, cur_tick) {
+                        c.out_item = .None
+                    }
+                }
+                if c.out_item is .None {
+                    c.work_ticks += sat_num
+                    let needed = MINER_PERIOD_TICKS * 1000u64
+                    if c.work_ticks >= needed {
+                        c.work_ticks -= needed
+                        let produced = match c.terrain {
+                            .IronOre => ItemKind.IronOre,
+                            .CoalOre => ItemKind.Coal,
+                            _ => ItemKind.IronOre,
+                        }
+                        world.total_ore_mined += 1u64
+                        let nx = x.to_i64() + c.dir.dx()
+                        let ny = y.to_i64() + c.dir.dy()
+                        if !world.try_accept(nx, ny, produced, cur_tick) {
+                            c.out_item = produced
+                        }
+                    }
+                }
+                world.cells[idx] = c
+            } else if c.build is .Smelter {
+                if !(c.out_item is .None) {
+                    let nx = x.to_i64() + c.dir.dx()
+                    let ny = y.to_i64() + c.dir.dy()
+                    if world.try_accept(nx, ny, c.out_item, cur_tick) {
+                        c.out_item = .None
+                    }
+                }
+                if c.out_item is .None && c.in_count > 0u64 {
+                    c.work_ticks += sat_num
+                    let needed = SMELTER_PERIOD_TICKS * 1000u64
+                    if c.work_ticks >= needed {
+                        c.work_ticks -= needed
+                        c.in_count -= 1u64
+                        if c.in_count == 0u64 { c.in_item = .None }
+                        world.total_plates_smelted += 1u64
+                        let nx = x.to_i64() + c.dir.dx()
+                        let ny = y.to_i64() + c.dir.dy()
+                        if !world.try_accept(nx, ny, .IronPlate, cur_tick) {
+                            c.out_item = .IronPlate
+                        }
+                    }
+                }
+                world.cells[idx] = c
+            }
+        }
+    }
+}
+
+pub fn World.count_items_in_world(world: World) -> u64 {
+    let n: u64 = 0u64
+    for i in 0..world.cells.len() {
+        let c = world.cells[i]
+        if !(c.item is .None) { n += 1u64 }
+        n += c.in_count
+        if !(c.out_item is .None) { n += 1u64 }
+    }
+    n
+}
+
+@overflow(wrap)
+pub fn World.state_hash(world: World) -> u64 {
+    let h: u64 = 1469598103934665603u64
+    h = (h ^ world.tick) * 1099511628211u64
+    h = (h ^ world.total_ore_mined) * 1099511628211u64
+    h = (h ^ world.total_plates_smelted) * 1099511628211u64
+    h = (h ^ world.total_items_delivered) * 1099511628211u64
+    for i in 0..world.cells.len() {
+        let c = world.cells[i]
+        let v = c.progress + c.in_count * 1000u64 + c.work_ticks
+        if v != 0u64 {
+            h = (h ^ (i * 31u64 + v)) * 1099511628211u64
+        }
+    }
+    h
+}

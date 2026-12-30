@@ -1,0 +1,715 @@
+namespace app
+
+const INIT_W: u32 = 1280u32
+const INIT_H: u32 = 720u32
+const TICK_NS: u64 = 16_666_667u64
+const WARMUP_TICKS: u64 = 802u64
+
+priv fn parse_flag_value(args: Vec<str>, flag: str, prefix: str) -> Option<str> {
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == flag && i + 1u64 < args.len() {
+            return .Some(args[i + 1u64].clone())
+        }
+        if a.starts_with(prefix) {
+            return .Some(a[prefix.len()..a.len()].clone())
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn qa_log(s: str) needs { std.sys.Stdio } {
+    let line = "$s\n"
+    let b = std.bytes.of_str(line)
+    std.sys.Stdio.write_out(b) catch {
+        _ => std.sys.Stdio.eprintln(s)
+    }
+}
+
+priv fn save_png_fast(path: str, pixels: Vec<u8>, w: u32, h: u32) -> bool needs { GpuHost } {
+    provide { std.mem.Arena } {
+        let res = try std.ffi.CStr.from_str(path)
+        if res is .Ok(cs) {
+            let sl = pixels.view_of()
+            GpuHost.write_png_rgba(cs, sl, w, h) != 0
+        } else {
+            false
+        }
+    }
+}
+
+priv fn pad3(n: u64) -> str {
+    if n < 10u64 {
+        "00$n"
+    } else if n < 100u64 {
+        "0$n"
+    } else {
+        "$n"
+    }
+}
+
+priv fn fmt_pct_x100(bp: u64) -> str {
+    let whole = bp / 100u64
+    let frac = bp % 100u64
+    if frac < 10u64 {
+        "${whole}.0${frac}%"
+    } else {
+        "${whole}.${frac}%"
+    }
+}
+
+priv fn abs_diff_u8(a: u8, b: u8) -> u64 {
+    if a >= b { (a - b).to_u64() } else { (b - a).to_u64() }
+}
+
+priv fn render_frame_readback(
+    world: sim.World,
+    ui: UiState,
+    time_sec: f32,
+    show_ghost: bool,
+    mouse_x: f32,
+    mouse_y: f32,
+    mut pixels: Vec<u8>,
+) -> bool needs { GpuHost } {
+    let vw = INIT_W.to_f32()
+    let vh = INIT_H.to_f32()
+    GpuHost.begin_frame(ui.cam.x, ui.cam.y, ui.cam.zoom, time_sec)
+    submit_world_25d(
+        world,
+        time_sec,
+        WorldHover {
+            active: ui.hover_active,
+            gx: ui.hover_gx,
+            gy: ui.hover_gy,
+            tool: ui.tool,
+            dir: ui.place_dir,
+            show_ghost: show_ghost,
+        },
+    )
+    submit_hud_25d(
+        world,
+        HudState {
+            vw: vw,
+            vh: vh,
+            cam: ui.cam,
+            tool: ui.tool,
+            place_dir: ui.place_dir,
+            paused: ui.paused,
+            muted: ui.muted,
+            hover_active: ui.hover_active,
+            hover_gx: ui.hover_gx,
+            hover_gy: ui.hover_gy,
+            mouse_x: mouse_x,
+            mouse_y: mouse_y,
+        },
+    )
+    if GpuHost.render_frame() == 0 {
+        return false
+    }
+    let nbytes: u64 = INIT_W.to_u64() * INIT_H.to_u64() * 4u64
+    let got = {
+        let slice = pixels.view_of_mut()
+        GpuHost.readback_rgba(mut slice, nbytes.to_u32())
+    }
+    got > 0 && got.to_u64() == nbytes
+}
+
+priv fn capture_shot(
+    world: sim.World,
+    ui: UiState,
+    time_sec: f32,
+    show_ghost: bool,
+    mouse_x: f32,
+    mouse_y: f32,
+    out_path: str,
+    mut pixels: Vec<u8>,
+) -> bool needs { GpuHost, std.sys.Stdio } {
+    if !render_frame_readback(world, ui, time_sec, show_ghost, mouse_x, mouse_y, mut pixels) {
+        std.sys.Stdio.eprintln("error: failed to render/readback $out_path")
+        return false
+    }
+    if !save_png_fast(out_path, pixels, INIT_W, INIT_H) {
+        std.sys.Stdio.eprintln("error: failed to write PNG $out_path")
+        return false
+    }
+    true
+}
+
+priv fn check_terrain_void(name: str, pixels: Vec<u8>, w: u32, h: u32) -> bool needs { std.sys.Stdio } {
+    // Scan playable world viewport (excluding top HUD cards y<96 and bottom Build Dock y>=616)
+    let y0: u64 = 96u64
+    let y1: u64 = if h.to_u64() > 104u64 { h.to_u64() - 104u64 } else { h.to_u64() }
+    let wu = w.to_u64()
+    let total_px: u64 = 0u64
+    let dark_void_px: u64 = 0u64
+    let flat_clear_px: u64 = 0u64
+
+    for y in y0..y1 {
+        let row_off = y * wu * 4u64
+        for x in 1u64..(wu - 1u64) {
+            let off = row_off + x * 4u64
+            let r = pixels[off]
+            let g = pixels[off + 1u64]
+            let b = pixels[off + 2u64]
+            total_px += 1u64
+
+            if r < 20u8 && g < 18u8 && b < 15u8 {
+                dark_void_px += 1u64
+            }
+            // Clear color (0.015, 0.012, 0.009) linear -> sRGB ~(33, 29, 24)
+            if r >= 29u8 && r <= 37u8 && g >= 25u8 && g <= 33u8 && b >= 20u8 && b <= 28u8 {
+                let loff = row_off + (x - 1u64) * 4u64
+                let roff = row_off + (x + 1u64) * 4u64
+                if pixels[loff] == r && pixels[loff + 1u64] == g && pixels[loff + 2u64] == b &&
+                   pixels[roff] == r && pixels[roff + 1u64] == g && pixels[roff + 2u64] == b {
+                    flat_clear_px += 1u64
+                }
+            }
+        }
+    }
+
+    let dark_bp = if total_px > 0u64 { (dark_void_px * 10000u64) / total_px } else { 0u64 }
+    let clear_bp = if total_px > 0u64 { (flat_clear_px * 10000u64) / total_px } else { 0u64 }
+    let ok = dark_bp <= 50u64 && clear_bp <= 50u64
+    let verdict = if ok { "PASS" } else { "FAIL" }
+    qa_log("QA_CHECK terrain_void ($name): dark_void=${fmt_pct_x100(dark_bp)} flat_clear=${fmt_pct_x100(clear_bp)} -> $verdict")
+    ok
+}
+
+priv fn world_without_belt_items(w: sim.World) -> sim.World {
+    let cells: Vec<sim.Cell> = Vec.with_capacity(w.cells.len())
+    for i in 0..w.cells.len() {
+        let c = w.cells[i]
+        if c.build is .RollerTrough || c.build is .Splitter {
+            c.item = .None
+            c.progress = 0u64
+        }
+        cells.push(c)
+    }
+    sim.World {
+        width: w.width,
+        height: w.height,
+        tick: w.tick,
+        cells: move cells,
+        total_ore_mined: w.total_ore_mined,
+        total_plates_smelted: w.total_plates_smelted,
+        total_items_delivered: w.total_items_delivered,
+        power_supply_mw: w.power_supply_mw,
+        power_demand_mw: w.power_demand_mw,
+    }
+}
+
+priv fn check_belt_visibility(
+    label: str,
+    world: sim.World,
+    ui: UiState,
+    time_sec: f32,
+    pixels: Vec<u8>,
+    mut ref_pixels: Vec<u8>,
+) -> bool needs { GpuHost, std.sys.Stdio } {
+    let empty_w = world_without_belt_items(world)
+    if !render_frame_readback(empty_w, ui, time_sec, false, 0.0, 0.0, mut ref_pixels) {
+        std.sys.Stdio.eprintln("error: failed to render empty-belt reference for $label")
+        return false
+    }
+
+    let vw = INIT_W.to_f32()
+    let vh = INIT_H.to_f32()
+    let wu = INIT_W.to_u64()
+    let hu = INIT_H.to_u64()
+
+    let checked: u64 = 0u64
+    let visible: u64 = 0u64
+    let min_diff: u64 = 999999u64
+    let best_luma: u64 = 0u64
+
+    for y in 0..world.height {
+        for x in 0..world.width {
+            let c = world.cell(x, y)
+            if !(c.build is .RollerTrough || c.build is .Splitter) { continue }
+            if c.item is .None { continue }
+
+            // Skip items physically behind the monumental 2-tile silhouette of a downstream building's back intake
+            let nx = x.to_i64() + c.dir.dx()
+            let ny = y.to_i64() + c.dir.dy()
+            if sim.in_bounds(world.width, world.height, nx, ny) {
+                let nc = world.cell(nx.to_u64(), ny.to_u64())
+                let enters_back = (c.dir is .East) || (c.dir is .South)
+                if enters_back && (nc.build is .Smelter || nc.build is .Core || nc.build is .Miner) {
+                    continue
+                }
+                if enters_back && (nc.build is .Wall) && c.progress > 150u64 {
+                    continue
+                }
+            }
+
+            let wp = belt_item_world_pos(world, x, y)
+            let sp = world_to_screen(wp.x, wp.y, ui.cam, vw, vh)
+            if sp.x < 48.0 || sp.x > vw - 48.0 || sp.y < 104.0 || sp.y > vh - 110.0 {
+                continue
+            }
+
+            let cx = sp.x.to_i64()
+            let cy = sp.y.to_i64()
+            let diff_px: u64 = 0u64
+            let patch_luma: u64 = 0u64
+            let dy: i64 = -11
+            while dy <= 11 {
+                let py = cy + dy
+                if py >= 0 && py.to_u64() < hu {
+                    let dx: i64 = -11
+                    while dx <= 11 {
+                        let px = cx + dx
+                        if px >= 0 && px.to_u64() < wu {
+                            let off = (py.to_u64() * wu + px.to_u64()) * 4u64
+                            let r = pixels[off]
+                            let g = pixels[off + 1u64]
+                            let b = pixels[off + 2u64]
+                            let dr = abs_diff_u8(r, ref_pixels[off])
+                            let dg = abs_diff_u8(g, ref_pixels[off + 1u64])
+                            let db = abs_diff_u8(b, ref_pixels[off + 2u64])
+                            if dr + dg + db >= 35u64 {
+                                diff_px += 1u64
+                                let luma = (r.to_u64() * 3u64 + g.to_u64() * 6u64 + b.to_u64()) / 10u64
+                                if luma > patch_luma { patch_luma = luma }
+                            }
+                        }
+                        dx += 1
+                    }
+                }
+                dy += 1
+            }
+
+            checked += 1u64
+            if diff_px >= 40u64 {
+                visible += 1u64
+            }
+            if diff_px < min_diff { min_diff = diff_px }
+            if patch_luma > best_luma { best_luma = patch_luma }
+        }
+    }
+
+    if checked == 0u64 { min_diff = 0u64 }
+    let ok = checked > 0u64 && visible == checked
+    let verdict = if ok { "PASS" } else { "FAIL" }
+    qa_log("QA_CHECK belt_visibility ($label): ${visible}/${checked} items visible (min_diff_px=$min_diff, max_luma=$best_luma) -> $verdict")
+    ok
+}
+
+priv fn dock_slot_center(slot: i32, vw: f32, vh: f32) -> Vec2 {
+    let dw = dock_total_width()
+    let dh = dock_total_height()
+    let dx = (vw - dw) * 0.5
+    let dy = vh - dh - DOCK_MARGIN_BOTTOM
+    Vec2 {
+        x: dx + DOCK_PAD + slot.to_f32() * (DOCK_SLOT_W + DOCK_GAP) + DOCK_SLOT_W * 0.5,
+        y: dy + DOCK_PAD + DOCK_SLOT_H * 0.5,
+    }
+}
+
+priv fn tile_screen_center(gx: u64, gy: u64, cam: Camera25D, vw: f32, vh: f32) -> Vec2 {
+    let wp = tile_to_world(gx.to_f32() + 0.5, gy.to_f32() + 0.5)
+    world_to_screen(wp.x, wp.y, cam, vw, vh)
+}
+
+priv fn make_qa_input(mx: f32, my: f32, left_down: i32, left_pressed: i32, left_released: i32) -> FtInput {
+    FtInput {
+        win_w: INIT_W.to_i32(),
+        win_h: INIT_H.to_i32(),
+        mouse_x: mx,
+        mouse_y: my,
+        mouse_left_down: left_down,
+        mouse_left_pressed: left_pressed,
+        mouse_left_released: left_released,
+    }
+}
+
+priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.Stdio } {
+    if GpuHost.init(INIT_W, INIT_H, 1) == 0 {
+        std.sys.Stdio.eprintln("error: failed to initialize headless 2.5D wgpu engine for QA")
+        return 2u8
+    }
+    defer GpuHost.shutdown()
+
+    let clip_dir = "${out_dir}/clip"
+    std.sys.Fs.make_dir_all(out_dir) catch {
+        _ => {
+            std.sys.Stdio.eprintln("error: failed to create QA output directory $out_dir")
+            return 2u8
+        }
+    }
+    std.sys.Fs.make_dir_all(clip_dir) catch {
+        _ => {
+            std.sys.Stdio.eprintln("error: failed to create QA clip directory $clip_dir")
+            return 2u8
+        }
+    }
+
+    let vw = INIT_W.to_f32()
+    let vh = INIT_H.to_f32()
+    let nbytes: u64 = INIT_W.to_u64() * INIT_H.to_u64() * 4u64
+    let pixels: Vec<u8> = Vec.filled(nbytes, 0u8)
+    let ref_pixels: Vec<u8> = Vec.filled(nbytes, 0u8)
+    let all_ok = true
+
+    qa_log("=== FactoryTower 2.5D Headless Vulkan QA Suite -> $out_dir ===")
+
+    // =========================================================================
+    // SUITE 1: World Pan & Zoom Coverage Suite
+    // =========================================================================
+    let world = sim.World.new_zone1_demo()
+    for _ in 0u64..780u64 {
+        world.step_tick()
+    }
+    let ui = UiState.new_default()
+    let t_s1 = world.tick.to_f32() / 60.0
+
+    // 01_default_view.png: exact default camera hovering Smelter #1 (16, 9)
+    ui.cam = Camera25D.zone1_default()
+    ui.hover_active = true
+    ui.hover_gx = 16u64
+    ui.hover_gy = 9u64
+    if !capture_shot(world, ui, t_s1, false, 0.0, 0.0, "${out_dir}/01_default_view.png", mut pixels) {
+        return 3u8
+    }
+
+    // 02_core_west.png: pan left to Central Core (4, 15) & Coal Patch (10, 22)
+    ui.cam = Camera25D { x: -580.0, y: 780.0, zoom: 0.78 }
+    ui.hover_active = true
+    ui.hover_gx = 4u64
+    ui.hover_gy = 15u64
+    if !capture_shot(world, ui, t_s1, false, 0.0, 0.0, "${out_dir}/02_core_west.png", mut pixels) {
+        return 3u8
+    }
+    if !check_terrain_void("02_core_west.png", pixels, INIT_W, INIT_H) {
+        all_ok = false
+    }
+
+    // 03_river_east.png: pan right to Bastion Wall, Turquoise River Gorge & Auto-Bridge (33, 11)
+    ui.cam = Camera25D { x: 1020.0, y: 1220.0, zoom: 0.78 }
+    ui.hover_active = true
+    ui.hover_gx = 33u64
+    ui.hover_gy = 11u64
+    if !capture_shot(world, ui, t_s1, false, 0.0, 0.0, "${out_dir}/03_river_east.png", mut pixels) {
+        return 3u8
+    }
+
+    // 04_zoom_overview.png: zoom out to 0.48 centered on factory + Core + River
+    ui.cam = Camera25D { x: 320.0, y: 920.0, zoom: 0.48 }
+    ui.hover_active = false
+    if !capture_shot(world, ui, t_s1, false, 0.0, 0.0, "${out_dir}/04_zoom_overview.png", mut pixels) {
+        return 3u8
+    }
+    if !check_terrain_void("04_zoom_overview.png", pixels, INIT_W, INIT_H) {
+        all_ok = false
+    }
+
+    // =========================================================================
+    // SUITE 2: Belt Item Visibility & Continuity Suite (Moving + Backed Up!)
+    // =========================================================================
+    ui.cam = Camera25D { x: 260.0, y: 810.0, zoom: 1.35 }
+    ui.hover_active = false
+
+    let phase_names = ["belt_p0", "belt_p1", "belt_p2", "belt_p3"]
+    for p in 0u64..4u64 {
+        if p > 0u64 {
+            for _ in 0u64..15u64 {
+                world.step_tick()
+            }
+        }
+        let tp_sec = world.tick.to_f32() / 60.0
+        let pname = phase_names[p]
+        if !capture_shot(world, ui, tp_sec, false, 0.0, 0.0, "${out_dir}/${pname}.png", mut pixels) {
+            return 3u8
+        }
+        if !check_belt_visibility(pname, world, ui, tp_sec, pixels, mut ref_pixels) {
+            all_ok = false
+        }
+    }
+
+    // Advance to tick 1800 so output belts (17..25, 12) are 100% backed up at t = 1.0!
+    while world.tick < 1800u64 {
+        world.step_tick()
+    }
+    let t_bu = world.tick.to_f32() / 60.0
+    if !capture_shot(world, ui, t_bu, false, 0.0, 0.0, "${out_dir}/belt_backed_up.png", mut pixels) {
+        return 3u8
+    }
+    if !check_belt_visibility("belt_backed_up", world, ui, t_bu, pixels, mut ref_pixels) {
+        all_ok = false
+    }
+
+    // =========================================================================
+    // SUITE 3: Interactive UI/UX Journeys (Driven Through Real step_ui_interaction!)
+    // =========================================================================
+    let ux_world = sim.World.new_zone1_demo()
+    for _ in 0u64..780u64 {
+        ux_world.step_tick()
+    }
+    let ux_ui = UiState.new_default()
+    let dt: f32 = 1.0 / 60.0
+    let ux_t = ux_world.tick.to_f32() / 60.0
+
+    // ux_01_build_ghost.png: click Build Dock slot 3 (Smelter), hover empty buildable tile (12, 15)
+    let s3 = dock_slot_center(3, vw, vh)
+    step_ui_interaction(mut ux_world, mut ux_ui, make_qa_input(s3.x, s3.y, 1, 1, 0), dt)
+    step_ui_interaction(mut ux_world, mut ux_ui, make_qa_input(s3.x, s3.y, 0, 0, 1), dt)
+    let p_12_15 = tile_screen_center(12u64, 15u64, ux_ui.cam, vw, vh)
+    step_ui_interaction(mut ux_world, mut ux_ui, make_qa_input(p_12_15.x, p_12_15.y, 0, 0, 0), dt)
+    let ux1_ok = (ux_ui.tool is .Smelter) && ux_ui.hover_active &&
+                 ux_ui.hover_gx == 12u64 && ux_ui.hover_gy == 15u64 &&
+                 ux_world.can_place(12u64, 15u64, .Smelter)
+    qa_log("QA_CHECK ux_01_build_ghost: dock_select_smelter=${ux_ui.tool is .Smelter} hover=(${ux_ui.hover_gx},${ux_ui.hover_gy}) -> ${if ux1_ok { "PASS" } else { "FAIL" }}")
+    if !ux1_ok { all_ok = false }
+    if !capture_shot(ux_world, ux_ui, ux_t, true, p_12_15.x, p_12_15.y, "${out_dir}/ux_01_build_ghost.png", mut pixels) {
+        return 3u8
+    }
+
+    // ux_02_auto_turn_and_bridge.png: click Belt slot 0, hold & drag L-shaped path across River!
+    let s0 = dock_slot_center(0, vw, vh)
+    step_ui_interaction(mut ux_world, mut ux_ui, make_qa_input(s0.x, s0.y, 1, 1, 0), dt)
+    step_ui_interaction(mut ux_world, mut ux_ui, make_qa_input(s0.x, s0.y, 0, 0, 1), dt)
+    ux_ui.cam = Camera25D { x: 960.0, y: 1290.0, zoom: 0.86 }
+
+    let drag_x: Vec<u64> = [25u64, 26u64, 27u64, 28u64, 28u64, 28u64, 28u64, 29u64, 30u64, 31u64, 32u64, 33u64, 34u64, 35u64]
+    let drag_y: Vec<u64> = [15u64, 15u64, 15u64, 15u64, 14u64, 13u64, 12u64, 12u64, 12u64, 12u64, 12u64, 12u64, 12u64, 12u64]
+    let last_pt = Vec2 { x: 0.0, y: 0.0 }
+    for di in 0..drag_x.len() {
+        let pt = tile_screen_center(drag_x[di], drag_y[di], ux_ui.cam, vw, vh)
+        let pressed: i32 = if di == 0u64 { 1 } else { 0 }
+        step_ui_interaction(mut ux_world, mut ux_ui, make_qa_input(pt.x, pt.y, 1, pressed, 0), dt)
+        last_pt = pt
+    }
+    step_ui_interaction(mut ux_world, mut ux_ui, make_qa_input(last_pt.x, last_pt.y, 0, 0, 1), dt)
+
+    let c1 = is_belt_corner(ux_world, 28u64, 15u64, .North)
+    let c2 = is_belt_corner(ux_world, 28u64, 12u64, .East)
+    let br = ux_world.cell(32u64, 12u64).is_bridge &&
+             ux_world.cell(33u64, 12u64).is_bridge &&
+             ux_world.cell(34u64, 12u64).is_bridge
+    let ux2_ok = c1 && c2 && br
+    qa_log("QA_CHECK ux_02_auto_turn_and_bridge: corner1=$c1 corner2=$c2 auto_bridges=$br -> ${if ux2_ok { "PASS" } else { "FAIL" }}")
+    if !ux2_ok { all_ok = false }
+    if !capture_shot(ux_world, ux_ui, ux_t, false, last_pt.x, last_pt.y, "${out_dir}/ux_02_auto_turn_and_bridge.png", mut pixels) {
+        return 3u8
+    }
+
+    // ux_03_invalid_ghost.png: select Smelter via Build Dock slot 3, hover River tile (33, 10)
+    step_ui_interaction(mut ux_world, mut ux_ui, make_qa_input(s3.x, s3.y, 1, 1, 0), dt)
+    step_ui_interaction(mut ux_world, mut ux_ui, make_qa_input(s3.x, s3.y, 0, 0, 1), dt)
+    let p_riv = tile_screen_center(33u64, 10u64, ux_ui.cam, vw, vh)
+    step_ui_interaction(mut ux_world, mut ux_ui, make_qa_input(p_riv.x, p_riv.y, 0, 0, 0), dt)
+    let ux3_ok = (ux_ui.tool is .Smelter) && ux_ui.hover_active &&
+                 ux_ui.hover_gx == 33u64 && ux_ui.hover_gy == 10u64 &&
+                 !ux_world.can_place(33u64, 10u64, .Smelter)
+    qa_log("QA_CHECK ux_03_invalid_ghost: hover_river=(${ux_ui.hover_gx},${ux_ui.hover_gy}) invalid=${!ux_world.can_place(33u64, 10u64, .Smelter)} -> ${if ux3_ok { "PASS" } else { "FAIL" }}")
+    if !ux3_ok { all_ok = false }
+    if !capture_shot(ux_world, ux_ui, ux_t, true, p_riv.x, p_riv.y, "${out_dir}/ux_03_invalid_ghost.png", mut pixels) {
+        return 3u8
+    }
+
+    // ux_04_brownout_hud.png: place 3 extra Smelters via real clicks -> 36 / 24 MW overload!
+    ux_ui.cam = Camera25D.zone1_default()
+    let extra_x: Vec<u64> = [12u64, 12u64, 15u64]
+    let extra_y: Vec<u64> = [15u64, 17u64, 17u64]
+    for ei in 0..extra_x.len() {
+        let ep = tile_screen_center(extra_x[ei], extra_y[ei], ux_ui.cam, vw, vh)
+        step_ui_interaction(mut ux_world, mut ux_ui, make_qa_input(ep.x, ep.y, 1, 1, 0), dt)
+        step_ui_interaction(mut ux_world, mut ux_ui, make_qa_input(ep.x, ep.y, 0, 0, 1), dt)
+    }
+    for _ in 0u64..60u64 {
+        ux_world.step_tick()
+    }
+    let p_sm1 = tile_screen_center(16u64, 9u64, ux_ui.cam, vw, vh)
+    step_ui_interaction(mut ux_world, mut ux_ui, make_qa_input(p_sm1.x, p_sm1.y, 0, 0, 0), dt)
+    let ux4_ok = ux_world.power_demand_mw == 36u64 && ux_world.power_supply_mw == 24u64 &&
+                 ux_ui.hover_active && ux_ui.hover_gx == 16u64 && ux_ui.hover_gy == 9u64
+    qa_log("QA_CHECK ux_04_brownout_hud: grid=${ux_world.power_demand_mw}/${ux_world.power_supply_mw}MW hover=(${ux_ui.hover_gx},${ux_ui.hover_gy}) -> ${if ux4_ok { "PASS" } else { "FAIL" }}")
+    if !ux4_ok { all_ok = false }
+    if !capture_shot(ux_world, ux_ui, ux_world.tick.to_f32() / 60.0, false, p_sm1.x, p_sm1.y, "${out_dir}/ux_04_brownout_hud.png", mut pixels) {
+        return 3u8
+    }
+
+    // =========================================================================
+    // SUITE 4: Live Gameplay Motion Clip Frames (90 frames = 3.0s @ 30 FPS / 60 TPS)
+    // =========================================================================
+    let clip_world = sim.World.new_zone1_demo()
+    for _ in 0u64..720u64 {
+        clip_world.step_tick()
+    }
+    let clip_ui = UiState.new_default()
+    clip_ui.hover_active = false
+
+    for f in 0u64..90u64 {
+        let t = f.to_f32() / 89.0
+        let s = t * t * (3.0 - 2.0 * t)
+        clip_ui.cam = Camera25D {
+            x: -200.0 + (700.0 - (-200.0)) * s,
+            y: 680.0 + (960.0 - 680.0) * s,
+            zoom: 0.78,
+        }
+        clip_world.step_tick()
+        clip_world.step_tick()
+        let ft = clip_world.tick.to_f32() / 60.0
+        let fname = "${clip_dir}/frame_${pad3(f)}.png"
+        if !capture_shot(clip_world, clip_ui, ft, false, 0.0, 0.0, fname, mut pixels) {
+            return 3u8
+        }
+    }
+    qa_log("QA_CHECK motion_clip: 90 frames written to $clip_dir (3.0s @ 30fps / 60tps) -> PASS")
+
+    if all_ok {
+        qa_log("=== ALL QA CHECKS PASSED ===")
+        0u8
+    } else {
+        qa_log("=== ONE OR MORE QA CHECKS FAILED ===")
+        1u8
+    }
+}
+
+priv fn run_headless_screenshot(out_path: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.Stdio } {
+    if GpuHost.init(INIT_W, INIT_H, 1) == 0 {
+        std.sys.Stdio.eprintln("error: failed to initialize headless 2.5D wgpu engine")
+        return 2u8
+    }
+    defer GpuHost.shutdown()
+
+    let world = sim.World.new_zone1_demo()
+    for _ in 0..WARMUP_TICKS {
+        world.step_tick()
+    }
+
+    let ui = UiState.new_default()
+    ui.tool = .Smelter
+    ui.hover_active = true
+    ui.hover_gx = 16u64
+    ui.hover_gy = 9u64
+    let time_sec = WARMUP_TICKS.to_f32() / 60.0
+
+    let nbytes: u64 = INIT_W.to_u64() * INIT_H.to_u64() * 4u64
+    let pixels: Vec<u8> = Vec.filled(nbytes, 0u8)
+    if !render_frame_readback(world, ui, time_sec, false, 0.0, 0.0, mut pixels) {
+        std.sys.Stdio.eprintln("error: failed to render/readback 2.5D frame")
+        return 3u8
+    }
+
+    let img = image.Image { w: INIT_W, h: INIT_H, pixels: move pixels }
+    let png = image.png_encode(img) catch {
+        _ => {
+            std.sys.Stdio.eprintln("error: PNG encoding failed")
+            return 5u8
+        }
+    }
+    std.sys.Fs.write(out_path, png) catch {
+        _ => {
+            std.sys.Stdio.eprintln("error: failed to write screenshot to $out_path")
+            return 6u8
+        }
+    }
+    0u8
+}
+
+priv fn run_live() -> u8 needs { GpuHost, std.sys.Stdio } {
+    if GpuHost.init(INIT_W, INIT_H, 0) == 0 {
+        std.sys.Stdio.eprintln("error: failed to initialize 2.5D SDL3 + wgpu window")
+        return 2u8
+    }
+    defer GpuHost.shutdown()
+
+    let world = sim.World.new_zone1_demo()
+    let ui = UiState.new_default()
+    let running = true
+
+    let start_ns = GpuHost.now_ns()
+    let last_ns = start_ns
+    let acc_ns: u64 = 0u64
+
+    while running {
+        let inp = FtInput {}
+        if GpuHost.poll_input(mut inp) == 0 || inp.quit_requested != 0 {
+            running = false
+            break
+        }
+
+        let now_ns = GpuHost.now_ns()
+        let dt_ns = if now_ns > last_ns {
+            let raw = now_ns - last_ns
+            if raw > 100_000_000u64 { 100_000_000u64 } else { raw }
+        } else {
+            TICK_NS
+        }
+        last_ns = now_ns
+        let dt = dt_ns.to_f32() / 1_000_000_000.0
+        let time_sec = (now_ns - start_ns).to_f32() / 1_000_000_000.0
+
+        step_ui_interaction(mut world, mut ui, inp, dt)
+
+        // Exact 60 TPS deterministic fixed-step simulation
+        if !ui.paused {
+            acc_ns += dt_ns
+            let steps: u64 = 0u64
+            while acc_ns >= TICK_NS && steps < 4u64 {
+                world.step_tick()
+                acc_ns -= TICK_NS
+                steps += 1u64
+            }
+        } else {
+            acc_ns = 0u64
+        }
+
+        let vw = inp.win_w.to_f32()
+        let vh = inp.win_h.to_f32()
+
+        // Render 2.5D GPU frame
+        GpuHost.begin_frame(ui.cam.x, ui.cam.y, ui.cam.zoom, time_sec)
+        submit_world_25d(
+            world,
+            time_sec,
+            WorldHover {
+                active: ui.hover_active,
+                gx: ui.hover_gx,
+                gy: ui.hover_gy,
+                tool: ui.tool,
+                dir: ui.place_dir,
+                show_ghost: true,
+            },
+        )
+        submit_hud_25d(
+            world,
+            HudState {
+                vw: vw,
+                vh: vh,
+                cam: ui.cam,
+                tool: ui.tool,
+                place_dir: ui.place_dir,
+                paused: ui.paused,
+                muted: ui.muted,
+                hover_active: ui.hover_active,
+                hover_gx: ui.hover_gx,
+                hover_gy: ui.hover_gy,
+                mouse_x: inp.mouse_x,
+                mouse_y: inp.mouse_y,
+            },
+        )
+        let _ = GpuHost.render_frame()
+    }
+
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        provide { GpuHost } {
+            let args = std.os.args()
+            match parse_flag_value(args, "--qa", "--qa=") {
+                .Some(out_dir) => run_qa_suite(out_dir),
+                .None => match parse_flag_value(args, "--screenshot", "--screenshot=") {
+                    .Some(path) => run_headless_screenshot(path),
+                    .None => run_live(),
+                },
+            }
+        }
+    }
+}

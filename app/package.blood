@@ -1,0 +1,19 @@
+Package {
+    name: "app"
+    entry: "app.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [
+        Dep { name: "sim" },
+        Dep { name: "image", source: .Blood },
+    ]
+    ffi: Ffi {
+        symbols: ["ft_*"]
+        linux: Link {
+            c_sources: ["audio3d.c", "gpu25d.c"]
+            include_dirs: ["."]
+            c_flags: ["-O2", "-I/usr/local/include", "-I/usr/include/freetype2", "-I/usr/include/libpng16"]
+            libs: ["wgpu_native", "SDL3", "freetype", "png16", "jpeg", "m"]
+            ld_flags: ["-L/usr/local/lib", "-Wl,-rpath,/usr/local/lib"]
+        }
+    }
+}

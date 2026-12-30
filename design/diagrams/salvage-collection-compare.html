@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Frontline Salvage Collection Options</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+    color: var(--foreground, #e5e7eb);
+    line-height: 1.4;
+  }
+  .wrap {
+    width: 100%;
+    max-width: 728px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 560px) {
+    .wrap { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--card, #181c22);
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    border-radius: var(--radius, 10px);
+    padding: 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+  .title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #f9fafb;
+  }
+  .pill {
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    padding: 2px 6px;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+  .p-mag { background: rgba(167,139,250,0.2); color: #c4b5fd; }
+  .p-drn { background: rgba(245,158,11,0.2); color: #fbbf24; }
+  canvas.sim {
+    width: 100%;
+    height: 184px;
+    display: block;
+    border-radius: 6px;
+    background: #1f2529;
+  }
+  .desc {
+    font-size: 11.5px;
+    color: var(--muted-foreground, #9ca3af);
+  }
+  .desc strong { color: var(--foreground, #f3f4f6); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="head">
+      <span class="title">1 · Wall Magnetic Collector</span>
+      <span class="pill p-mag">Phase 1 Clean</span>
+    </div>
+    <canvas class="sim" id="c-mag" width="340" height="184"></canvas>
+    <div class="desc"><strong>Instant, readable pull-zone:</strong> sits right in your bastion wall, vacuums glowing enemy cores from kills inside its sweep arc, and feeds them straight onto your <strong>return trough</strong>.</div>
+  </div>
+
+  <div class="card">
+    <div class="head">
+      <span class="title">2 · Scavenger Drone Bay</span>
+      <span class="pill p-drn">Lively / Wide Range</span>
+    </div>
+    <canvas class="sim" id="c-drn" width="340" height="184"></canvas>
+    <div class="desc"><strong>Living battlefield feel:</strong> tiny industrial drones zip out over smoking wrecks across a wider zone, carry cores back to the hangar, and drop them onto the return trough.</div>
+  </div>
+</div>
+
+<script>
+let t = 1.4;
+let last = null;
+
+function drawBaseScene(ctx, w, h, t) {
+  // Alpine-canyon ground
+  const g = ctx.createLinearGradient(0, 0, w, h);
+  g.addColorStop(0, '#323835');
+  g.addColorStop(0.55, '#423c32');
+  g.addColorStop(1, '#36302a');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+
+  // Grid
+  ctx.strokeStyle = 'rgba(255,255,255,0.035)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x < w; x += 20) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+  for (let y = 0; y < h; y += 20) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+
+  // TOP BELT: Ammo flowing OUT -> Right into Autocannon
+  ctx.fillStyle = '#525b66'; ctx.fillRect(0, 38, 126, 16);
+  ctx.fillStyle = '#1f262e'; ctx.fillRect(0, 41, 126, 10);
+  for (let i = 0; i < 6; i++) {
+    const x = ((i / 6 + t * 0.35) % 1) * 120;
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(x, 43, 7, 6);
+  }
+  ctx.fillStyle = '#fde68a';
+  ctx.font = '700 8.5px system-ui, sans-serif';
+  ctx.fillText('AMMO OUT →', 8, 33);
+
+  // BOTTOM BELT: Salvage flowing BACK <- Left to Core Lab
+  ctx.fillStyle = '#525b66'; ctx.fillRect(0, 124, 126, 16);
+  ctx.fillStyle = '#1f262e'; ctx.fillRect(0, 127, 126, 10);
+  for (let i = 0; i < 4; i++) {
+    const x = (1 - ((i / 4 + t * 0.24) % 1)) * 116;
+    ctx.fillStyle = '#a78bfa';
+    ctx.beginPath(); ctx.arc(x + 4, 132, 3.8, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#ede9fe';
+    ctx.beginPath(); ctx.arc(x + 4, 132, 1.6, 0, Math.PI*2); ctx.fill();
+  }
+  ctx.fillStyle = '#ddd6fe';
+  ctx.font = '700 8.5px system-ui, sans-serif';
+  ctx.fillText('← SALVAGE BACK', 8, 152);
+
+  // Bastion Wall
+  ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.fillRect(130, 12, 22, 162);
+  ctx.fillStyle = '#475569'; ctx.fillRect(126, 10, 22, 164);
+  ctx.fillStyle = '#64748b'; ctx.fillRect(126, 10, 7, 164);
+  ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.2; ctx.strokeRect(126, 10, 22, 164);
+
+  // Top Autocannon firing at advancing mechs
+  ctx.fillStyle = '#334155'; ctx.fillRect(118, 28, 36, 36);
+  ctx.strokeStyle = '#cbd5e1'; ctx.strokeRect(118, 28, 36, 36);
+  const rec = Math.max(0, Math.sin(t * 20)) * 2.5;
+  ctx.fillStyle = '#d49434'; ctx.beginPath(); ctx.arc(136, 46, 10, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillRect(142 - rec, 41, 18, 3.5);
+  ctx.fillRect(142 - rec, 48, 18, 3.5);
+  for (let i = 0; i < 3; i++) {
+    const p = (t * 2.2 + i / 3) % 1;
+    ctx.strokeStyle = '#fde047'; ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.moveTo(162 + p * 120, 46 + p * 16); ctx.lineTo(172 + p * 120, 46 + p * 17); ctx.stroke();
+  }
+
+  // Smoking wrecked mechs in the killzone
+  const wrecks = [{x: 214, y: 82}, {x: 244, y: 128}, {x: 288, y: 98}];
+  for (const w of wrecks) {
+    ctx.fillStyle = '#1f2937'; ctx.fillRect(w.x - 8, w.y - 6, 16, 12);
+    ctx.strokeStyle = '#4b5563'; ctx.lineWidth = 1; ctx.strokeRect(w.x - 8, w.y - 6, 16, 12);
+  }
+  // Live enemies approaching on right edge
+  for (let i = 0; i < 2; i++) {
+    const ex = 316 - ((t * 14 + i * 26) % 44);
+    const ey = 54 + i * 28;
+    ctx.fillStyle = '#334155'; ctx.fillRect(ex - 7, ey - 5, 14, 10);
+    ctx.strokeStyle = '#cbd5e1'; ctx.strokeRect(ex - 7, ey - 5, 14, 10);
+    ctx.fillStyle = '#ef4444'; ctx.fillRect(ex - 6, ey - 2, 3, 4);
+  }
+}
+
+// 1. Magnetic Wall Collector
+function renderMag(ctx, w, h, t) {
+  drawBaseScene(ctx, w, h, t);
+
+  // Subtle magnetic sweep arc projecting into killzone
+  ctx.save();
+  ctx.fillStyle = 'rgba(167, 139, 250, 0.09)';
+  ctx.strokeStyle = 'rgba(196, 181, 253, 0.35)';
+  ctx.lineWidth = 1.3;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(148, 132);
+  ctx.arc(148, 132, 120, -0.78, 0.42);
+  ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Collector building in bastion wall
+  ctx.fillStyle = '#2b2440'; ctx.fillRect(118, 114, 36, 36);
+  ctx.strokeStyle = '#c4b5fd'; ctx.lineWidth = 1.5; ctx.strokeRect(118, 114, 36, 36);
+  // Magnetic coil prongs
+  ctx.fillStyle = '#a78bfa';
+  ctx.beginPath(); ctx.arc(146, 132, 6 + Math.sin(t * 7) * 1.2, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#f5f3ff';
+  ctx.beginPath(); ctx.arc(146, 132, 2.5, 0, Math.PI*2); ctx.fill();
+
+  // Glowing salvaged cores curving magnetically from wrecks into collector!
+  const sources = [{x: 214, y: 82}, {x: 244, y: 128}];
+  for (let i = 0; i < sources.length; i++) {
+    const s = sources[i];
+    const p = (t * 0.72 + i * 0.5) % 1;
+    const ease = p * p;
+    const cx = s.x + (146 - s.x) * ease;
+    const cy = s.y + (132 - s.y) * ease - Math.sin(p * Math.PI) * 18;
+    // Tractor pull tether
+    ctx.strokeStyle = `rgba(196, 181, 253, ${0.45 * (1 - ease * 0.5)})`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(146, 132); ctx.lineTo(cx, cy); ctx.stroke();
+    // Glowing core orb
+    ctx.fillStyle = '#c4b5fd';
+    ctx.beginPath(); ctx.arc(cx, cy, 4.5, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(cx, cy, 2, 0, Math.PI*2); ctx.fill();
+  }
+
+  // Far wreck outside sweep radius stays uncollected (visual tactical rule!)
+  ctx.fillStyle = 'rgba(167,139,250,0.45)';
+  ctx.beginPath(); ctx.arc(288, 98, 3.5, 0, Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+
+// 2. Scavenger Drone Bay
+function renderDrones(ctx, w, h, t) {
+  drawBaseScene(ctx, w, h, t);
+
+  ctx.save();
+  // Wider subtle drone patrol radius
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.25)';
+  ctx.lineWidth = 1.2;
+  ctx.setLineDash([5, 5]);
+  ctx.beginPath();
+  ctx.arc(136, 132, 168, -0.7, 0.35);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Drone Bay behind wall
+  ctx.fillStyle = '#334155'; ctx.fillRect(102, 114, 38, 36);
+  ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 1.5; ctx.strokeRect(102, 114, 38, 36);
+  ctx.fillStyle = '#1e293b'; ctx.fillRect(110, 122, 22, 20);
+  ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 1; ctx.strokeRect(110, 122, 22, 20);
+
+  // Two animated scavenger drones flying out & back to wrecks
+  const trips = [
+    { target: {x: 214, y: 82}, phase: 0 },
+    { target: {x: 288, y: 98}, phase: 0.45 }
+  ];
+  for (const tr of trips) {
+    const cyc = (t * 0.38 + tr.phase) % 1;
+    const returning = cyc > 0.5;
+    const p = returning ? (cyc - 0.5) * 2 : cyc * 2;
+    const sx = returning ? tr.target.x : 121;
+    const sy = returning ? tr.target.y : 132;
+    const ex = returning ? 121 : tr.target.x;
+    const ey = returning ? 132 : tr.target.y;
+    const dx = sx + (ex - sx) * p;
+    const dy = sy + (ey - sy) * p - Math.sin(p * Math.PI) * 14;
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.32)';
+    ctx.beginPath(); ctx.ellipse(dx + 4, dy + 14, 6, 3.5, 0, 0, Math.PI*2); ctx.fill();
+    // Carried salvage core when returning!
+    if (returning) {
+      ctx.fillStyle = '#c4b5fd';
+      ctx.beginPath(); ctx.arc(dx, dy + 6, 3.8, 0, Math.PI*2); ctx.fill();
+    }
+    // Drone chassis
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath(); ctx.arc(dx, dy, 5, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle = '#111827'; ctx.lineWidth = 1.2; ctx.stroke();
+    // Tiny spinning rotor glow
+    ctx.strokeStyle = 'rgba(226,232,240,0.55)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(dx, dy, 8, t * 18, t * 18 + 2.2); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawPanel(id, fn, time) {
+  const c = document.getElementById(id);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = 340, h = 184;
+  if (c.width !== w * dpr || c.height !== h * dpr) {
+    c.width = w * dpr; c.height = h * dpr;
+  }
+  const ctx = c.getContext('2d');
+  ctx.save(); ctx.scale(dpr, dpr);
+  fn(ctx, w, h, time);
+  ctx.restore();
+}
+
+function tick(ts) {
+  if (last !== null) t += Math.min((ts - last) / 1000, 0.05);
+  last = ts;
+  drawPanel('c-mag', renderMag, t);
+  drawPanel('c-drn', renderDrones, t);
+  requestAnimationFrame(tick);
+}
+
+drawPanel('c-mag', renderMag, t);
+drawPanel('c-drn', renderDrones, t);
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

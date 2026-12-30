@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Belt Tiers & Production Chain Depth</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+    color: var(--foreground, #e5e7eb);
+    line-height: 1.4;
+  }
+  .wrap {
+    width: 100%;
+    max-width: 728px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .panel {
+    background: var(--card, #181c22);
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    border-radius: var(--radius, 10px);
+    padding: 14px;
+  }
+  .section-label {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--muted-foreground, #9ca3af);
+    margin-bottom: 10px;
+  }
+  .tiers {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  @media (max-width: 560px) {
+    .tiers { grid-template-columns: 1fr; }
+  }
+  .tier {
+    background: #12161b;
+    border: 1px solid rgba(255,255,255,0.09);
+    border-radius: 8px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .tier-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+  .tier-name {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #f3f4f6;
+  }
+  .rate {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 4px;
+  }
+  .r1 { background: rgba(245,158,11,0.18); color: #fbbf24; }
+  .r2 { background: rgba(251,146,60,0.2); color: #fdba74; }
+  .r3 { background: rgba(56,189,248,0.18); color: #7dd3fc; }
+  .tier-bar {
+    height: 12px;
+    border-radius: 3px;
+    position: relative;
+    overflow: hidden;
+  }
+  .bar-t1 {
+    background: repeating-linear-gradient(90deg, #475569 0 6px, #1e293b 6px 12px);
+    border: 1.5px solid #94a3b8;
+    box-shadow: inset 0 0 0 1px rgba(245,158,11,0.45);
+  }
+  .bar-t2 {
+    background: repeating-linear-gradient(90deg, #64748b 0 8px, #27303a 8px 14px);
+    border: 1.5px solid #f59e0b;
+  }
+  .bar-t3 {
+    background: linear-gradient(180deg, #1e293b 0 35%, #38bdf8 42% 58%, #1e293b 65% 100%);
+    border: 1.5px solid #7dd3fc;
+  }
+  .tier-sub {
+    font-size: 11.5px;
+    color: var(--muted-foreground, #9ca3af);
+  }
+
+  .compare {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 580px) {
+    .compare { grid-template-columns: 1fr; }
+  }
+  .chain-card {
+    background: var(--card, #181c22);
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    border-radius: var(--radius, 10px);
+    padding: 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .chain-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+  .chain-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #f9fafb;
+  }
+  .tag {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    padding: 2px 6px;
+    border-radius: 4px;
+  }
+  .tag-lean { background: rgba(52,211,153,0.16); color: #6ee7b7; }
+  .tag-deep { background: rgba(167,139,250,0.18); color: #c4b5fd; }
+  svg.flow {
+    width: 100%;
+    height: 176px;
+    display: block;
+    background: #12161b;
+    border-radius: 7px;
+    border: 1px solid rgba(255,255,255,0.07);
+  }
+  .chain-note {
+    font-size: 12px;
+    color: var(--muted-foreground, #9ca3af);
+  }
+  .chain-note strong {
+    color: var(--foreground, #f3f4f6);
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- Belt Tier Visual Upgrade Path -->
+  <div class="panel">
+    <div class="section-label">Clean Belt Upgrade Path (A → B) · Exact 1× / 2× / 4× Ratios</div>
+    <div class="tiers">
+      <div class="tier">
+        <div class="tier-top">
+          <span class="tier-name">T1 · Roller-Trough</span>
+          <span class="rate r1">60 / min</span>
+        </div>
+        <div class="tier-bar bar-t1"></div>
+        <div class="tier-sub">Phase 1 · Heavy bolted steel rollers. 1 full line = 1 basic ammo wing.</div>
+      </div>
+      <div class="tier">
+        <div class="tier-top">
+          <span class="tier-name">T2 · Alloy Trough</span>
+          <span class="rate r2">120 / min</span>
+        </div>
+        <div class="tier-bar bar-t2"></div>
+        <div class="tier-sub">Phase 2 · Twin-drive steel trough. Doubles throughput in-place.</div>
+      </div>
+      <div class="tier">
+        <div class="tier-top">
+          <span class="tier-name">T3 · Mag-Track</span>
+          <span class="rate r3">240 / min</span>
+        </div>
+        <div class="tier-bar bar-t3"></div>
+        <div class="tier-sub">Phase 3 · Cyan mag-rail pallets. Ultra-readable megabase bus.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Chain Depth Comparison -->
+  <div class="compare">
+    <!-- Option 1: Lean & Tactical -->
+    <div class="chain-card">
+      <div class="chain-head">
+        <span class="chain-title">1 · Lean Tactical Chains</span>
+        <span class="tag tag-lean">2–3 Steps</span>
+      </div>
+      <svg class="flow" viewBox="0 0 330 176" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="arr1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+            <path d="M0 1 L10 5 L0 9z" fill="#fbbf24"/>
+          </marker>
+          <marker id="arrC" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+            <path d="M0 1 L10 5 L0 9z" fill="#38bdf8"/>
+          </marker>
+        </defs>
+        <!-- Row 1: Iron -> Smelter -> Ammo -> 4 Turrets -->
+        <rect x="10" y="20" width="66" height="44" rx="5" fill="#1e293b" stroke="#94a3b8" stroke-width="1.3"/>
+        <text x="43" y="38" text-anchor="middle" fill="#f1f5f9" font-size="10" font-weight="700">1× Miner</text>
+        <text x="43" y="53" text-anchor="middle" fill="#fbbf24" font-size="9.5" font-family="monospace">60/m Ore</text>
+
+        <line x1="76" y1="42" x2="94" y2="42" stroke="#fbbf24" stroke-width="2" marker-end="url(#arr1)"/>
+
+        <rect x="98" y="20" width="68" height="44" rx="5" fill="#1e293b" stroke="#f59e0b" stroke-width="1.3"/>
+        <text x="132" y="38" text-anchor="middle" fill="#f1f5f9" font-size="10" font-weight="700">2× Smelter</text>
+        <text x="132" y="53" text-anchor="middle" fill="#fbbf24" font-size="9.5" font-family="monospace">60/m Plate</text>
+
+        <line x1="166" y1="42" x2="184" y2="42" stroke="#fbbf24" stroke-width="2" marker-end="url(#arr1)"/>
+
+        <rect x="188" y="20" width="66" height="44" rx="5" fill="#1e293b" stroke="#f59e0b" stroke-width="1.3"/>
+        <text x="221" y="38" text-anchor="middle" fill="#f1f5f9" font-size="10" font-weight="700">1× Press</text>
+        <text x="221" y="53" text-anchor="middle" fill="#fbbf24" font-size="9.5" font-family="monospace">60/m Shell</text>
+
+        <line x1="254" y1="42" x2="270" y2="42" stroke="#fbbf24" stroke-width="2" marker-end="url(#arr1)"/>
+
+        <rect x="274" y="16" width="48" height="52" rx="5" fill="#2c2419" stroke="#fbbf24" stroke-width="1.5"/>
+        <text x="298" y="36" text-anchor="middle" fill="#fde68a" font-size="10" font-weight="700">4× Gun</text>
+        <text x="298" y="50" text-anchor="middle" fill="#fbbf24" font-size="9" font-family="monospace">15/m ea</text>
+        <text x="298" y="61" text-anchor="middle" fill="#94a3b8" font-size="8">100% sync</text>
+
+        <!-- Row 2: Crystal -> Arc Tower -->
+        <rect x="10" y="102" width="84" height="44" rx="5" fill="#1e293b" stroke="#5eead4" stroke-width="1.3"/>
+        <text x="52" y="120" text-anchor="middle" fill="#f1f5f9" font-size="10" font-weight="700">1× Crystal Rig</text>
+        <text x="52" y="135" text-anchor="middle" fill="#5eead4" font-size="9.5" font-family="monospace">30/m Shard</text>
+
+        <line x1="94" y1="124" x2="122" y2="124" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrC)"/>
+
+        <rect x="126" y="102" width="88" height="44" rx="5" fill="#1e293b" stroke="#38bdf8" stroke-width="1.3"/>
+        <text x="170" y="120" text-anchor="middle" fill="#f1f5f9" font-size="10" font-weight="700">1× Coil Charger</text>
+        <text x="170" y="135" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-family="monospace">30/m Cell</text>
+
+        <line x1="214" y1="124" x2="242" y2="124" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrC)"/>
+
+        <rect x="246" y="102" width="76" height="44" rx="5" fill="#152533" stroke="#38bdf8" stroke-width="1.5"/>
+        <text x="284" y="120" text-anchor="middle" fill="#bae6fd" font-size="10" font-weight="700">3× Arc Tower</text>
+        <text x="284" y="135" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-family="monospace">10/m ea</text>
+
+        <text x="165" y="166" text-anchor="middle" fill="#6ee7b7" font-size="10" font-weight="600">Fast mental math · Focus on multi-ammo routing &amp; wave counters</text>
+      </svg>
+      <div class="chain-note"><strong>Best if you love:</strong> tight, crisp ratios you can calculate in your head while juggling enemy wave counters (kinetic vs. armor, arc vs. swarms, mortar vs. heavy).</div>
+    </div>
+
+    <!-- Option 2: Deep Industrial -->
+    <div class="chain-card">
+      <div class="chain-head">
+        <span class="chain-title">2 · Deep Industrial Chains</span>
+        <span class="tag tag-deep">4–6 Steps</span>
+      </div>
+      <svg class="flow" viewBox="0 0 330 176" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="arrP" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+            <path d="M0 1 L10 5 L0 9z" fill="#c4b5fd"/>
+          </marker>
+        </defs>
+        <!-- Multi-input tree converging on Heavy Smart-Shell -->
+        <rect x="10" y="14" width="60" height="32" rx="4" fill="#1e293b" stroke="#94a3b8" stroke-width="1.2"/>
+        <text x="40" y="28" text-anchor="middle" fill="#f1f5f9" font-size="9.5" font-weight="700">Iron+Coal</text>
+        <text x="40" y="40" text-anchor="middle" fill="#fbbf24" font-size="8.5" font-family="monospace">Steel 30/m</text>
+
+        <rect x="10" y="56" width="60" height="32" rx="4" fill="#1e293b" stroke="#fb923c" stroke-width="1.2"/>
+        <text x="40" y="70" text-anchor="middle" fill="#f1f5f9" font-size="9.5" font-weight="700">Copper</text>
+        <text x="40" y="82" text-anchor="middle" fill="#fdba74" font-size="8.5" font-family="monospace">Wire 60/m</text>
+
+        <rect x="10" y="98" width="60" height="32" rx="4" fill="#1e293b" stroke="#5eead4" stroke-width="1.2"/>
+        <text x="40" y="112" text-anchor="middle" fill="#f1f5f9" font-size="9.5" font-weight="700">Crystal</text>
+        <text x="40" y="124" text-anchor="middle" fill="#5eead4" font-size="8.5" font-family="monospace">Chip 15/m</text>
+
+        <!-- Mid stage: Casing + Guidance -->
+        <path d="M 70 30 L 92 30 L 92 42 L 104 42" fill="none" stroke="#fbbf24" stroke-width="1.6" marker-end="url(#arr1)"/>
+        <path d="M 70 72 L 92 72 L 92 54 L 104 54" fill="none" stroke="#fbbf24" stroke-width="1.6" marker-end="url(#arr1)"/>
+
+        <rect x="108" y="28" width="68" height="38" rx="5" fill="#1e293b" stroke="#f59e0b" stroke-width="1.3"/>
+        <text x="142" y="44" text-anchor="middle" fill="#f1f5f9" font-size="9.5" font-weight="700">Casing Fab</text>
+        <text x="142" y="58" text-anchor="middle" fill="#fbbf24" font-size="9" font-family="monospace">30/m Case</text>
+
+        <path d="M 70 72 L 86 72 L 86 102 L 104 102" fill="none" stroke="#c4b5fd" stroke-width="1.6" marker-end="url(#arrP)"/>
+        <path d="M 70 114 L 104 114" fill="none" stroke="#c4b5fd" stroke-width="1.6" marker-end="url(#arrP)"/>
+
+        <rect x="108" y="88" width="68" height="38" rx="5" fill="#1e293b" stroke="#a78bfa" stroke-width="1.3"/>
+        <text x="142" y="104" text-anchor="middle" fill="#f1f5f9" font-size="9.5" font-weight="700">Logic Lab</text>
+        <text x="142" y="118" text-anchor="middle" fill="#c4b5fd" font-size="9" font-family="monospace">15/m Core</text>
+
+        <!-- Converge into Heavy Ordnance -->
+        <path d="M 176 47 L 194 47 L 194 68 L 204 68" fill="none" stroke="#c4b5fd" stroke-width="1.8" marker-end="url(#arrP)"/>
+        <path d="M 176 107 L 194 107 L 194 84 L 204 84" fill="none" stroke="#c4b5fd" stroke-width="1.8" marker-end="url(#arrP)"/>
+
+        <rect x="208" y="54" width="54" height="46" rx="5" fill="#1e293b" stroke="#c4b5fd" stroke-width="1.4"/>
+        <text x="235" y="72" text-anchor="middle" fill="#f1f5f9" font-size="9.5" font-weight="700">Ordnance</text>
+        <text x="235" y="86" text-anchor="middle" fill="#c4b5fd" font-size="9" font-family="monospace">15/m</text>
+
+        <line x1="262" y1="77" x2="274" y2="77" stroke="#c4b5fd" stroke-width="2" marker-end="url(#arrP)"/>
+
+        <rect x="278" y="50" width="44" height="54" rx="5" fill="#231c33" stroke="#c4b5fd" stroke-width="1.5"/>
+        <text x="300" y="70" text-anchor="middle" fill="#ede9fe" font-size="9.5" font-weight="700">Rail</text>
+        <text x="300" y="82" text-anchor="middle" fill="#ede9fe" font-size="9.5" font-weight="700">Cannon</text>
+        <text x="300" y="96" text-anchor="middle" fill="#c4b5fd" font-size="8.5" font-family="monospace">15/m</text>
+
+        <text x="165" y="166" text-anchor="middle" fill="#c4b5fd" font-size="10" font-weight="600">True sub-factories, shared intermediates &amp; main bus ratios</text>
+      </svg>
+      <div class="chain-note"><strong>Best if you love:</strong> building real sub-factories (steel, circuits, explosives) where a main bus feeds both your <em>next factory machines</em> and your <em>heavy wall cannons</em>.</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,2172 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "gpu25d.h"
+#include "audio3d.h"
+
+#include <SDL3/SDL.h>
+#include <webgpu/webgpu.h>
+#include <webgpu/wgpu.h>
+
+#include <ft2build.h>
+#include FT_FREETYPE_H
+
+#include <png.h>
+#include <jpeglib.h>
+
+#include <math.h>
+#include <setjmp.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
+#define MAX_QUADS       16384u
+#define MAX_VERTS       (MAX_QUADS * 6u)
+#define MAX_BATCHES     4096u
+
+/* =========================================================================
+   GPU Structs & WGSL Shader
+   ========================================================================= */
+
+typedef struct QuadVertex {
+    float pos[2];   /* Clip-space NDC (-1..1) */
+    float uv[2];
+    float col[4];   /* sRGB tint RGBA */
+} QuadVertex;
+
+typedef struct FrameUniforms {
+    float encode_srgb;
+    float time_sec;
+    float pad0;
+    float pad1;
+} FrameUniforms;
+
+typedef struct DrawBatch {
+    int32_t tex_id;
+    int32_t blend_mode;
+    uint32_t first_vert;
+    uint32_t vert_count;
+} DrawBatch;
+
+typedef struct GpuSpriteTex {
+    WGPUTexture tex;
+    WGPUTextureView view;
+    WGPUBindGroup bg;
+    uint32_t w;
+    uint32_t h;
+} GpuSpriteTex;
+
+typedef struct FtGlyphInfo {
+    float u0, v0, u1, v1;
+    float w, h;
+    float bx, by;
+    float adv;
+} FtGlyphInfo;
+
+static const char *WGSL_QUAD =
+"struct FrameUniforms {\n"
+"    encode_srgb: f32,\n"
+"    time_sec: f32,\n"
+"    pad0: f32,\n"
+"    pad1: f32,\n"
+"};\n"
+"@group(0) @binding(0) var<uniform> u: FrameUniforms;\n"
+"@group(1) @binding(0) var spr_tex: texture_2d<f32>;\n"
+"@group(1) @binding(1) var spr_samp: sampler;\n"
+"\n"
+"struct VSIn {\n"
+"    @location(0) pos: vec2<f32>,\n"
+"    @location(1) uv: vec2<f32>,\n"
+"    @location(2) col: vec4<f32>,\n"
+"};\n"
+"struct VSOut {\n"
+"    @builtin(position) clip: vec4<f32>,\n"
+"    @location(0) uv: vec2<f32>,\n"
+"    @location(1) col: vec4<f32>,\n"
+"};\n"
+"@vertex fn vs_main(in: VSIn) -> VSOut {\n"
+"    var o: VSOut;\n"
+"    o.clip = vec4<f32>(in.pos, 0.0, 1.0);\n"
+"    o.uv = in.uv;\n"
+"    o.col = in.col;\n"
+"    return o;\n"
+"}\n"
+"@fragment fn fs_main(in: VSOut) -> @location(0) vec4<f32> {\n"
+"    let t = textureSample(spr_tex, spr_samp, in.uv);\n"
+"    let tint_lin = pow(clamp(in.col.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2));\n"
+"    var rgb = t.rgb * tint_lin;\n"
+"    let a = t.a * in.col.a;\n"
+"    if (u.encode_srgb > 0.5) {\n"
+"        rgb = pow(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2));\n"
+"    }\n"
+"    return vec4<f32>(rgb, a);\n"
+"}\n";
+
+/* =========================================================================
+   Global Engine State
+   ========================================================================= */
+
+typedef struct Engine25D {
+    int initialized;
+    int headless;
+    uint32_t width;
+    uint32_t height;
+    int rt_is_srgb;
+
+    SDL_Window *window;
+    WGPUInstance instance;
+    WGPUSurface surface;
+    WGPUAdapter adapter;
+    WGPUDevice device;
+    WGPUQueue queue;
+    WGPUTextureFormat color_format;
+
+    WGPUTexture offscreen_tex;
+    WGPUTextureView offscreen_view;
+    WGPUBuffer readback_buf;
+    uint32_t readback_bpr;
+
+    WGPUBuffer uniform_buf;
+    WGPUBindGroupLayout frame_bgl;
+    WGPUBindGroup frame_bg;
+    WGPUBindGroupLayout tex_bgl;
+
+    WGPUSampler linear_mip_sampler;
+    WGPUSampler clamp_linear_sampler;
+    WGPUSampler repeat_mip_sampler;
+
+    WGPURenderPipeline alpha_pipe;
+    WGPURenderPipeline additive_pipe;
+
+    GpuSpriteTex textures[FT_TEX_COUNT];
+
+    /* FreeType font metrics: ASCII 32..126 + extra Unicode glyphs (middot, arrow, times) */
+    int font_ready;
+    float font_base_px;
+    float font_ascent;
+    FtGlyphInfo font_glyphs[100];
+
+    /* Per-frame camera & batched quad stream */
+    float cam_x;
+    float cam_y;
+    float cam_zoom;
+    float time_sec;
+
+    WGPUBuffer vbuf;
+    QuadVertex *verts;
+    uint32_t vert_count;
+    DrawBatch *batches;
+    uint32_t batch_count;
+} Engine25D;
+
+static Engine25D g_eng;
+
+/* =========================================================================
+   Utility Helpers
+   ========================================================================= */
+
+static WGPUStringView sv(const char *s) {
+    WGPUStringView v = { s, s ? strlen(s) : 0 };
+    return v;
+}
+
+static float clampf(float x, float lo, float hi) {
+    return (x < lo) ? lo : ((x > hi) ? hi : x);
+}
+
+static float smoothstepf(float e0, float e1, float x) {
+    float t = clampf((x - e0) / (e1 - e0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+static float srgb_to_lin(float c) {
+    return powf(clampf(c, 0.0f, 1.0f), 2.2f);
+}
+
+static float lin_to_srgb(float c) {
+    return powf(clampf(c, 0.0f, 1.0f), 1.0f / 2.2f);
+}
+
+static uint8_t f2u8(float x) {
+    int v = (int)lrintf(clampf(x, 0.0f, 1.0f) * 255.0f);
+    if (v < 0) v = 0;
+    if (v > 255) v = 255;
+    return (uint8_t)v;
+}
+
+static float hash2d(int x, int y, uint32_t seed) {
+    uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + seed * 1442695041u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    return (float)((h ^ (h >> 16u)) & 0xFFFFu) / 65535.0f;
+}
+
+static float vnoise2d(float x, float y, uint32_t seed) {
+    int ix = (int)floorf(x);
+    int iy = (int)floorf(y);
+    float fx = x - (float)ix;
+    float fy = y - (float)iy;
+    float ux = fx * fx * (3.0f - 2.0f * fx);
+    float uy = fy * fy * (3.0f - 2.0f * fy);
+    float a = hash2d(ix, iy, seed);
+    float b = hash2d(ix + 1, iy, seed);
+    float c = hash2d(ix, iy + 1, seed);
+    float d = hash2d(ix + 1, iy + 1, seed);
+    return (a + (b - a) * ux) + ((c + (d - c) * ux) - (a + (b - a) * ux)) * uy;
+}
+
+static float fbm2d(float x, float y, uint32_t seed) {
+    float v = 0.0f, amp = 0.5f;
+    for (int i = 0; i < 4; i++) {
+        v += amp * vnoise2d(x, y, seed + (uint32_t)i * 31u);
+        x = x * 2.03f + 7.1f;
+        y = y * 2.03f + 13.7f;
+        amp *= 0.5f;
+    }
+    return v;
+}
+
+/* =========================================================================
+   wgpu Callbacks
+   ========================================================================= */
+
+typedef struct AdapterWait { int done; WGPUAdapter adapter; } AdapterWait;
+static void on_adapter(WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView msg, void *u1, void *u2) {
+    (void)u2;
+    AdapterWait *w = (AdapterWait *)u1;
+    if (status == WGPURequestAdapterStatus_Success) w->adapter = adapter;
+    else if (msg.data) fprintf(stderr, "wgpu adapter error: %.*s\n", (int)msg.length, msg.data);
+    w->done = 1;
+}
+
+typedef struct DeviceWait { int done; WGPUDevice device; } DeviceWait;
+static void on_device(WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView msg, void *u1, void *u2) {
+    (void)u2;
+    DeviceWait *w = (DeviceWait *)u1;
+    if (status == WGPURequestDeviceStatus_Success) w->device = device;
+    else if (msg.data) fprintf(stderr, "wgpu device error: %.*s\n", (int)msg.length, msg.data);
+    w->done = 1;
+}
+
+static void on_uncaptured_err(WGPUDevice const *dev, WGPUErrorType type, WGPUStringView msg, void *u1, void *u2) {
+    (void)dev; (void)u1; (void)u2;
+    fprintf(stderr, "wgpu uncaptured error (%d): %.*s\n", (int)type, (int)msg.length, msg.data ? msg.data : "");
+}
+
+typedef struct MapWait { int done; WGPUMapAsyncStatus status; } MapWait;
+static void on_buf_map(WGPUMapAsyncStatus status, WGPUStringView msg, void *u1, void *u2) {
+    (void)msg; (void)u2;
+    MapWait *w = (MapWait *)u1;
+    w->status = status;
+    w->done = 1;
+}
+
+/* =========================================================================
+   Image Decoders (PNG via libpng, JPEG via libjpeg) -> Straight RGBA8
+   ========================================================================= */
+
+static uint8_t *read_entire_file(const char *path, size_t *len_out) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
+    long sz = ftell(f);
+    if (sz <= 0) { fclose(f); return NULL; }
+    rewind(f);
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz);
+    if (!buf) { fclose(f); return NULL; }
+    size_t got = fread(buf, 1, (size_t)sz, f);
+    fclose(f);
+    if (got != (size_t)sz) { free(buf); return NULL; }
+    *len_out = got;
+    return buf;
+}
+
+typedef struct PngMemReader {
+    const uint8_t *data;
+    size_t len;
+    size_t pos;
+} PngMemReader;
+
+static void png_mem_read_fn(png_structp png_ptr, png_bytep out, png_size_t count) {
+    PngMemReader *r = (PngMemReader *)png_get_io_ptr(png_ptr);
+    if (!r || r->pos + count > r->len) {
+        png_error(png_ptr, "PNG truncated");
+        return;
+    }
+    memcpy(out, r->data + r->pos, count);
+    r->pos += count;
+}
+
+static int decode_png_mem(const uint8_t *data, size_t len, uint8_t **rgba_out, uint32_t *w_out, uint32_t *h_out) {
+    if (!data || len < 8 || png_sig_cmp(data, 0, 8) != 0) return 0;
+    png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
+    if (!png) return 0;
+    png_infop info = png_create_info_struct(png);
+    if (!info) { png_destroy_read_struct(&png, NULL, NULL); return 0; }
+
+    uint8_t *rgba = NULL;
+    png_bytep *rows = NULL;
+    if (setjmp(png_jmpbuf(png))) {
+        free(rows);
+        free(rgba);
+        png_destroy_read_struct(&png, &info, NULL);
+        return 0;
+    }
+
+    PngMemReader reader = { data, len, 0 };
+    png_set_read_fn(png, &reader, png_mem_read_fn);
+    png_read_info(png, info);
+
+    png_uint_32 w = png_get_image_width(png, info);
+    png_uint_32 h = png_get_image_height(png, info);
+    png_byte color_type = png_get_color_type(png, info);
+    png_byte bit_depth = png_get_bit_depth(png, info);
+    if (w == 0 || h == 0 || w > 8192 || h > 8192) {
+        png_destroy_read_struct(&png, &info, NULL);
+        return 0;
+    }
+
+    if (bit_depth == 16) png_set_strip_16(png);
+    if (color_type == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(png);
+    if (color_type == PNG_COLOR_TYPE_GRAY && bit_depth < 8) png_set_expand_gray_1_2_4_to_8(png);
+    if (png_get_valid(png, info, PNG_INFO_tRNS)) png_set_tRNS_to_alpha(png);
+    if (color_type == PNG_COLOR_TYPE_GRAY || color_type == PNG_COLOR_TYPE_GRAY_ALPHA) png_set_gray_to_rgb(png);
+    if (color_type == PNG_COLOR_TYPE_RGB || color_type == PNG_COLOR_TYPE_GRAY || color_type == PNG_COLOR_TYPE_PALETTE) {
+        png_set_filler(png, 0xFF, PNG_FILLER_AFTER);
+    }
+    png_read_update_info(png, info);
+
+    rgba = (uint8_t *)malloc((size_t)w * (size_t)h * 4u);
+    rows = (png_bytep *)malloc((size_t)h * sizeof(png_bytep));
+    if (!rgba || !rows) {
+        free(rows); free(rgba);
+        png_destroy_read_struct(&png, &info, NULL);
+        return 0;
+    }
+    for (png_uint_32 y = 0; y < h; y++) rows[y] = rgba + (size_t)y * (size_t)w * 4u;
+    png_read_image(png, rows);
+    png_read_end(png, NULL);
+
+    free(rows);
+    png_destroy_read_struct(&png, &info, NULL);
+    *rgba_out = rgba;
+    *w_out = (uint32_t)w;
+    *h_out = (uint32_t)h;
+    return 1;
+}
+
+typedef struct JpegErrMgr {
+    struct jpeg_error_mgr pub;
+    jmp_buf env;
+} JpegErrMgr;
+
+static void jpeg_err_exit(j_common_ptr cinfo) {
+    JpegErrMgr *mgr = (JpegErrMgr *)cinfo->err;
+    longjmp(mgr->env, 1);
+}
+
+static int decode_jpeg_mem(const uint8_t *data, size_t len, uint8_t **rgba_out, uint32_t *w_out, uint32_t *h_out) {
+    if (!data || len < 4 || data[0] != 0xFF || data[1] != 0xD8) return 0;
+    struct jpeg_decompress_struct cinfo;
+    JpegErrMgr jerr;
+    uint8_t *rgba = NULL;
+    uint8_t *scanline = NULL;
+
+    cinfo.err = jpeg_std_error(&jerr.pub);
+    jerr.pub.error_exit = jpeg_err_exit;
+    if (setjmp(jerr.env)) {
+        free(scanline); free(rgba);
+        jpeg_destroy_decompress(&cinfo);
+        return 0;
+    }
+
+    jpeg_create_decompress(&cinfo);
+    jpeg_mem_src(&cinfo, data, (unsigned long)len);
+    if (jpeg_read_header(&cinfo, TRUE) != JPEG_HEADER_OK) {
+        jpeg_destroy_decompress(&cinfo);
+        return 0;
+    }
+    cinfo.out_color_space = JCS_RGB;
+    jpeg_start_decompress(&cinfo);
+
+    uint32_t w = cinfo.output_width;
+    uint32_t h = cinfo.output_height;
+    if (w == 0 || h == 0 || w > 8192 || h > 8192) {
+        jpeg_destroy_decompress(&cinfo);
+        return 0;
+    }
+    rgba = (uint8_t *)malloc((size_t)w * (size_t)h * 4u);
+    scanline = (uint8_t *)malloc((size_t)w * 3u);
+    if (!rgba || !scanline) {
+        free(scanline); free(rgba);
+        jpeg_destroy_decompress(&cinfo);
+        return 0;
+    }
+
+    while (cinfo.output_scanline < h) {
+        uint32_t y = cinfo.output_scanline;
+        JSAMPROW row_ptr[1] = { scanline };
+        jpeg_read_scanlines(&cinfo, row_ptr, 1);
+        uint8_t *dst = rgba + (size_t)y * (size_t)w * 4u;
+        for (uint32_t x = 0; x < w; x++) {
+            dst[x * 4u + 0u] = scanline[x * 3u + 0u];
+            dst[x * 4u + 1u] = scanline[x * 3u + 1u];
+            dst[x * 4u + 2u] = scanline[x * 3u + 2u];
+            dst[x * 4u + 3u] = 255u;
+        }
+    }
+    jpeg_finish_decompress(&cinfo);
+    jpeg_destroy_decompress(&cinfo);
+    free(scanline);
+
+    *rgba_out = rgba;
+    *w_out = w;
+    *h_out = h;
+    return 1;
+}
+
+static int load_image_file(const char *rel_path, uint8_t **rgba_out, uint32_t *w_out, uint32_t *h_out) {
+    char buf[512];
+    const char *prefixes[] = { "", "../", "/home/fbakkensen/repos/FactoryTower/", NULL };
+    uint8_t *raw = NULL;
+    size_t len = 0;
+    for (int i = 0; prefixes[i]; i++) {
+        snprintf(buf, sizeof(buf), "%s%s", prefixes[i], rel_path);
+        raw = read_entire_file(buf, &len);
+        if (raw) break;
+    }
+    if (!raw) {
+        fprintf(stderr, "error: could not open sprite file '%s'\n", rel_path);
+        return 0;
+    }
+    int ok = 0;
+    if (len >= 8 && png_sig_cmp(raw, 0, 8) == 0) {
+        ok = decode_png_mem(raw, len, rgba_out, w_out, h_out);
+    } else if (len >= 4 && raw[0] == 0xFF && raw[1] == 0xD8) {
+        ok = decode_jpeg_mem(raw, len, rgba_out, w_out, h_out);
+    }
+    free(raw);
+    return ok;
+}
+
+/* =========================================================================
+   Mipmapped RGBA8UnormSrgb Upload (Linear Alpha-Weighted Box Filter!)
+   ========================================================================= */
+
+static uint32_t calc_mip_count(uint32_t w, uint32_t h) {
+    uint32_t m = 1u;
+    uint32_t dim = (w > h) ? w : h;
+    while (dim > 1u) {
+        dim >>= 1u;
+        m++;
+    }
+    return m;
+}
+
+static void upload_sprite_texture(
+    int tex_id, const char *label,
+    const uint8_t *rgba, uint32_t w, uint32_t h,
+    int gen_mips, WGPUSampler sampler
+) {
+    uint32_t mip_count = gen_mips ? calc_mip_count(w, h) : 1u;
+
+    WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    td.label = sv(label);
+    td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+    td.dimension = WGPUTextureDimension_2D;
+    td.size = (WGPUExtent3D){ w, h, 1 };
+    td.format = WGPUTextureFormat_RGBA8UnormSrgb;
+    td.mipLevelCount = mip_count;
+    td.sampleCount = 1;
+
+    WGPUTexture tex = wgpuDeviceCreateTexture(g_eng.device, &td);
+
+    uint32_t cur_w = w, cur_h = h;
+    uint8_t *cur = (uint8_t *)malloc((size_t)w * (size_t)h * 4u);
+    memcpy(cur, rgba, (size_t)w * (size_t)h * 4u);
+
+    for (uint32_t level = 0; level < mip_count; level++) {
+        WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        dst.texture = tex;
+        dst.mipLevel = level;
+        WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+        layout.bytesPerRow = cur_w * 4u;
+        layout.rowsPerImage = cur_h;
+        WGPUExtent3D ext = { cur_w, cur_h, 1 };
+        wgpuQueueWriteTexture(g_eng.queue, &dst, cur, (size_t)cur_w * (size_t)cur_h * 4u, &layout, &ext);
+
+        if (level + 1u >= mip_count) break;
+        uint32_t nw = (cur_w > 1u) ? (cur_w >> 1u) : 1u;
+        uint32_t nh = (cur_h > 1u) ? (cur_h >> 1u) : 1u;
+        uint8_t *next = (uint8_t *)malloc((size_t)nw * (size_t)nh * 4u);
+
+        for (uint32_t y = 0; y < nh; y++) {
+            uint32_t sy0 = y * 2u;
+            uint32_t sy1 = (sy0 + 1u < cur_h) ? (sy0 + 1u) : sy0;
+            for (uint32_t x = 0; x < nw; x++) {
+                uint32_t sx0 = x * 2u;
+                uint32_t sx1 = (sx0 + 1u < cur_w) ? (sx0 + 1u) : sx0;
+                const uint8_t *p[4] = {
+                    cur + ((size_t)sy0 * cur_w + sx0) * 4u,
+                    cur + ((size_t)sy0 * cur_w + sx1) * 4u,
+                    cur + ((size_t)sy1 * cur_w + sx0) * 4u,
+                    cur + ((size_t)sy1 * cur_w + sx1) * 4u
+                };
+                /* Alpha-weighted linear box filter prevents dark/grey edge halos at every mip! */
+                float r_sum = 0.0f, g_sum = 0.0f, b_sum = 0.0f, a_sum = 0.0f;
+                for (int k = 0; k < 4; k++) {
+                    float a = (float)p[k][3] / 255.0f;
+                    r_sum += srgb_to_lin((float)p[k][0] / 255.0f) * a;
+                    g_sum += srgb_to_lin((float)p[k][1] / 255.0f) * a;
+                    b_sum += srgb_to_lin((float)p[k][2] / 255.0f) * a;
+                    a_sum += a;
+                }
+                uint8_t *o = next + ((size_t)y * nw + x) * 4u;
+                if (a_sum > 1e-5f) {
+                    o[0] = f2u8(lin_to_srgb(r_sum / a_sum));
+                    o[1] = f2u8(lin_to_srgb(g_sum / a_sum));
+                    o[2] = f2u8(lin_to_srgb(b_sum / a_sum));
+                    o[3] = f2u8(a_sum * 0.25f);
+                } else {
+                    o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 0;
+                }
+            }
+        }
+        free(cur);
+        cur = next;
+        cur_w = nw;
+        cur_h = nh;
+    }
+    free(cur);
+
+    WGPUTextureView view = wgpuTextureCreateView(tex, NULL);
+
+    WGPUBindGroupEntry bge[2];
+    memset(bge, 0, sizeof(bge));
+    bge[0].binding = 0;
+    bge[0].textureView = view;
+    bge[1].binding = 1;
+    bge[1].sampler = sampler;
+
+    WGPUBindGroupDescriptor bgd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    bgd.label = sv(label);
+    bgd.layout = g_eng.tex_bgl;
+    bgd.entryCount = 2;
+    bgd.entries = bge;
+    WGPUBindGroup bg = wgpuDeviceCreateBindGroup(g_eng.device, &bgd);
+
+    g_eng.textures[tex_id].tex = tex;
+    g_eng.textures[tex_id].view = view;
+    g_eng.textures[tex_id].bg = bg;
+    g_eng.textures[tex_id].w = w;
+    g_eng.textures[tex_id].h = h;
+}
+
+/* =========================================================================
+   Procedural Soft & Crisp Textures (Generated Once at Init)
+   ========================================================================= */
+
+static void set_px_blend(uint8_t *buf, uint32_t w, uint32_t h, int x, int y, float r, float g, float b, float a) {
+    if (x < 0 || y < 0 || x >= (int)w || y >= (int)h || a <= 0.001f) return;
+    uint8_t *dst = buf + ((size_t)y * w + (size_t)x) * 4u;
+    float da = (float)dst[3] / 255.0f;
+    float oa = a + da * (1.0f - a);
+    if (oa < 1e-5f) return;
+    float dr = (float)dst[0] / 255.0f;
+    float dg = (float)dst[1] / 255.0f;
+    float db = (float)dst[2] / 255.0f;
+    dst[0] = f2u8((r * a + dr * da * (1.0f - a)) / oa);
+    dst[1] = f2u8((g * a + dg * da * (1.0f - a)) / oa);
+    dst[2] = f2u8((b * a + db * da * (1.0f - a)) / oa);
+    dst[3] = f2u8(oa);
+}
+
+static void build_procedural_textures(void) {
+    /* 0: Solid White 4x4 */
+    {
+        uint8_t white[4 * 4 * 4];
+        memset(white, 255, sizeof(white));
+        upload_sprite_texture(FT_TEX_WHITE, "tex_white", white, 4, 4, 0, g_eng.clamp_linear_sampler);
+    }
+
+    /* 8: Soft Elliptical Contact/Cast Shadow (128x128) */
+    {
+        const uint32_t S = 128;
+        uint8_t *px = (uint8_t *)calloc((size_t)S * S * 4u, 1);
+        for (uint32_t y = 0; y < S; y++) {
+            float dy = (((float)y + 0.5f) / (float)S) * 2.0f - 1.0f;
+            for (uint32_t x = 0; x < S; x++) {
+                float dx = (((float)x + 0.5f) / (float)S) * 2.0f - 1.0f;
+                float r = sqrtf(dx * dx + dy * dy);
+                float g = expf(-3.1f * r * r) * smoothstepf(1.0f, 0.65f, r);
+                uint8_t *p = px + ((size_t)y * S + x) * 4u;
+                p[0] = 16; p[1] = 12; p[2] = 9;
+                p[3] = f2u8(g);
+            }
+        }
+        upload_sprite_texture(FT_TEX_SHADOW, "tex_shadow", px, S, S, 1, g_eng.linear_mip_sampler);
+        free(px);
+    }
+
+    /* 9: Soft Warm Radial Glow (128x128, for additive furnace spill & Core glow) */
+    {
+        const uint32_t S = 128;
+        uint8_t *px = (uint8_t *)calloc((size_t)S * S * 4u, 1);
+        for (uint32_t y = 0; y < S; y++) {
+            float dy = (((float)y + 0.5f) / (float)S) * 2.0f - 1.0f;
+            for (uint32_t x = 0; x < S; x++) {
+                float dx = (((float)x + 0.5f) / (float)S) * 2.0f - 1.0f;
+                float r = sqrtf(dx * dx + dy * dy);
+                float fall = powf(clampf(1.0f - r, 0.0f, 1.0f), 2.15f) * 0.78f +
+                             expf(-8.5f * r * r) * 0.32f;
+                fall *= smoothstepf(1.0f, 0.78f, r);
+                uint8_t *p = px + ((size_t)y * S + x) * 4u;
+                p[0] = 255; p[1] = 255; p[2] = 255;
+                p[3] = f2u8(fall);
+            }
+        }
+        upload_sprite_texture(FT_TEX_GLOW, "tex_glow", px, S, S, 1, g_eng.linear_mip_sampler);
+        free(px);
+    }
+
+    /* 10: Soft Wispy Smoke Puff (128x128) */
+    {
+        const uint32_t S = 128;
+        uint8_t *px = (uint8_t *)calloc((size_t)S * S * 4u, 1);
+        for (uint32_t y = 0; y < S; y++) {
+            float dy = (((float)y + 0.5f) / (float)S) * 2.0f - 1.0f;
+            for (uint32_t x = 0; x < S; x++) {
+                float dx = (((float)x + 0.5f) / (float)S) * 2.0f - 1.0f;
+                float n = fbm2d(dx * 2.4f + 4.2f, dy * 2.4f + 1.9f, 77u);
+                float r0 = sqrtf((dx - 0.08f) * (dx - 0.08f) + (dy + 0.06f) * (dy + 0.06f));
+                float r1 = sqrtf((dx + 0.24f) * (dx + 0.24f) + (dy - 0.14f) * (dy - 0.14f));
+                float r2 = sqrtf((dx - 0.22f) * (dx - 0.22f) + (dy - 0.16f) * (dy - 0.16f));
+                float blob = expf(-3.4f * r0 * r0) * 0.72f +
+                             expf(-4.6f * r1 * r1) * 0.48f +
+                             expf(-4.8f * r2 * r2) * 0.44f;
+                float r_edge = sqrtf(dx * dx + dy * dy);
+                float a = blob * (0.48f + 0.72f * n) * smoothstepf(0.98f, 0.55f, r_edge);
+                float shade = 0.78f + 0.18f * (-dy * 0.5f + 0.5f) + 0.08f * n;
+                uint8_t *p = px + ((size_t)y * S + x) * 4u;
+                p[0] = f2u8(shade * 0.98f);
+                p[1] = f2u8(shade * 0.95f);
+                p[2] = f2u8(shade * 0.91f);
+                p[3] = f2u8(a);
+            }
+        }
+        upload_sprite_texture(FT_TEX_SMOKE, "tex_smoke", px, S, S, 1, g_eng.linear_mip_sampler);
+        free(px);
+    }
+
+    /* 11: Crisp Craggy Iron Ore Cluster (64x64) */
+    {
+        const uint32_t S = 64;
+        uint8_t *px = (uint8_t *)calloc((size_t)S * S * 4u, 1);
+        /* 4 clustered angular ore nuggets with metallic specular edges */
+        const float cx[4] = { 0.00f, -0.26f, 0.27f, 0.05f };
+        const float cy[4] = { -0.05f, 0.10f, 0.12f, 0.20f };
+        const float rx[4] = { 0.36f, 0.26f, 0.25f, 0.24f };
+        const float ry[4] = { 0.30f, 0.22f, 0.21f, 0.18f };
+        for (uint32_t y = 0; y < S; y++) {
+            float fy = (((float)y + 0.5f) / (float)S) * 2.0f - 1.0f;
+            for (uint32_t x = 0; x < S; x++) {
+                float fx = (((float)x + 0.5f) / (float)S) * 2.0f - 1.0f;
+                /* Soft underside contact shadow */
+                float shd = sqrtf((fx * 0.95f) * (fx * 0.95f) + ((fy - 0.28f) * 1.65f) * ((fy - 0.28f) * 1.65f));
+                if (shd < 0.72f) {
+                    set_px_blend(px, S, S, (int)x, (int)y, 0.05f, 0.04f, 0.03f, smoothstepf(0.72f, 0.28f, shd) * 0.55f);
+                }
+                float n = fbm2d(fx * 5.2f + 3.0f, fy * 5.2f + 1.5f, 19u);
+                float best = 99.0f;
+                float bx = 0.0f, by = 0.0f;
+                for (int k = 0; k < 4; k++) {
+                    float dx = (fx - cx[k]) / rx[k];
+                    float dy = (fy - cy[k]) / ry[k];
+                    /* Faceted diamond-ish norm */
+                    float d = 0.65f * sqrtf(dx * dx + dy * dy) + 0.35f * (fabsf(dx) + fabsf(dy)) * 0.78f;
+                    d += (n - 0.5f) * 0.24f;
+                    if (d < best) { best = d; bx = dx; by = dy; }
+                }
+                if (best < 1.0f) {
+                    float alpha = smoothstepf(1.0f, 0.84f, best);
+                    float top_lit = clampf(0.60f - bx * 0.36f - by * 0.56f, 0.0f, 1.0f);
+                    float facet = smoothstepf(0.32f, 0.78f, top_lit * (0.72f + 0.45f * n));
+                    float glint = powf(clampf(top_lit * (0.72f + 0.52f * n), 0.0f, 1.0f), 2.4f);
+                    float rim = smoothstepf(0.74f, 0.98f, best);
+                    /* High-contrast raw iron ore: bright steely blue-silver facets + subtle warm oxide + crisp dark rim */
+                    float r = (0.24f + 0.34f * facet + 0.38f * glint) * (1.0f - 0.52f * rim);
+                    float g = (0.27f + 0.38f * facet + 0.40f * glint) * (1.0f - 0.52f * rim);
+                    float b = (0.34f + 0.44f * facet + 0.46f * glint) * (1.0f - 0.52f * rim);
+                    set_px_blend(px, S, S, (int)x, (int)y, r, g, b, alpha);
+                }
+            }
+        }
+        upload_sprite_texture(FT_TEX_ITEM_ORE, "tex_item_ore", px, S, S, 1, g_eng.linear_mip_sampler);
+        free(px);
+    }
+
+    /* 12: Crisp Gleaming Beveled Isometric Iron Plate Stack (64x64) */
+    {
+        const uint32_t S = 64;
+        uint8_t *px = (uint8_t *)calloc((size_t)S * S * 4u, 1);
+        const float hw = 0.62f;
+        const float hh = 0.33f;
+        const float thick = 0.24f;
+        for (uint32_t y = 0; y < S; y++) {
+            float fy = (((float)y + 0.5f) / (float)S) * 2.0f - 1.0f;
+            for (uint32_t x = 0; x < S; x++) {
+                float fx = (((float)x + 0.5f) / (float)S) * 2.0f - 1.0f;
+                /* Subtle contact shadow */
+                float ds = fabsf(fx) / (hw * 1.12f) + fabsf(fy - 0.22f) / (hh * 1.12f);
+                if (ds < 1.05f) {
+                    set_px_blend(px, S, S, (int)x, (int)y, 0.04f, 0.03f, 0.02f, smoothstepf(1.05f, 0.68f, ds) * 0.50f);
+                }
+                /* Side extruded rim (3 stacked beveled plates) */
+                float top_cy = -0.10f;
+                float bot_y_edge = top_cy + hh * (1.0f - fabsf(fx) / hw);
+                if (fabsf(fx) <= hw + 0.02f && fy >= bot_y_edge - 0.02f && fy <= bot_y_edge + thick + 0.02f) {
+                    float ax = smoothstepf(hw + 0.02f, hw - 0.02f, fabsf(fx));
+                    float ay = smoothstepf(bot_y_edge + thick + 0.02f, bot_y_edge + thick - 0.02f, fy);
+                    float seam = fabsf(sinf(((fy - bot_y_edge) / thick) * (float)M_PI * 3.0f));
+                    float seam_dark = 0.72f + 0.28f * smoothstepf(0.12f, 0.35f, seam);
+                    float is_left = (fx < 0.0f) ? 1.0f : 0.0f;
+                    float base = (is_left > 0.5f ? 0.66f : 0.44f) * seam_dark;
+                    if (fabsf(fx) > hw - 0.05f || fy > bot_y_edge + thick - 0.04f) base *= 0.48f;
+                    set_px_blend(px, S, S, (int)x, (int)y, base * 0.96f, base * 0.99f, base * 1.04f, ax * ay);
+                }
+                /* Top beveled isometric diamond face */
+                float dtop = fabsf(fx) / hw + fabsf(fy - top_cy) / hh;
+                if (dtop < 1.04f) {
+                    float a = smoothstepf(1.04f, 0.93f, dtop);
+                    float sheen = clampf(0.88f - fx * 0.18f - (fy - top_cy) * 0.25f, 0.68f, 1.0f);
+                    /* Subtle metallic stamped panel groove */
+                    float groove = (fabsf(dtop - 0.72f) < 0.05f) ? 0.80f : 1.0f;
+                    float border = (dtop > 0.88f) ? 0.55f : 1.0f;
+                    float v = sheen * groove * border;
+                    set_px_blend(px, S, S, (int)x, (int)y, v * 0.95f, v * 0.98f, v * 1.02f, a);
+                }
+            }
+        }
+        upload_sprite_texture(FT_TEX_ITEM_PLATE, "tex_item_plate", px, S, S, 1, g_eng.linear_mip_sampler);
+        free(px);
+    }
+
+    /* 13: Crisp Faceted Coal Lump (64x64) */
+    {
+        const uint32_t S = 64;
+        uint8_t *px = (uint8_t *)calloc((size_t)S * S * 4u, 1);
+        for (uint32_t y = 0; y < S; y++) {
+            float fy = (((float)y + 0.5f) / (float)S) * 2.0f - 1.0f;
+            for (uint32_t x = 0; x < S; x++) {
+                float fx = (((float)x + 0.5f) / (float)S) * 2.0f - 1.0f;
+                float n = fbm2d(fx * 4.5f + 8.0f, fy * 4.5f + 3.0f, 53u);
+                float d = 0.60f * sqrtf(fx * fx + (fy * 1.15f) * (fy * 1.15f)) +
+                          0.40f * (fabsf(fx) + fabsf(fy * 1.15f)) * 0.78f + (n - 0.5f) * 0.22f;
+                if (d < 0.70f) {
+                    float a = smoothstepf(0.70f, 0.58f, d);
+                    float lit = clampf(0.45f - fx * 0.4f - fy * 0.5f, 0.0f, 1.0f);
+                    float spec = powf(lit * (0.6f + 0.6f * n), 5.0f);
+                    float r = 0.07f + 0.11f * lit + 0.28f * spec;
+                    float g = 0.08f + 0.12f * lit + 0.30f * spec;
+                    float b = 0.10f + 0.14f * lit + 0.36f * spec;
+                    set_px_blend(px, S, S, (int)x, (int)y, r, g, b, a);
+                }
+            }
+        }
+        upload_sprite_texture(FT_TEX_ITEM_COAL, "tex_item_coal", px, S, S, 1, g_eng.linear_mip_sampler);
+        free(px);
+    }
+
+    /* 14: Heavy Bolted-Steel Isometric Dual Splitter (192x160) */
+    {
+        const uint32_t W = 192, H = 160;
+        uint8_t *px = (uint8_t *)calloc((size_t)W * H * 4u, 1);
+        const float cx = 0.50f * W, top_y = 0.42f * H;
+        const float hw = 0.44f * W, hh = 0.236f * W; /* exact 0.536 iso slope */
+        const float body_h = 0.24f * H;
+        for (uint32_t y = 0; y < H; y++) {
+            for (uint32_t x = 0; x < W; x++) {
+                float dx = ((float)x + 0.5f - cx) / hw;
+                float dy_top = ((float)y + 0.5f - top_y) / hh;
+                float adx = fabsf(dx);
+                float n = fbm2d((float)x * 0.09f, (float)y * 0.09f, 101u);
+
+                /* Front isometric walls below top diamond */
+                float rim_y = top_y + hh * (1.0f - adx);
+                if (adx <= 1.01f && (float)y >= rim_y - 1.5f && (float)y <= rim_y + body_h + 1.5f) {
+                    float a = smoothstepf(1.01f, 0.96f, adx) *
+                              smoothstepf(rim_y + body_h + 1.5f, rim_y + body_h - 1.5f, (float)y);
+                    float left_side = (dx < 0.0f) ? 1.0f : 0.0f;
+                    float shade = (left_side > 0.5f ? 0.30f : 0.21f) * (0.86f + 0.26f * n);
+                    /* Industrial ochre-yellow corner braces */
+                    int brace = (adx < 0.14f || adx > 0.84f);
+                    float r = brace ? (left_side > 0.5f ? 0.78f : 0.58f) : shade * 1.02f;
+                    float g = brace ? (left_side > 0.5f ? 0.56f : 0.40f) : shade * 0.98f;
+                    float b = brace ? (left_side > 0.5f ? 0.18f : 0.12f) : shade * 0.94f;
+                    /* Dark recessed cargo port openings in center of walls */
+                    float fy_wall = ((float)y - rim_y) / body_h;
+                    if (adx > 0.30f && adx < 0.68f && fy_wall > 0.25f && fy_wall < 0.86f) {
+                        r = 0.09f; g = 0.09f; b = 0.10f;
+                    }
+                    if ((float)y > rim_y + body_h - 3.0f || adx > 0.95f) {
+                        r *= 0.42f; g *= 0.42f; b *= 0.42f;
+                    }
+                    set_px_blend(px, W, H, (int)x, (int)y, r, g, b, a);
+                }
+
+                /* Top heavy bolted steel deck + ochre frame + splitter wedge */
+                float d_top = adx + fabsf(dy_top);
+                if (d_top < 1.02f) {
+                    float a = smoothstepf(1.02f, 0.96f, d_top);
+                    float plate = (0.36f + 0.10f * n) * (1.0f - 0.10f * dy_top);
+                    float r = plate * 1.02f, g = plate * 0.99f, b = plate * 0.95f;
+                    /* Industrial ochre-yellow trim bezel */
+                    if (d_top > 0.78f && d_top < 0.94f) {
+                        r = 0.76f * (0.88f + 0.20f * n);
+                        g = 0.54f * (0.88f + 0.20f * n);
+                        b = 0.17f * (0.88f + 0.20f * n);
+                    }
+                    /* Crisp dark outer chamfer edge */
+                    if (d_top >= 0.94f) {
+                        r = 0.14f; g = 0.13f; b = 0.13f;
+                    }
+                    /* Raised center steel housing block */
+                    if (d_top < 0.48f) {
+                        float cap = (0.48f + 0.10f * n) * (1.0f - 0.12f * dx);
+                        r = cap * 1.00f; g = cap * 0.98f; b = cap * 0.95f;
+                        if (d_top > 0.42f) { r *= 0.45f; g *= 0.45f; b *= 0.45f; }
+                    }
+                    /* Subtle amber split indicator bars (straight + right) */
+                    if (d_top < 0.34f && (fabsf(dx - dy_top) < 0.10f || fabsf(dx + dy_top) < 0.10f) && (dx > -0.05f || dy_top > -0.05f)) {
+                        r = 0.95f; g = 0.68f; b = 0.20f;
+                    }
+                    set_px_blend(px, W, H, (int)x, (int)y, r, g, b, a);
+                }
+            }
+        }
+        upload_sprite_texture(FT_TEX_SPLITTER, "tex_splitter", px, W, H, 1, g_eng.linear_mip_sampler);
+        free(px);
+    }
+
+    /* 15: Crisp Bolted-Steel 90-Degree Belt Corner Transfer Plate (192x148) */
+    {
+        const uint32_t W = 192, H = 148;
+        uint8_t *px = (uint8_t *)calloc((size_t)W * H * 4u, 1);
+        const float cx = 0.50f * W, top_y = 0.46f * H;
+        const float hw = 0.42f * W, hh = 0.225f * W;
+        const float thick = 0.16f * H;
+        for (uint32_t y = 0; y < H; y++) {
+            for (uint32_t x = 0; x < W; x++) {
+                float dx = ((float)x + 0.5f - cx) / hw;
+                float dy = ((float)y + 0.5f - top_y) / hh;
+                float adx = fabsf(dx);
+                float n = fbm2d((float)x * 0.11f, (float)y * 0.11f, 211u);
+                float rim_y = top_y + hh * (1.0f - adx);
+
+                /* Side steel rim & footing */
+                if (adx <= 1.01f && (float)y >= rim_y - 1.5f && (float)y <= rim_y + thick + 1.5f) {
+                    float a = smoothstepf(1.01f, 0.95f, adx) *
+                              smoothstepf(rim_y + thick + 1.5f, rim_y + thick - 1.5f, (float)y);
+                    float left = (dx < 0.0f) ? 1.0f : 0.0f;
+                    float sh = (left > 0.5f ? 0.26f : 0.18f) * (0.88f + 0.24f * n);
+                    int corner_br = (adx < 0.16f || adx > 0.82f);
+                    float r = corner_br ? (left > 0.5f ? 0.72f : 0.52f) : sh * 1.05f;
+                    float g = corner_br ? (left > 0.5f ? 0.50f : 0.36f) : sh * 0.98f;
+                    float b = corner_br ? (left > 0.5f ? 0.16f : 0.11f) : sh * 0.92f;
+                    if ((float)y > rim_y + thick - 2.5f) { r *= 0.45f; g *= 0.45f; b *= 0.45f; }
+                    set_px_blend(px, W, H, (int)x, (int)y, r, g, b, a);
+                }
+
+                /* Diamond-plate steel deck top matching belt_apron.png weathered steel */
+                float d = adx + fabsf(dy);
+                if (d < 1.02f) {
+                    float a = smoothstepf(1.02f, 0.95f, d);
+                    /* Subtle metallic diamond tread pattern */
+                    float tread = 0.94f + 0.12f * sinf(((float)x + (float)y * 1.8f) * 0.45f) *
+                                                  sinf(((float)x - (float)y * 1.8f) * 0.45f);
+                    float base = (0.37f + 0.09f * n) * tread * (1.0f - 0.08f * dy);
+                    float r = base * 1.05f, g = base * 0.99f, b = base * 0.93f;
+                    /* Steel guide border + ochre corner bolts */
+                    if (d > 0.80f && d < 0.93f) {
+                        if (adx > 0.72f || fabsf(dy) > 0.72f) {
+                            r = 0.74f; g = 0.52f; b = 0.17f;
+                        } else {
+                            r *= 0.74f; g *= 0.74f; b *= 0.74f;
+                        }
+                    } else if (d >= 0.93f) {
+                        r = 0.14f; g = 0.13f; b = 0.12f;
+                    }
+                    set_px_blend(px, W, H, (int)x, (int)y, r, g, b, a);
+                }
+            }
+        }
+        upload_sprite_texture(FT_TEX_CORNER, "tex_corner", px, W, H, 1, g_eng.linear_mip_sampler);
+        free(px);
+    }
+
+    /* 16: Crisp Glowing Directional Arrow pointing +X (64x64) */
+    {
+        const uint32_t S = 64;
+        uint8_t *px = (uint8_t *)calloc((size_t)S * S * 4u, 1);
+        for (uint32_t y = 0; y < S; y++) {
+            float fy = (((float)y + 0.5f) / (float)S) * 2.0f - 1.0f;
+            for (uint32_t x = 0; x < S; x++) {
+                float fx = (((float)x + 0.5f) / (float)S) * 2.0f - 1.0f;
+                /* Sleek directional arrow: shaft + sharp arrowhead pointing +X */
+                float shaft_sdf = fmaxf(fabsf(fy) - 0.16f, fmaxf(-0.72f - fx, fx - 0.18f));
+                float head_sdf = fmaxf(fabsf(fy) - (0.76f - fx) * 0.72f, -0.04f - fx);
+                float sdf = fminf(shaft_sdf, head_sdf);
+                float core = smoothstepf(0.05f, -0.04f, sdf);
+                float halo = smoothstepf(0.28f, -0.02f, sdf) * 0.45f;
+                float a = clampf(core + halo, 0.0f, 1.0f);
+                uint8_t *p = px + ((size_t)y * S + x) * 4u;
+                p[0] = 255; p[1] = 255; p[2] = 255;
+                p[3] = f2u8(a);
+            }
+        }
+        upload_sprite_texture(FT_TEX_ARROW, "tex_arrow", px, S, S, 1, g_eng.linear_mip_sampler);
+        free(px);
+    }
+
+    /* 17: Crisp Anti-Aliased Isometric Tile Diamond Frame (128x128) */
+    {
+        const uint32_t S = 128;
+        uint8_t *px = (uint8_t *)calloc((size_t)S * S * 4u, 1);
+        for (uint32_t y = 0; y < S; y++) {
+            float fy = fabsf((((float)y + 0.5f) / (float)S) * 2.0f - 1.0f);
+            for (uint32_t x = 0; x < S; x++) {
+                float fx = fabsf((((float)x + 0.5f) / (float)S) * 2.0f - 1.0f);
+                float d = fx + fy;
+                float border = smoothstepf(0.060f, 0.015f, fabsf(d - 0.92f));
+                float fill = (d < 0.92f) ? 0.14f : 0.0f;
+                float a = clampf(border * 0.95f + fill, 0.0f, 1.0f);
+                uint8_t *p = px + ((size_t)y * S + x) * 4u;
+                p[0] = 255; p[1] = 255; p[2] = 255;
+                p[3] = f2u8(a);
+            }
+        }
+        upload_sprite_texture(FT_TEX_ISO_DIAMOND, "tex_iso_diamond", px, S, S, 1, g_eng.linear_mip_sampler);
+        free(px);
+    }
+
+    /* 18: Natural Mineral Ore Patch Decal (128x128) */
+    {
+        const uint32_t S = 128;
+        uint8_t *px = (uint8_t *)calloc((size_t)S * S * 4u, 1);
+        const float ox[7] = { 0.00f, -0.32f, 0.30f, -0.16f, 0.18f, -0.44f, 0.42f };
+        const float oy[7] = { 0.00f, -0.10f, 0.12f, 0.28f, -0.26f, 0.16f, -0.14f };
+        const float orad[7] = { 0.22f, 0.18f, 0.17f, 0.16f, 0.15f, 0.13f, 0.12f };
+        for (uint32_t y = 0; y < S; y++) {
+            float fy = (((float)y + 0.5f) / (float)S) * 2.0f - 1.0f;
+            for (uint32_t x = 0; x < S; x++) {
+                float fx = (((float)x + 0.5f) / (float)S) * 2.0f - 1.0f;
+                float d_iso = fabsf(fx) + fabsf(fy);
+                if (d_iso > 0.98f) continue;
+                float n = fbm2d(fx * 5.0f + 2.1f, fy * 5.0f + 6.3f, 307u);
+                float mask = smoothstepf(0.96f, 0.65f, d_iso);
+                /* Subtle mineral dust base */
+                set_px_blend(px, S, S, (int)x, (int)y, 0.52f, 0.54f, 0.56f, mask * (0.14f + 0.20f * n));
+                for (int k = 0; k < 7; k++) {
+                    float dx = (fx - ox[k]) / orad[k];
+                    float dy = (fy - oy[k]) / (orad[k] * 0.68f);
+                    float dd = sqrtf(dx * dx + dy * dy) + (n - 0.5f) * 0.30f;
+                    if (dd < 1.0f) {
+                        float a = smoothstepf(1.0f, 0.72f, dd) * mask;
+                        float lit = clampf(0.62f - dx * 0.35f - dy * 0.45f, 0.18f, 1.0f);
+                        set_px_blend(px, S, S, (int)x, (int)y, lit, lit, lit, a * 0.90f);
+                    }
+                }
+            }
+        }
+        upload_sprite_texture(FT_TEX_ORE_VEIN, "tex_ore_vein", px, S, S, 1, g_eng.linear_mip_sampler);
+        free(px);
+    }
+
+    /* 19: Crisp Lightning Bolt Icon (64x64) */
+    {
+        const uint32_t S = 64;
+        uint8_t *px = (uint8_t *)calloc((size_t)S * S * 4u, 1);
+        /* Two crisp triangles forming an industrial lightning bolt */
+        for (uint32_t y = 0; y < S; y++) {
+            float fy = ((float)y + 0.5f) / (float)S;
+            for (uint32_t x = 0; x < S; x++) {
+                float fx = ((float)x + 0.5f) / (float)S;
+                int hit = 0;
+                /* Upper blade: y in [0.08..0.54], slanted left->right */
+                if (fy >= 0.08f && fy <= 0.54f) {
+                    float t = (fy - 0.08f) / 0.46f;
+                    float x_left = 0.56f - t * 0.36f;
+                    float x_right = 0.68f - t * 0.12f;
+                    if (fx >= x_left && fx <= x_right) hit = 1;
+                }
+                /* Lower blade: y in [0.46..0.92] */
+                if (fy >= 0.46f && fy <= 0.92f) {
+                    float t = (fy - 0.46f) / 0.46f;
+                    float x_left = 0.44f - t * 0.14f;
+                    float x_right = 0.80f - t * 0.46f;
+                    if (fx >= x_left && fx <= x_right) hit = 1;
+                }
+                if (hit) {
+                    uint8_t *p = px + ((size_t)y * S + x) * 4u;
+                    p[0] = 255; p[1] = 255; p[2] = 255; p[3] = 255;
+                }
+            }
+        }
+        upload_sprite_texture(FT_TEX_BOLT_ICON, "tex_bolt_icon", px, S, S, 1, g_eng.linear_mip_sampler);
+        free(px);
+    }
+}
+
+/* =========================================================================
+   Load Custom Sprites & Build Anti-Aliased FreeType Font Atlas
+   ========================================================================= */
+
+static void sample_rgba_bilinear_lin(
+    const uint8_t *rgba, uint32_t w, uint32_t h,
+    float fx, float fy, float out_lin[3]
+) {
+    fx = clampf(fx, 0.0f, (float)(w - 1u));
+    fy = clampf(fy, 0.0f, (float)(h - 1u));
+    uint32_t x0 = (uint32_t)floorf(fx);
+    uint32_t y0 = (uint32_t)floorf(fy);
+    uint32_t x1 = (x0 + 1u < w) ? (x0 + 1u) : x0;
+    uint32_t y1 = (y0 + 1u < h) ? (y0 + 1u) : y0;
+    float tx = fx - (float)x0;
+    float ty = fy - (float)y0;
+
+    const uint8_t *p00 = rgba + ((size_t)y0 * w + x0) * 4u;
+    const uint8_t *p10 = rgba + ((size_t)y0 * w + x1) * 4u;
+    const uint8_t *p01 = rgba + ((size_t)y1 * w + x0) * 4u;
+    const uint8_t *p11 = rgba + ((size_t)y1 * w + x1) * 4u;
+
+    float w00 = (1.0f - tx) * (1.0f - ty);
+    float w10 = tx * (1.0f - ty);
+    float w01 = (1.0f - tx) * ty;
+    float w11 = tx * ty;
+
+    for (int c = 0; c < 3; c++) {
+        out_lin[c] =
+            srgb_to_lin((float)p00[c] / 255.0f) * w00 +
+            srgb_to_lin((float)p10[c] / 255.0f) * w10 +
+            srgb_to_lin((float)p01[c] / 255.0f) * w01 +
+            srgb_to_lin((float)p11[c] / 255.0f) * w11;
+    }
+}
+
+/* Synthesize a genuinely seamless 512x512 tileable Alpine Ground texture from the
+   clean open dirt/grass plateau crop of our custom terrain_zone1.jpg (zero mirrors!). */
+static void synthesize_ground_tile(const uint8_t *src_rgba, uint32_t sw, uint32_t sh) {
+    const uint32_t S = 512u;
+    uint8_t *tile = (uint8_t *)malloc((size_t)S * S * 4u);
+    if (!tile) return;
+
+    /* Clean open dirt/grass plateau crop in terrain_zone1.jpg (1344x756):
+       Square pixel patch (340x340) centered at u=0.395, v=0.675 -> zero cliffs, trees, or river! */
+    float crop_size = fminf((float)sw * 0.255f, (float)sh * 0.450f);
+    float cx = (float)sw * 0.395f;
+    float cy = (float)sh * 0.675f;
+    float x0 = cx - crop_size * 0.5f;
+    float y0 = cy - crop_size * 0.5f;
+
+    /* 4 torus-shifted taps eliminate edge seams AND mid-edge pinch points cleanly! */
+    const float off_u[4] = { 0.0f, 0.5f, 0.0f, 0.5f };
+    const float off_v[4] = { 0.0f, 0.0f, 0.5f, 0.5f };
+    const uint32_t seeds[4] = { 131u, 257u, 389u, 521u };
+
+    for (uint32_t y = 0; y < S; y++) {
+        float fv = ((float)y + 0.5f) / (float)S;
+        for (uint32_t x = 0; x < S; x++) {
+            float fu = ((float)x + 0.5f) / (float)S;
+            float r_acc = 0.0f, g_acc = 0.0f, b_acc = 0.0f, w_acc = 0.0f;
+
+            for (int k = 0; k < 4; k++) {
+                float uk = fu + off_u[k];
+                if (uk >= 1.0f) uk -= 1.0f;
+                float vk = fv + off_v[k];
+                if (vk >= 1.0f) vk -= 1.0f;
+
+                /* Strictly 0.0 on all 4 patch boundaries, peaking smoothly at patch center */
+                float base = sinf((float)M_PI * uk) * sinf((float)M_PI * vk);
+                /* Organic noise modulation keeps blend edges irregular & rock/grass crisp */
+                float n = fbm2d(uk * 7.5f + 1.3f, vk * 7.5f + 2.7f, seeds[k]);
+                float wk = base * (0.72f + 0.56f * n);
+                wk = wk * wk * wk;
+
+                if (wk > 1e-6f) {
+                    float col[3];
+                    sample_rgba_bilinear_lin(
+                        src_rgba, sw, sh,
+                        x0 + uk * crop_size,
+                        y0 + vk * crop_size,
+                        col
+                    );
+                    r_acc += col[0] * wk;
+                    g_acc += col[1] * wk;
+                    b_acc += col[2] * wk;
+                    w_acc += wk;
+                }
+            }
+
+            float inv_w = (w_acc > 1e-6f) ? (1.0f / w_acc) : 1.0f;
+            uint8_t *dst = tile + ((size_t)y * S + x) * 4u;
+            dst[0] = f2u8(lin_to_srgb(r_acc * inv_w));
+            dst[1] = f2u8(lin_to_srgb(g_acc * inv_w));
+            dst[2] = f2u8(lin_to_srgb(b_acc * inv_w));
+            dst[3] = 255u;
+        }
+    }
+
+    upload_sprite_texture(FT_TEX_GROUND_TILE, "tex_ground_tile", tile, S, S, 1, g_eng.repeat_mip_sampler);
+    free(tile);
+}
+
+/* Softly alpha-feather all 4 outer edges of terrain_zone1.jpg so it melts invisibly
+   into the endless seamless FT_TEX_GROUND_TILE underneath. */
+static void feather_terrain_edges(uint8_t *rgba, uint32_t w, uint32_t h) {
+    for (uint32_t y = 0; y < h; y++) {
+        float v = ((float)y + 0.5f) / (float)h;
+        float dv = fminf(v, 1.0f - v);
+        float safe_y = smoothstepf(0.002f, 0.016f, dv);
+        for (uint32_t x = 0; x < w; x++) {
+            float u = ((float)x + 0.5f) / (float)w;
+            float du = fminf(u, 1.0f - u);
+            float safe_x = smoothstepf(0.002f, 0.016f, du);
+            float n = (fbm2d(u * 14.0f + 2.3f, v * 8.0f + 5.1f, 419u) - 0.5f) * 0.032f;
+            float ax = smoothstepf(0.020f, 0.120f, du + n) * safe_x;
+            float ay = smoothstepf(0.020f, 0.120f, dv + n) * safe_y;
+            uint8_t *p = rgba + ((size_t)y * w + x) * 4u;
+            p[3] = f2u8(ax * ay);
+        }
+    }
+}
+
+static int load_disk_sprites(void) {
+    struct { int id; const char *path; const char *label; } list[] = {
+        { FT_TEX_TERRAIN, "assets/sprites/terrain_zone1.jpg", "tex_terrain" },
+        { FT_TEX_CORE,    "assets/sprites/core.png",          "tex_core" },
+        { FT_TEX_SMELTER, "assets/sprites/smelter.png",       "tex_smelter" },
+        { FT_TEX_MINER,   "assets/sprites/miner.png",         "tex_miner" },
+        { FT_TEX_WALL,    "assets/sprites/wall.png",          "tex_wall" },
+        { FT_TEX_BRIDGE,  "assets/sprites/bridge.png",        "tex_bridge" },
+        { FT_TEX_BELT,    "assets/sprites/belt_apron.png",    "tex_belt" },
+    };
+    for (size_t i = 0; i < sizeof(list) / sizeof(list[0]); i++) {
+        uint8_t *rgba = NULL;
+        uint32_t w = 0, h = 0;
+        if (!load_image_file(list[i].path, &rgba, &w, &h)) {
+            return 0;
+        }
+        if (list[i].id == FT_TEX_TERRAIN) {
+            synthesize_ground_tile(rgba, w, h);
+            feather_terrain_edges(rgba, w, h);
+        }
+        upload_sprite_texture(list[i].id, list[i].label, rgba, w, h, 1, g_eng.linear_mip_sampler);
+        free(rgba);
+    }
+    return 1;
+}
+
+static void build_font_atlas(void) {
+    static const char *FONT_CANDIDATES[] = {
+        "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf",
+        "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Bold.ttf",
+        "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+        NULL
+    };
+
+    FT_Library ft = NULL;
+    FT_Face face = NULL;
+    if (FT_Init_FreeType(&ft) == 0) {
+        for (int i = 0; FONT_CANDIDATES[i]; i++) {
+            if (FT_New_Face(ft, FONT_CANDIDATES[i], 0, &face) == 0) break;
+            face = NULL;
+        }
+    }
+
+    const uint32_t aw = 512u, ah = 512u;
+    const uint32_t pixel_h = 36u;
+    uint8_t *rgba = (uint8_t *)calloc((size_t)aw * ah * 4u, 1);
+
+    if (face) {
+        FT_Set_Pixel_Sizes(face, 0, pixel_h);
+        uint32_t pen_x = 3u, pen_y = 3u, row_h = 0u;
+        float max_ascent = 26.0f;
+
+        /* Extra Unicode symbols: 95='·' (U+00B7), 96='×' (U+00D7), 97='→' (U+2192) */
+        const FT_ULong extra_cp[3] = { 0x00B7u, 0x00D7u, 0x2192u };
+        for (int slot = 0; slot < 98; slot++) {
+            FT_ULong cp = (slot < 95) ? (FT_ULong)(slot + 32) : extra_cp[slot - 95];
+            memset(&g_eng.font_glyphs[slot], 0, sizeof(FtGlyphInfo));
+            if (FT_Load_Char(face, cp, FT_LOAD_RENDER) != 0) continue;
+            FT_GlyphSlot gs = face->glyph;
+            uint32_t gw = gs->bitmap.width;
+            uint32_t gh = gs->bitmap.rows;
+
+            if (pen_x + gw + 4u >= aw) {
+                pen_x = 3u;
+                pen_y += row_h + 4u;
+                row_h = 0u;
+            }
+            if (pen_y + gh + 4u >= ah) break;
+
+            for (uint32_t y = 0; y < gh; y++) {
+                const uint8_t *src = gs->bitmap.buffer + (size_t)y * (size_t)gs->bitmap.pitch;
+                uint8_t *dst = rgba + ((size_t)(pen_y + y) * aw + pen_x) * 4u;
+                for (uint32_t x = 0; x < gw; x++) {
+                    float a = powf((float)src[x] / 255.0f, 0.86f);
+                    dst[x * 4u + 0u] = 255;
+                    dst[x * 4u + 1u] = 255;
+                    dst[x * 4u + 2u] = 255;
+                    dst[x * 4u + 3u] = f2u8(a);
+                }
+            }
+
+            FtGlyphInfo *gi = &g_eng.font_glyphs[slot];
+            gi->u0 = (float)pen_x / (float)aw;
+            gi->v0 = (float)pen_y / (float)ah;
+            gi->u1 = (float)(pen_x + gw) / (float)aw;
+            gi->v1 = (float)(pen_y + gh) / (float)ah;
+            gi->w = (float)gw;
+            gi->h = (float)gh;
+            gi->bx = (float)gs->bitmap_left;
+            gi->by = (float)gs->bitmap_top;
+            gi->adv = (float)(gs->advance.x >> 6);
+            if (gi->by > max_ascent) max_ascent = gi->by;
+
+            pen_x += gw + 4u;
+            if (gh > row_h) row_h = gh;
+        }
+
+        g_eng.font_ready = 1;
+        g_eng.font_base_px = (float)pixel_h;
+        g_eng.font_ascent = max_ascent;
+        FT_Done_Face(face);
+    }
+    if (ft) FT_Done_FreeType(ft);
+
+    upload_sprite_texture(FT_TEX_FONT, "tex_font", rgba, aw, ah, 0, g_eng.clamp_linear_sampler);
+    free(rgba);
+}
+
+/* =========================================================================
+   Pipelines & Targets
+   ========================================================================= */
+
+static WGPURenderPipeline make_quad_pipeline(WGPUShaderModule mod, WGPUPipelineLayout pl, int additive) {
+    WGPUVertexAttribute attrs[3];
+    memset(attrs, 0, sizeof(attrs));
+    attrs[0].format = WGPUVertexFormat_Float32x2;
+    attrs[0].offset = offsetof(QuadVertex, pos);
+    attrs[0].shaderLocation = 0;
+    attrs[1].format = WGPUVertexFormat_Float32x2;
+    attrs[1].offset = offsetof(QuadVertex, uv);
+    attrs[1].shaderLocation = 1;
+    attrs[2].format = WGPUVertexFormat_Float32x4;
+    attrs[2].offset = offsetof(QuadVertex, col);
+    attrs[2].shaderLocation = 2;
+
+    WGPUVertexBufferLayout vbl = WGPU_VERTEX_BUFFER_LAYOUT_INIT;
+    vbl.arrayStride = sizeof(QuadVertex);
+    vbl.stepMode = WGPUVertexStepMode_Vertex;
+    vbl.attributeCount = 3;
+    vbl.attributes = attrs;
+
+    WGPUBlendState blend = WGPU_BLEND_STATE_INIT;
+    if (additive) {
+        blend.color.srcFactor = WGPUBlendFactor_SrcAlpha;
+        blend.color.dstFactor = WGPUBlendFactor_One;
+        blend.color.operation = WGPUBlendOperation_Add;
+        blend.alpha.srcFactor = WGPUBlendFactor_Zero;
+        blend.alpha.dstFactor = WGPUBlendFactor_One;
+        blend.alpha.operation = WGPUBlendOperation_Add;
+    } else {
+        blend.color.srcFactor = WGPUBlendFactor_SrcAlpha;
+        blend.color.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
+        blend.color.operation = WGPUBlendOperation_Add;
+        blend.alpha.srcFactor = WGPUBlendFactor_One;
+        blend.alpha.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
+        blend.alpha.operation = WGPUBlendOperation_Add;
+    }
+
+    WGPUColorTargetState cts = WGPU_COLOR_TARGET_STATE_INIT;
+    cts.format = g_eng.color_format;
+    cts.blend = &blend;
+    cts.writeMask = WGPUColorWriteMask_All;
+
+    WGPUFragmentState fs = WGPU_FRAGMENT_STATE_INIT;
+    fs.module = mod;
+    fs.entryPoint = sv("fs_main");
+    fs.targetCount = 1;
+    fs.targets = &cts;
+
+    WGPURenderPipelineDescriptor rpd = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+    rpd.label = sv(additive ? "quad_additive_pipe" : "quad_alpha_pipe");
+    rpd.layout = pl;
+    rpd.vertex.module = mod;
+    rpd.vertex.entryPoint = sv("vs_main");
+    rpd.vertex.bufferCount = 1;
+    rpd.vertex.buffers = &vbl;
+    rpd.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+    rpd.primitive.frontFace = WGPUFrontFace_CCW;
+    rpd.primitive.cullMode = WGPUCullMode_None;
+    rpd.multisample.count = 1;
+    rpd.multisample.mask = ~0u;
+    rpd.fragment = &fs;
+
+    return wgpuDeviceCreateRenderPipeline(g_eng.device, &rpd);
+}
+
+static void create_pipelines(void) {
+    /* Uniform buffer */
+    WGPUBufferDescriptor ubd = WGPU_BUFFER_DESCRIPTOR_INIT;
+    ubd.label = sv("frame_uniforms");
+    ubd.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+    ubd.size = sizeof(FrameUniforms);
+    g_eng.uniform_buf = wgpuDeviceCreateBuffer(g_eng.device, &ubd);
+
+    /* Vertex buffer */
+    WGPUBufferDescriptor vbd = WGPU_BUFFER_DESCRIPTOR_INIT;
+    vbd.label = sv("quad_vbuf");
+    vbd.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
+    vbd.size = (uint64_t)MAX_VERTS * sizeof(QuadVertex);
+    g_eng.vbuf = wgpuDeviceCreateBuffer(g_eng.device, &vbd);
+
+    /* Group 0: Frame Uniforms */
+    WGPUBindGroupLayoutEntry fbge = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+    fbge.binding = 0;
+    fbge.visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+    fbge.buffer.type = WGPUBufferBindingType_Uniform;
+    WGPUBindGroupLayoutDescriptor fbgld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+    fbgld.entryCount = 1;
+    fbgld.entries = &fbge;
+    g_eng.frame_bgl = wgpuDeviceCreateBindGroupLayout(g_eng.device, &fbgld);
+
+    WGPUBindGroupEntry fbe = WGPU_BIND_GROUP_ENTRY_INIT;
+    fbe.binding = 0;
+    fbe.buffer = g_eng.uniform_buf;
+    fbe.size = sizeof(FrameUniforms);
+    WGPUBindGroupDescriptor fbgd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    fbgd.layout = g_eng.frame_bgl;
+    fbgd.entryCount = 1;
+    fbgd.entries = &fbe;
+    g_eng.frame_bg = wgpuDeviceCreateBindGroup(g_eng.device, &fbgd);
+
+    /* Group 1: Texture + Sampler */
+    WGPUBindGroupLayoutEntry tbge[2];
+    memset(tbge, 0, sizeof(tbge));
+    tbge[0].binding = 0;
+    tbge[0].visibility = WGPUShaderStage_Fragment;
+    tbge[0].texture.sampleType = WGPUTextureSampleType_Float;
+    tbge[0].texture.viewDimension = WGPUTextureViewDimension_2D;
+    tbge[1].binding = 1;
+    tbge[1].visibility = WGPUShaderStage_Fragment;
+    tbge[1].sampler.type = WGPUSamplerBindingType_Filtering;
+
+    WGPUBindGroupLayoutDescriptor tbgld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+    tbgld.entryCount = 2;
+    tbgld.entries = tbge;
+    g_eng.tex_bgl = wgpuDeviceCreateBindGroupLayout(g_eng.device, &tbgld);
+
+    /* Samplers: trilinear + 4x anisotropic for world sprites, clean linear for HUD/font */
+    WGPUSamplerDescriptor sd = WGPU_SAMPLER_DESCRIPTOR_INIT;
+    sd.addressModeU = WGPUAddressMode_ClampToEdge;
+    sd.addressModeV = WGPUAddressMode_ClampToEdge;
+    sd.magFilter = WGPUFilterMode_Linear;
+    sd.minFilter = WGPUFilterMode_Linear;
+    sd.mipmapFilter = WGPUMipmapFilterMode_Linear;
+    sd.lodMinClamp = 0.0f;
+    sd.lodMaxClamp = 16.0f;
+    sd.maxAnisotropy = 4;
+    g_eng.linear_mip_sampler = wgpuDeviceCreateSampler(g_eng.device, &sd);
+
+    WGPUSamplerDescriptor sd2 = WGPU_SAMPLER_DESCRIPTOR_INIT;
+    sd2.addressModeU = WGPUAddressMode_ClampToEdge;
+    sd2.addressModeV = WGPUAddressMode_ClampToEdge;
+    sd2.magFilter = WGPUFilterMode_Linear;
+    sd2.minFilter = WGPUFilterMode_Linear;
+    sd2.mipmapFilter = WGPUMipmapFilterMode_Nearest;
+    sd2.maxAnisotropy = 1;
+    g_eng.clamp_linear_sampler = wgpuDeviceCreateSampler(g_eng.device, &sd2);
+
+    WGPUSamplerDescriptor sd3 = WGPU_SAMPLER_DESCRIPTOR_INIT;
+    sd3.addressModeU = WGPUAddressMode_Repeat;
+    sd3.addressModeV = WGPUAddressMode_Repeat;
+    sd3.magFilter = WGPUFilterMode_Linear;
+    sd3.minFilter = WGPUFilterMode_Linear;
+    sd3.mipmapFilter = WGPUMipmapFilterMode_Linear;
+    sd3.lodMinClamp = 0.0f;
+    sd3.lodMaxClamp = 16.0f;
+    sd3.maxAnisotropy = 4;
+    g_eng.repeat_mip_sampler = wgpuDeviceCreateSampler(g_eng.device, &sd3);
+
+    /* Shader module & pipelines */
+    WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
+    wgsl.code = sv(WGSL_QUAD);
+    WGPUShaderModuleDescriptor smd = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+    smd.nextInChain = &wgsl.chain;
+    smd.label = sv("quad_shader");
+    WGPUShaderModule mod = wgpuDeviceCreateShaderModule(g_eng.device, &smd);
+
+    WGPUBindGroupLayout bgls[2] = { g_eng.frame_bgl, g_eng.tex_bgl };
+    WGPUPipelineLayoutDescriptor pld = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+    pld.bindGroupLayoutCount = 2;
+    pld.bindGroupLayouts = bgls;
+    WGPUPipelineLayout pl = wgpuDeviceCreatePipelineLayout(g_eng.device, &pld);
+
+    g_eng.alpha_pipe = make_quad_pipeline(mod, pl, 0);
+    g_eng.additive_pipe = make_quad_pipeline(mod, pl, 1);
+
+    wgpuPipelineLayoutRelease(pl);
+    wgpuShaderModuleRelease(mod);
+}
+
+static void create_size_dependent_targets(uint32_t w, uint32_t h) {
+    if (g_eng.offscreen_view) { wgpuTextureViewRelease(g_eng.offscreen_view); g_eng.offscreen_view = NULL; }
+    if (g_eng.offscreen_tex)  { wgpuTextureRelease(g_eng.offscreen_tex); g_eng.offscreen_tex = NULL; }
+    if (g_eng.readback_buf)   { wgpuBufferRelease(g_eng.readback_buf); g_eng.readback_buf = NULL; }
+
+    g_eng.width = w;
+    g_eng.height = h;
+
+    if (g_eng.headless) {
+        WGPUTextureDescriptor cd = WGPU_TEXTURE_DESCRIPTOR_INIT;
+        cd.label = sv("offscreen_color");
+        cd.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+        cd.dimension = WGPUTextureDimension_2D;
+        cd.size = (WGPUExtent3D){ w, h, 1 };
+        cd.format = g_eng.color_format;
+        cd.mipLevelCount = 1;
+        cd.sampleCount = 1;
+        g_eng.offscreen_tex = wgpuDeviceCreateTexture(g_eng.device, &cd);
+        g_eng.offscreen_view = wgpuTextureCreateView(g_eng.offscreen_tex, NULL);
+
+        uint32_t raw_bpr = w * 4u;
+        g_eng.readback_bpr = (raw_bpr + 255u) & ~255u;
+        WGPUBufferDescriptor rb = WGPU_BUFFER_DESCRIPTOR_INIT;
+        rb.label = sv("readback");
+        rb.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
+        rb.size = (uint64_t)g_eng.readback_bpr * (uint64_t)h;
+        g_eng.readback_buf = wgpuDeviceCreateBuffer(g_eng.device, &rb);
+    } else if (g_eng.surface) {
+        WGPUSurfaceConfiguration cfg = WGPU_SURFACE_CONFIGURATION_INIT;
+        cfg.device = g_eng.device;
+        cfg.format = g_eng.color_format;
+        cfg.usage = WGPUTextureUsage_RenderAttachment;
+        cfg.width = w;
+        cfg.height = h;
+        cfg.alphaMode = WGPUCompositeAlphaMode_Auto;
+        cfg.presentMode = WGPUPresentMode_Fifo;
+        wgpuSurfaceConfigure(g_eng.surface, &cfg);
+    }
+}
+
+/* =========================================================================
+   Init & Shutdown
+   ========================================================================= */
+
+int32_t ft_init(uint32_t width, uint32_t height, int32_t headless) {
+    memset(&g_eng, 0, sizeof(g_eng));
+    g_eng.width = width ? width : 1280u;
+    g_eng.height = height ? height : 720u;
+    g_eng.headless = headless ? 1 : 0;
+
+    if (!g_eng.headless) {
+        if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
+            fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+            return 0;
+        }
+        g_eng.window = SDL_CreateWindow(
+            "FactoryTower",
+            (int)g_eng.width, (int)g_eng.height,
+            SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
+        );
+        if (!g_eng.window) {
+            fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
+            SDL_Quit();
+            return 0;
+        }
+        int pw = 0, ph = 0;
+        SDL_GetWindowSizeInPixels(g_eng.window, &pw, &ph);
+        if (pw > 16 && ph > 16) {
+            g_eng.width = (uint32_t)pw;
+            g_eng.height = (uint32_t)ph;
+        }
+        ft_audio_init(1);
+    } else {
+        ft_audio_init(0);
+    }
+
+    WGPUInstanceDescriptor id = WGPU_INSTANCE_DESCRIPTOR_INIT;
+    g_eng.instance = wgpuCreateInstance(&id);
+    if (!g_eng.instance) {
+        fprintf(stderr, "wgpuCreateInstance failed\n");
+        return 0;
+    }
+
+    if (!g_eng.headless) {
+        SDL_PropertiesID props = SDL_GetWindowProperties(g_eng.window);
+        void *wl_disp = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, NULL);
+        void *wl_surf = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, NULL);
+        if (wl_disp && wl_surf) {
+            WGPUSurfaceSourceWaylandSurface ws = WGPU_SURFACE_SOURCE_WAYLAND_SURFACE_INIT;
+            ws.display = wl_disp;
+            ws.surface = wl_surf;
+            WGPUSurfaceDescriptor sd = WGPU_SURFACE_DESCRIPTOR_INIT;
+            sd.nextInChain = &ws.chain;
+            g_eng.surface = wgpuInstanceCreateSurface(g_eng.instance, &sd);
+        } else {
+            void *x11_disp = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, NULL);
+            Sint64 x11_win = SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
+            if (x11_disp && x11_win) {
+                WGPUSurfaceSourceXlibWindow xs = WGPU_SURFACE_SOURCE_XLIB_WINDOW_INIT;
+                xs.display = x11_disp;
+                xs.window = (uint64_t)x11_win;
+                WGPUSurfaceDescriptor sd = WGPU_SURFACE_DESCRIPTOR_INIT;
+                sd.nextInChain = &xs.chain;
+                g_eng.surface = wgpuInstanceCreateSurface(g_eng.instance, &sd);
+            }
+        }
+        if (!g_eng.surface) {
+            fprintf(stderr, "Failed to create WGPUSurface from SDL3 window\n");
+            return 0;
+        }
+    }
+
+    WGPURequestAdapterOptions aopts = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
+    aopts.powerPreference = WGPUPowerPreference_HighPerformance;
+    aopts.compatibleSurface = g_eng.surface;
+
+    AdapterWait aw = { 0, NULL };
+    WGPURequestAdapterCallbackInfo acb = WGPU_REQUEST_ADAPTER_CALLBACK_INFO_INIT;
+    acb.mode = WGPUCallbackMode_AllowSpontaneous;
+    acb.callback = on_adapter;
+    acb.userdata1 = &aw;
+    wgpuInstanceRequestAdapter(g_eng.instance, &aopts, acb);
+    if (!aw.adapter) {
+        fprintf(stderr, "No compatible wgpu adapter found\n");
+        return 0;
+    }
+    g_eng.adapter = aw.adapter;
+
+    WGPUDeviceDescriptor ddesc = WGPU_DEVICE_DESCRIPTOR_INIT;
+    ddesc.label = sv("FactoryTower25D");
+    ddesc.uncapturedErrorCallbackInfo.callback = on_uncaptured_err;
+
+    DeviceWait dw = { 0, NULL };
+    WGPURequestDeviceCallbackInfo dcb = WGPU_REQUEST_DEVICE_CALLBACK_INFO_INIT;
+    dcb.mode = WGPUCallbackMode_AllowSpontaneous;
+    dcb.callback = on_device;
+    dcb.userdata1 = &dw;
+    wgpuAdapterRequestDevice(g_eng.adapter, &ddesc, dcb);
+    if (!dw.device) {
+        fprintf(stderr, "Failed to create wgpu device\n");
+        return 0;
+    }
+    g_eng.device = dw.device;
+    g_eng.queue = wgpuDeviceGetQueue(g_eng.device);
+
+    /* Prefer hardware sRGB render target so linear blending & additive glows match 1:1 */
+    g_eng.color_format = WGPUTextureFormat_RGBA8UnormSrgb;
+    g_eng.rt_is_srgb = 1;
+    if (!g_eng.headless && g_eng.surface) {
+        WGPUSurfaceCapabilities caps = WGPU_SURFACE_CAPABILITIES_INIT;
+        if (wgpuSurfaceGetCapabilities(g_eng.surface, g_eng.adapter, &caps) == WGPUStatus_Success && caps.formatCount > 0) {
+            g_eng.color_format = caps.formats[0];
+            for (size_t i = 0; i < caps.formatCount; i++) {
+                if (caps.formats[i] == WGPUTextureFormat_BGRA8UnormSrgb ||
+                    caps.formats[i] == WGPUTextureFormat_RGBA8UnormSrgb) {
+                    g_eng.color_format = caps.formats[i];
+                    break;
+                }
+            }
+            g_eng.rt_is_srgb = (g_eng.color_format == WGPUTextureFormat_BGRA8UnormSrgb ||
+                                g_eng.color_format == WGPUTextureFormat_RGBA8UnormSrgb) ? 1 : 0;
+            wgpuSurfaceCapabilitiesFreeMembers(caps);
+        }
+    }
+
+    g_eng.verts = (QuadVertex *)malloc(MAX_VERTS * sizeof(QuadVertex));
+    g_eng.batches = (DrawBatch *)malloc(MAX_BATCHES * sizeof(DrawBatch));
+
+    create_pipelines();
+    build_procedural_textures();
+    build_font_atlas();
+    if (!load_disk_sprites()) {
+        fprintf(stderr, "Failed to load one or more sprites from assets/sprites/\n");
+        return 0;
+    }
+    create_size_dependent_targets(g_eng.width, g_eng.height);
+
+    g_eng.initialized = 1;
+    return 1;
+}
+
+void ft_shutdown(void) {
+    if (!g_eng.initialized) return;
+    ft_audio_shutdown();
+
+    for (int i = 0; i < FT_TEX_COUNT; i++) {
+        if (g_eng.textures[i].bg) wgpuBindGroupRelease(g_eng.textures[i].bg);
+        if (g_eng.textures[i].view) wgpuTextureViewRelease(g_eng.textures[i].view);
+        if (g_eng.textures[i].tex) wgpuTextureRelease(g_eng.textures[i].tex);
+    }
+    if (g_eng.vbuf) wgpuBufferRelease(g_eng.vbuf);
+    if (g_eng.uniform_buf) wgpuBufferRelease(g_eng.uniform_buf);
+    if (g_eng.readback_buf) wgpuBufferRelease(g_eng.readback_buf);
+
+    if (g_eng.alpha_pipe) wgpuRenderPipelineRelease(g_eng.alpha_pipe);
+    if (g_eng.additive_pipe) wgpuRenderPipelineRelease(g_eng.additive_pipe);
+    if (g_eng.frame_bg) wgpuBindGroupRelease(g_eng.frame_bg);
+    if (g_eng.frame_bgl) wgpuBindGroupLayoutRelease(g_eng.frame_bgl);
+    if (g_eng.tex_bgl) wgpuBindGroupLayoutRelease(g_eng.tex_bgl);
+
+    if (g_eng.linear_mip_sampler) wgpuSamplerRelease(g_eng.linear_mip_sampler);
+    if (g_eng.clamp_linear_sampler) wgpuSamplerRelease(g_eng.clamp_linear_sampler);
+    if (g_eng.repeat_mip_sampler) wgpuSamplerRelease(g_eng.repeat_mip_sampler);
+    if (g_eng.offscreen_view) wgpuTextureViewRelease(g_eng.offscreen_view);
+    if (g_eng.offscreen_tex) wgpuTextureRelease(g_eng.offscreen_tex);
+
+    if (g_eng.queue) wgpuQueueRelease(g_eng.queue);
+    if (g_eng.device) wgpuDeviceRelease(g_eng.device);
+    if (g_eng.adapter) wgpuAdapterRelease(g_eng.adapter);
+    if (g_eng.surface) wgpuSurfaceRelease(g_eng.surface);
+    if (g_eng.instance) wgpuInstanceRelease(g_eng.instance);
+
+    free(g_eng.verts);
+    free(g_eng.batches);
+
+    if (g_eng.window) {
+        SDL_DestroyWindow(g_eng.window);
+        SDL_Quit();
+    }
+    memset(&g_eng, 0, sizeof(g_eng));
+}
+
+/* =========================================================================
+   Input Polling (WASD/Arrows + Middle-Drag Pan, Left Build, Right Remove)
+   ========================================================================= */
+
+int32_t ft_poll_input(FtInput *out) {
+    memset(out, 0, sizeof(*out));
+    out->win_w = (int32_t)g_eng.width;
+    out->win_h = (int32_t)g_eng.height;
+    if (g_eng.headless || !g_eng.window) return 0;
+
+    float scale_x = 1.0f, scale_y = 1.0f;
+    int lw = 0, lh = 0, pw = 0, ph = 0;
+    SDL_GetWindowSize(g_eng.window, &lw, &lh);
+    SDL_GetWindowSizeInPixels(g_eng.window, &pw, &ph);
+    if (lw > 0 && pw > 0) scale_x = (float)pw / (float)lw;
+    if (lh > 0 && ph > 0) scale_y = (float)ph / (float)lh;
+
+    SDL_Event ev;
+    while (SDL_PollEvent(&ev)) {
+        switch (ev.type) {
+            case SDL_EVENT_QUIT:
+                out->quit_requested = 1;
+                break;
+            case SDL_EVENT_WINDOW_RESIZED:
+            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: {
+                int nw = 0, nh = 0;
+                SDL_GetWindowSizeInPixels(g_eng.window, &nw, &nh);
+                if (nw > 16 && nh > 16 && ((uint32_t)nw != g_eng.width || (uint32_t)nh != g_eng.height)) {
+                    create_size_dependent_targets((uint32_t)nw, (uint32_t)nh);
+                }
+                break;
+            }
+            case SDL_EVENT_MOUSE_WHEEL:
+                out->wheel_y += ev.wheel.y;
+                break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                if (ev.button.button == SDL_BUTTON_LEFT) out->mouse_left_pressed = 1;
+                if (ev.button.button == SDL_BUTTON_RIGHT) out->mouse_right_pressed = 1;
+                break;
+            case SDL_EVENT_MOUSE_BUTTON_UP:
+                if (ev.button.button == SDL_BUTTON_LEFT) out->mouse_left_released = 1;
+                break;
+            case SDL_EVENT_MOUSE_MOTION:
+                if (ev.motion.state & SDL_BUTTON_MMASK) {
+                    out->pan_dx += ev.motion.xrel * scale_x;
+                    out->pan_dy += ev.motion.yrel * scale_y;
+                }
+                break;
+            case SDL_EVENT_KEY_DOWN:
+                if (!ev.key.repeat) {
+                    switch (ev.key.scancode) {
+                        case SDL_SCANCODE_ESCAPE: out->quit_requested = 1; break;
+                        case SDL_SCANCODE_1: out->tool_pressed = 1; break;
+                        case SDL_SCANCODE_2: out->tool_pressed = 2; break;
+                        case SDL_SCANCODE_3: out->tool_pressed = 3; break;
+                        case SDL_SCANCODE_4: out->tool_pressed = 4; break;
+                        case SDL_SCANCODE_5: out->tool_pressed = 5; break;
+                        case SDL_SCANCODE_R: out->rotate_pressed = 1; break;
+                        case SDL_SCANCODE_X: out->remove_pressed = 1; break;
+                        case SDL_SCANCODE_SPACE: out->pause_pressed = 1; break;
+                        case SDL_SCANCODE_M: out->mute_pressed = 1; break;
+                        default: break;
+                    }
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    const bool *keys = SDL_GetKeyboardState(NULL);
+    if (keys) {
+        out->key_w = (keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP]) ? 1 : 0;
+        out->key_s = (keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN]) ? 1 : 0;
+        out->key_a = (keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT]) ? 1 : 0;
+        out->key_d = (keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT]) ? 1 : 0;
+        out->key_zoom_in  = (keys[SDL_SCANCODE_EQUALS] || keys[SDL_SCANCODE_KP_PLUS]) ? 1 : 0;
+        out->key_zoom_out = (keys[SDL_SCANCODE_MINUS]  || keys[SDL_SCANCODE_KP_MINUS]) ? 1 : 0;
+    }
+
+    float mx = 0.0f, my = 0.0f;
+    SDL_MouseButtonFlags mb = SDL_GetMouseState(&mx, &my);
+    out->mouse_x = mx * scale_x;
+    out->mouse_y = my * scale_y;
+    out->mouse_left_down  = (mb & SDL_BUTTON_LMASK) ? 1 : 0;
+    out->mouse_right_down = (mb & SDL_BUTTON_RMASK) ? 1 : 0;
+    out->mouse_mid_down   = (mb & SDL_BUTTON_MMASK) ? 1 : 0;
+    out->win_w = (int32_t)g_eng.width;
+    out->win_h = (int32_t)g_eng.height;
+    return out->quit_requested ? 0 : 1;
+}
+
+/* =========================================================================
+   Ordered Batched Quad Submission (World & Screen-Space)
+   ========================================================================= */
+
+void ft_begin_frame(float cam_x, float cam_y, float cam_zoom, float time_sec) {
+    g_eng.cam_x = cam_x;
+    g_eng.cam_y = cam_y;
+    g_eng.cam_zoom = (cam_zoom > 0.05f) ? cam_zoom : 1.0f;
+    g_eng.time_sec = time_sec;
+    g_eng.vert_count = 0;
+    g_eng.batch_count = 0;
+}
+
+static void push_screen_quad_pts(
+    int32_t tex_id, int32_t blend_mode,
+    float x0, float y0, float x1, float y1,
+    float x2, float y2, float x3, float y3,
+    float u0, float v0, float u1, float v1,
+    float r, float g, float b, float a
+) {
+    if (tex_id < 0 || tex_id >= FT_TEX_COUNT) return;
+    if (g_eng.vert_count + 6u > MAX_VERTS) return;
+
+    float inv_w = 2.0f / (float)g_eng.width;
+    float inv_h = 2.0f / (float)g_eng.height;
+
+    float nx0 = x0 * inv_w - 1.0f, ny0 = 1.0f - y0 * inv_h;
+    float nx1 = x1 * inv_w - 1.0f, ny1 = 1.0f - y1 * inv_h;
+    float nx2 = x2 * inv_w - 1.0f, ny2 = 1.0f - y2 * inv_h;
+    float nx3 = x3 * inv_w - 1.0f, ny3 = 1.0f - y3 * inv_h;
+
+    if (g_eng.batch_count > 0 &&
+        g_eng.batches[g_eng.batch_count - 1].tex_id == tex_id &&
+        g_eng.batches[g_eng.batch_count - 1].blend_mode == blend_mode) {
+        g_eng.batches[g_eng.batch_count - 1].vert_count += 6u;
+    } else {
+        if (g_eng.batch_count >= MAX_BATCHES) return;
+        DrawBatch *bt = &g_eng.batches[g_eng.batch_count++];
+        bt->tex_id = tex_id;
+        bt->blend_mode = blend_mode;
+        bt->first_vert = g_eng.vert_count;
+        bt->vert_count = 6u;
+    }
+
+    QuadVertex *v = &g_eng.verts[g_eng.vert_count];
+    v[0] = (QuadVertex){ {nx0, ny0}, {u0, v0}, {r, g, b, a} };
+    v[1] = (QuadVertex){ {nx1, ny1}, {u1, v0}, {r, g, b, a} };
+    v[2] = (QuadVertex){ {nx2, ny2}, {u1, v1}, {r, g, b, a} };
+    v[3] = (QuadVertex){ {nx0, ny0}, {u0, v0}, {r, g, b, a} };
+    v[4] = (QuadVertex){ {nx2, ny2}, {u1, v1}, {r, g, b, a} };
+    v[5] = (QuadVertex){ {nx3, ny3}, {u0, v1}, {r, g, b, a} };
+    g_eng.vert_count += 6u;
+}
+
+static void push_centered_screen_quad(
+    int32_t tex_id, int32_t blend_mode,
+    float cx, float cy, float sw, float sh,
+    float u0, float v0, float u1, float v1,
+    float rot_rad, int32_t flip_x,
+    float r, float g, float b, float a
+) {
+    float hw = sw * 0.5f;
+    float hh = sh * 0.5f;
+    if (flip_x) {
+        float tmp = u0; u0 = u1; u1 = tmp;
+    }
+    if (fabsf(rot_rad) < 1e-4f) {
+        /* Quick screen-bounds cull */
+        if (cx + hw < -4.0f || cx - hw > (float)g_eng.width + 4.0f ||
+            cy + hh < -4.0f || cy - hh > (float)g_eng.height + 4.0f) {
+            return;
+        }
+        push_screen_quad_pts(
+            tex_id, blend_mode,
+            cx - hw, cy - hh,
+            cx + hw, cy - hh,
+            cx + hw, cy + hh,
+            cx - hw, cy + hh,
+            u0, v0, u1, v1,
+            r, g, b, a
+        );
+    } else {
+        float rad = sqrtf(hw * hw + hh * hh);
+        if (cx + rad < -4.0f || cx - rad > (float)g_eng.width + 4.0f ||
+            cy + rad < -4.0f || cy - rad > (float)g_eng.height + 4.0f) {
+            return;
+        }
+        float c = cosf(rot_rad), s = sinf(rot_rad);
+        float dx0 = -hw * c - (-hh) * s, dy0 = -hw * s + (-hh) * c;
+        float dx1 =  hw * c - (-hh) * s, dy1 =  hw * s + (-hh) * c;
+        float dx2 =  hw * c - ( hh) * s, dy2 =  hw * s + ( hh) * c;
+        float dx3 = -hw * c - ( hh) * s, dy3 = -hw * s + ( hh) * c;
+        push_screen_quad_pts(
+            tex_id, blend_mode,
+            cx + dx0, cy + dy0,
+            cx + dx1, cy + dy1,
+            cx + dx2, cy + dy2,
+            cx + dx3, cy + dy3,
+            u0, v0, u1, v1,
+            r, g, b, a
+        );
+    }
+}
+
+void ft_draw_world_quad(
+    int32_t tex_id,
+    int32_t blend_mode,
+    float wx, float wy,
+    float w, float h,
+    float u0, float v0, float u1, float v1,
+    float rot_rad,
+    int32_t flip_x,
+    float r, float g, float b, float a
+) {
+    float sx = (wx - g_eng.cam_x) * g_eng.cam_zoom + (float)g_eng.width * 0.5f;
+    float sy = (wy - g_eng.cam_y) * g_eng.cam_zoom + (float)g_eng.height * 0.5f;
+    push_centered_screen_quad(
+        tex_id, blend_mode,
+        sx, sy, w * g_eng.cam_zoom, h * g_eng.cam_zoom,
+        u0, v0, u1, v1,
+        rot_rad, flip_x,
+        r, g, b, a
+    );
+}
+
+void ft_hud_sprite(
+    int32_t tex_id,
+    int32_t blend_mode,
+    float x, float y,
+    float w, float h,
+    float rot_rad,
+    int32_t flip_x,
+    float r, float g, float b, float a
+) {
+    push_centered_screen_quad(
+        tex_id, blend_mode,
+        x + w * 0.5f, y + h * 0.5f, w, h,
+        0.0f, 0.0f, 1.0f, 1.0f,
+        rot_rad, flip_x,
+        r, g, b, a
+    );
+}
+
+void ft_hud_rect(float x, float y, float w, float h, float r, float g, float b, float a) {
+    push_screen_quad_pts(
+        FT_TEX_WHITE, FT_BLEND_ALPHA,
+        x, y, x + w, y, x + w, y + h, x, y + h,
+        0.0f, 0.0f, 1.0f, 1.0f,
+        r, g, b, a
+    );
+}
+
+void ft_hud_line(float x0, float y0, float x1, float y1, float thickness, float r, float g, float b, float a) {
+    float dx = x1 - x0;
+    float dy = y1 - y0;
+    float len = sqrtf(dx * dx + dy * dy);
+    if (len < 0.5f) return;
+    float nx = -dy / len * (thickness * 0.5f);
+    float ny =  dx / len * (thickness * 0.5f);
+    push_screen_quad_pts(
+        FT_TEX_WHITE, FT_BLEND_ALPHA,
+        x0 + nx, y0 + ny,
+        x1 + nx, y1 + ny,
+        x1 - nx, y1 - ny,
+        x0 - nx, y0 - ny,
+        0.0f, 0.0f, 1.0f, 1.0f,
+        r, g, b, a
+    );
+}
+
+static uint32_t decode_utf8_next(const char **pp) {
+    const unsigned char *s = (const unsigned char *)(*pp);
+    unsigned char c = s[0];
+    if (c < 0x80u) {
+        *pp += 1;
+        return (uint32_t)c;
+    } else if ((c & 0xE0u) == 0xC0u && s[1]) {
+        uint32_t cp = ((uint32_t)(c & 0x1Fu) << 6) | (uint32_t)(s[1] & 0x3Fu);
+        *pp += 2;
+        return cp;
+    } else if ((c & 0xF0u) == 0xE0u && s[1] && s[2]) {
+        uint32_t cp = ((uint32_t)(c & 0x0Fu) << 12) | ((uint32_t)(s[1] & 0x3Fu) << 6) | (uint32_t)(s[2] & 0x3Fu);
+        *pp += 3;
+        return cp;
+    } else if ((c & 0xF8u) == 0xF0u && s[1] && s[2] && s[3]) {
+        uint32_t cp = ((uint32_t)(c & 0x07u) << 18) | ((uint32_t)(s[1] & 0x3Fu) << 12) |
+                      ((uint32_t)(s[2] & 0x3Fu) << 6) | (uint32_t)(s[3] & 0x3Fu);
+        *pp += 4;
+        return cp;
+    }
+    *pp += 1;
+    return '?';
+}
+
+static int glyph_slot_for_cp(uint32_t cp) {
+    if (cp >= 32u && cp <= 126u) return (int)(cp - 32u);
+    if (cp == 0x00B7u) return 95; /* middot */
+    if (cp == 0x00D7u) return 96; /* times */
+    if (cp == 0x2192u) return 97; /* right arrow */
+    return '?' - 32;
+}
+
+void ft_hud_text(float x, float y, float px_size, float r, float g, float b, float a, const char *text) {
+    if (!text || !g_eng.font_ready) return;
+    float sc = px_size / g_eng.font_base_px;
+    float pen_x = floorf(x);
+    float base_y = floorf(y + g_eng.font_ascent * sc);
+    const char *p = text;
+    while (*p) {
+        uint32_t cp = decode_utf8_next(&p);
+        if (cp == '\n') {
+            pen_x = floorf(x);
+            base_y += floorf(px_size * 1.25f);
+            continue;
+        }
+        int slot = glyph_slot_for_cp(cp);
+        const FtGlyphInfo *gi = &g_eng.font_glyphs[slot];
+        if (gi->w > 0.0f && gi->h > 0.0f) {
+            float gx0 = pen_x + gi->bx * sc;
+            float gy0 = base_y - gi->by * sc;
+            float gx1 = gx0 + gi->w * sc;
+            float gy1 = gy0 + gi->h * sc;
+            push_screen_quad_pts(
+                FT_TEX_FONT, FT_BLEND_ALPHA,
+                gx0, gy0, gx1, gy0, gx1, gy1, gx0, gy1,
+                gi->u0, gi->v0, gi->u1, gi->v1,
+                r, g, b, a
+            );
+        }
+        pen_x += gi->adv * sc;
+    }
+}
+
+float ft_hud_text_width(float px_size, const char *text) {
+    if (!text || !g_eng.font_ready) return 0.0f;
+    float sc = px_size / g_eng.font_base_px;
+    float w = 0.0f;
+    const char *p = text;
+    while (*p) {
+        uint32_t cp = decode_utf8_next(&p);
+        w += g_eng.font_glyphs[glyph_slot_for_cp(cp)].adv * sc;
+    }
+    return w;
+}
+
+/* =========================================================================
+   Frame Execution & Headless Readback
+   ========================================================================= */
+
+int32_t ft_render_frame(void) {
+    if (!g_eng.initialized) return 0;
+
+    FrameUniforms fu = { g_eng.rt_is_srgb ? 0.0f : 1.0f, g_eng.time_sec, 0.0f, 0.0f };
+    wgpuQueueWriteBuffer(g_eng.queue, g_eng.uniform_buf, 0, &fu, sizeof(fu));
+    if (g_eng.vert_count > 0) {
+        wgpuQueueWriteBuffer(g_eng.queue, g_eng.vbuf, 0, g_eng.verts, (size_t)g_eng.vert_count * sizeof(QuadVertex));
+    }
+
+    WGPUTextureView target_view = NULL;
+    WGPUSurfaceTexture surf_tex;
+    memset(&surf_tex, 0, sizeof(surf_tex));
+    int release_surf_view = 0;
+
+    if (g_eng.headless) {
+        target_view = g_eng.offscreen_view;
+    } else {
+        wgpuSurfaceGetCurrentTexture(g_eng.surface, &surf_tex);
+        if (surf_tex.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal &&
+            surf_tex.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
+            if (surf_tex.status == WGPUSurfaceGetCurrentTextureStatus_Outdated ||
+                surf_tex.status == WGPUSurfaceGetCurrentTextureStatus_Lost) {
+                create_size_dependent_targets(g_eng.width, g_eng.height);
+            }
+            return 1;
+        }
+        target_view = wgpuTextureCreateView(surf_tex.texture, NULL);
+        release_surf_view = 1;
+    }
+
+    WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_eng.device, NULL);
+
+    WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+    ca.view = target_view;
+    ca.loadOp = WGPULoadOp_Clear;
+    ca.storeOp = WGPUStoreOp_Store;
+    /* Deep earthy alpine canyon floor outside map bounds (linear equivalents) */
+    ca.clearValue = (WGPUColor){ 0.015, 0.012, 0.009, 1.0 };
+
+    WGPURenderPassDescriptor rpd = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+    rpd.label = sv("main_25d_pass");
+    rpd.colorAttachmentCount = 1;
+    rpd.colorAttachments = &ca;
+
+    WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &rpd);
+    wgpuRenderPassEncoderSetBindGroup(rp, 0, g_eng.frame_bg, 0, NULL);
+    wgpuRenderPassEncoderSetVertexBuffer(rp, 0, g_eng.vbuf, 0, WGPU_WHOLE_SIZE);
+
+    int32_t cur_blend = -1;
+    int32_t cur_tex = -1;
+    for (uint32_t i = 0; i < g_eng.batch_count; i++) {
+        const DrawBatch *bt = &g_eng.batches[i];
+        if (bt->blend_mode != cur_blend) {
+            cur_blend = bt->blend_mode;
+            wgpuRenderPassEncoderSetPipeline(rp, cur_blend == FT_BLEND_ADDITIVE ? g_eng.additive_pipe : g_eng.alpha_pipe);
+        }
+        if (bt->tex_id != cur_tex) {
+            cur_tex = bt->tex_id;
+            wgpuRenderPassEncoderSetBindGroup(rp, 1, g_eng.textures[cur_tex].bg, 0, NULL);
+        }
+        wgpuRenderPassEncoderDraw(rp, bt->vert_count, 1, bt->first_vert, 0);
+    }
+
+    wgpuRenderPassEncoderEnd(rp);
+    wgpuRenderPassEncoderRelease(rp);
+
+    if (g_eng.headless) {
+        WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        src.texture = g_eng.offscreen_tex;
+        WGPUTexelCopyBufferInfo dst = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
+        dst.buffer = g_eng.readback_buf;
+        dst.layout.bytesPerRow = g_eng.readback_bpr;
+        dst.layout.rowsPerImage = g_eng.height;
+        WGPUExtent3D ext = { g_eng.width, g_eng.height, 1 };
+        wgpuCommandEncoderCopyTextureToBuffer(enc, &src, &dst, &ext);
+    }
+
+    WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, NULL);
+    wgpuQueueSubmit(g_eng.queue, 1, &cmd);
+    wgpuCommandBufferRelease(cmd);
+    wgpuCommandEncoderRelease(enc);
+
+    if (!g_eng.headless) {
+        wgpuSurfacePresent(g_eng.surface);
+        if (release_surf_view) wgpuTextureViewRelease(target_view);
+        if (surf_tex.texture) wgpuTextureRelease(surf_tex.texture);
+    } else {
+        wgpuDevicePoll(g_eng.device, WGPU_TRUE, NULL);
+    }
+    return 1;
+}
+
+int32_t ft_readback_rgba(uint8_t *out_buf, uint32_t buf_len) {
+    if (!g_eng.initialized || !g_eng.headless || !out_buf) return 0;
+    uint32_t need = g_eng.width * g_eng.height * 4u;
+    if (buf_len < need) return 0;
+
+    MapWait mw = { 0, WGPUMapAsyncStatus_Error };
+    WGPUBufferMapCallbackInfo cb = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+    cb.mode = WGPUCallbackMode_AllowSpontaneous;
+    cb.callback = on_buf_map;
+    cb.userdata1 = &mw;
+
+    uint64_t map_size = (uint64_t)g_eng.readback_bpr * (uint64_t)g_eng.height;
+    wgpuBufferMapAsync(g_eng.readback_buf, WGPUMapMode_Read, 0, map_size, cb);
+    while (!mw.done) {
+        wgpuDevicePoll(g_eng.device, WGPU_TRUE, NULL);
+    }
+    if (mw.status != WGPUMapAsyncStatus_Success) return 0;
+
+    const uint8_t *mapped = (const uint8_t *)wgpuBufferGetConstMappedRange(g_eng.readback_buf, 0, map_size);
+    if (!mapped) {
+        wgpuBufferUnmap(g_eng.readback_buf);
+        return 0;
+    }
+
+    uint32_t row_bytes = g_eng.width * 4u;
+    for (uint32_t y = 0; y < g_eng.height; y++) {
+        memcpy(out_buf + (size_t)y * row_bytes, mapped + (size_t)y * g_eng.readback_bpr, row_bytes);
+    }
+    wgpuBufferUnmap(g_eng.readback_buf);
+    return (int32_t)need;
+}
+
+int32_t ft_write_png_rgba(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h) {
+    if (!path || !rgba || w == 0 || h == 0) return 0;
+    FILE *fp = fopen(path, "wb");
+    if (!fp) return 0;
+
+    png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
+    if (!png) { fclose(fp); return 0; }
+    png_infop info = png_create_info_struct(png);
+    if (!info) { png_destroy_write_struct(&png, NULL); fclose(fp); return 0; }
+
+    png_bytep *rows = (png_bytep *)malloc((size_t)h * sizeof(png_bytep));
+    if (!rows) { png_destroy_write_struct(&png, &info); fclose(fp); return 0; }
+
+    if (setjmp(png_jmpbuf(png))) {
+        free(rows);
+        png_destroy_write_struct(&png, &info);
+        fclose(fp);
+        return 0;
+    }
+
+    png_init_io(png, fp);
+    png_set_compression_level(png, 1);
+    png_set_filter(png, 0, PNG_FILTER_SUB);
+    png_set_IHDR(
+        png, info, w, h, 8,
+        PNG_COLOR_TYPE_RGBA, PNG_INTERLACE_NONE,
+        PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT
+    );
+    png_write_info(png, info);
+
+    for (uint32_t y = 0; y < h; y++) {
+        rows[y] = (png_bytep)(rgba + (size_t)y * (size_t)w * 4u);
+    }
+    png_write_image(png, rows);
+    png_write_end(png, NULL);
+
+    free(rows);
+    png_destroy_write_struct(&png, &info);
+    fclose(fp);
+    return 1;
+}
+
+uint64_t ft_now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+void ft_sleep_ms(uint32_t ms) {
+    if (!g_eng.headless) {
+        SDL_Delay(ms);
+    } else {
+        struct timespec ts;
+        ts.tv_sec = ms / 1000u;
+        ts.tv_nsec = (long)(ms % 1000u) * 1000000l;
+        nanosleep(&ts, NULL);
+    }
+}

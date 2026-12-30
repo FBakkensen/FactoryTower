@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Frontier Expansion Loop</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+    color: var(--foreground, #e5e7eb);
+    line-height: 1.45;
+  }
+  .wrap {
+    width: 100%;
+    max-width: 728px;
+  }
+  .controls {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+  }
+  .pill {
+    flex: 1;
+    min-width: 170px;
+    padding: 8px 12px;
+    border-radius: var(--radius, 8px);
+    border: 1px solid var(--border, rgba(255,255,255,0.14));
+    background: var(--card, #181c22);
+    color: var(--muted-foreground, #9ca3af);
+    cursor: pointer;
+    text-align: left;
+    transition: border-color 0.15s, background 0.15s, color 0.15s;
+    font-family: inherit;
+  }
+  .pill:hover {
+    border-color: var(--ring, #f59e0b);
+    color: var(--foreground, #f3f4f6);
+  }
+  .pill.active {
+    border-color: #f59e0b;
+    background: color-mix(in srgb, #f59e0b 14%, var(--card, #181c22));
+    color: var(--foreground, #f9fafb);
+  }
+  .pill-num {
+    display: block;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #f59e0b;
+    margin-bottom: 2px;
+  }
+  .pill-title {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .map-box {
+    background: #14191f;
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    border-radius: var(--radius, 10px);
+    padding: 12px;
+    overflow: hidden;
+  }
+  svg.map {
+    display: block;
+    width: 100%;
+    height: 350px;
+    border-radius: 6px;
+    background: #1b2228;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255,255,255,0.08);
+    font-size: 12px;
+    color: #cbd5e1;
+  }
+  .leg-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .swatch {
+    width: 11px;
+    height: 11px;
+    border-radius: 2px;
+    display: inline-block;
+  }
+  .caption-card {
+    margin-top: 10px;
+    padding: 12px 14px;
+    border-radius: var(--radius, 8px);
+    background: var(--card, #181c22);
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    font-size: 13px;
+    color: var(--foreground, #e5e7eb);
+  }
+  .caption-card strong {
+    color: #fbbf24;
+  }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="controls" role="tablist" aria-label="Expansion Phases">
+    <button class="pill active" data-phase="overview" onclick="setPhase('overview')">
+      <span class="pill-num">Full Map</span>
+      <span class="pill-title">All 3 Expansion Zones</span>
+    </button>
+    <button class="pill" data-phase="1" onclick="setPhase('1')">
+      <span class="pill-num">Phase 1 · Scale 1</span>
+      <span class="pill-title">Starting Pocket</span>
+    </button>
+    <button class="pill" data-phase="2" onclick="setPhase('2')">
+      <span class="pill-num">Phase 2 · Scale 2</span>
+      <span class="pill-title">Cross the Gorge</span>
+    </button>
+    <button class="pill" data-phase="3" onclick="setPhase('3')">
+      <span class="pill-num">Phase 3 · Scale 3</span>
+      <span class="pill-title">Frontier Megabase</span>
+    </button>
+  </div>
+
+  <div class="map-box">
+    <svg class="map" viewBox="0 0 700 350" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+          <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(255,255,255,0.035)" stroke-width="1"/>
+        </pattern>
+        <linearGradient id="riverGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#1e6b78"/>
+          <stop offset="50%" stop-color="#2a8c99"/>
+          <stop offset="100%" stop-color="#195966"/>
+        </linearGradient>
+        <marker id="arrowRed" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171"/>
+        </marker>
+        <marker id="arrowAmber" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+        </marker>
+      </defs>
+
+      <!-- Base Terrain -->
+      <rect width="700" height="350" fill="#232a2e"/>
+      <rect width="700" height="350" fill="url(#grid)"/>
+
+      <!-- Subtle elevation plateaus -->
+      <path d="M 10 35 L 220 25 L 235 120 L 215 245 L 230 330 L 10 330 Z" fill="#2b3438" stroke="#3c484e" stroke-width="1.5"/>
+      <path d="M 275 30 L 455 25 L 475 110 L 460 245 L 470 330 L 285 330 L 265 210 Z" fill="#323532" stroke="#4a4e47" stroke-width="1.5"/>
+      <path d="M 495 25 L 685 25 L 685 330 L 505 330 L 490 230 L 505 115 Z" fill="#38302c" stroke="#594a42" stroke-width="1.5"/>
+
+      <!-- Mountain Cliff Walls (Top & Bottom borders + natural chokepoints) -->
+      <path d="M 0 0 L 700 0 L 700 38 L 620 44 L 560 32 L 470 46 L 440 82 L 415 82 L 395 42 L 265 48 L 220 88 L 185 88 L 160 44 L 0 42 Z" fill="#171b1e" stroke="#475569" stroke-width="1.5"/>
+      <path d="M 0 350 L 700 350 L 700 308 L 610 302 L 545 316 L 465 298 L 438 258 L 412 258 L 385 306 L 265 300 L 220 256 L 185 256 L 150 306 L 0 310 Z" fill="#171b1e" stroke="#475569" stroke-width="1.5"/>
+
+      <!-- Turquoise River Gorge between Zone 1 and Zone 2 -->
+      <path d="M 232 32 C 258 95, 226 155, 246 215 C 260 260, 238 300, 250 335 L 278 335 C 266 298, 286 258, 272 212 C 254 155, 284 95, 260 32 Z" fill="url(#riverGrad)" stroke="#5eead4" stroke-opacity="0.35" stroke-width="1.2"/>
+
+      <!-- Secondary Ridge Split between Zone 2 and Zone 3 -->
+      <path d="M 468 46 L 486 95 L 474 135 L 495 135 L 505 90 L 492 44 Z" fill="#171b1e" stroke="#52525b" stroke-width="1.2"/>
+      <path d="M 465 215 L 488 215 L 496 268 L 482 308 L 460 300 L 474 260 Z" fill="#171b1e" stroke="#52525b" stroke-width="1.2"/>
+
+      <!-- Zone Labels -->
+      <text x="26" y="66" fill="#94a3b8" font-size="11" font-weight="700" letter-spacing="0.08em">ZONE 1 · STARTING POCKET</text>
+      <text x="288" y="66" fill="#94a3b8" font-size="11" font-weight="700" letter-spacing="0.08em">ZONE 2 · RIVER RIDGE</text>
+      <text x="498" y="66" fill="#94a3b8" font-size="10.5" font-weight="700" letter-spacing="0.04em">ZONE 3 · FRONTIER</text>
+
+      <!-- Resource Nodes -->
+      <!-- Zone 1: Iron -->
+      <g>
+        <circle cx="88" cy="118" r="8" fill="#64748b" stroke="#cbd5e1" stroke-width="1.2"/>
+        <circle cx="101" cy="126" r="6" fill="#64748b" stroke="#cbd5e1" stroke-width="1.2"/>
+        <text x="66" y="146" fill="#cbd5e1" font-size="10">Iron Ore</text>
+      </g>
+      <!-- Zone 1: Coal -->
+      <g>
+        <circle cx="84" cy="242" r="7" fill="#334155" stroke="#94a3b8" stroke-width="1.2"/>
+        <circle cx="97" cy="249" r="6" fill="#334155" stroke="#94a3b8" stroke-width="1.2"/>
+        <text x="72" y="268" fill="#94a3b8" font-size="10">Coal</text>
+      </g>
+      <!-- Zone 2: Copper + Crystal -->
+      <g>
+        <circle cx="338" cy="116" r="8" fill="#b45309" stroke="#fbbf24" stroke-width="1.2"/>
+        <circle cx="352" cy="123" r="6" fill="#b45309" stroke="#fbbf24" stroke-width="1.2"/>
+        <text x="318" y="143" fill="#fcd34d" font-size="10">Copper</text>
+
+        <polygon points="344,230 352,242 344,254 336,242" fill="#0d9488" stroke="#5eead4" stroke-width="1.2"/>
+        <polygon points="359,238 365,248 359,258 353,248" fill="#0d9488" stroke="#5eead4" stroke-width="1.2"/>
+        <text x="318" y="272" fill="#5eead4" font-size="10">Arc Crystal</text>
+      </g>
+      <!-- Zone 3: High-Tier Alloy / Core Ore -->
+      <g>
+        <polygon points="562,112 574,119 574,132 562,139 550,132 550,119" fill="#7c3aed" stroke="#c4b5fd" stroke-width="1.2"/>
+        <text x="536" y="154" fill="#c4b5fd" font-size="10">Titanium Vein</text>
+        <polygon points="564,232 576,239 576,252 564,259 552,252 552,239" fill="#ea580c" stroke="#fdba74" stroke-width="1.2"/>
+        <text x="535" y="274" fill="#fdba74" font-size="10">Thermal Core</text>
+      </g>
+
+      <!-- CORE REACTOR (Always present) -->
+      <g>
+        <rect x="34" y="158" width="44" height="44" rx="6" fill="#1e293b" stroke="#38bdf8" stroke-width="2.2"/>
+        <circle cx="56" cy="180" r="11" fill="#0284c7" stroke="#bae6fd" stroke-width="1.5"/>
+        <text x="56" y="216" text-anchor="middle" fill="#7dd3fc" font-size="10" font-weight="700">CORE</text>
+      </g>
+
+      <!-- ZONE 1 FACTORY & RAILS (Always present) -->
+      <g id="z1-factory">
+        <!-- Rail tracks -->
+        <path d="M 102 125 L 145 125 L 145 174 L 204 174" fill="none" stroke="#f59e0b" stroke-width="3"/>
+        <path d="M 98 244 L 145 244 L 145 190 L 204 190" fill="none" stroke="#f59e0b" stroke-width="3"/>
+        <!-- Smelter & Ammo Foundry -->
+        <rect x="124" y="148" width="40" height="24" rx="3" fill="#475569" stroke="#f59e0b" stroke-width="1.5"/>
+        <text x="144" y="163" text-anchor="middle" fill="#fde68a" font-size="8.5" font-weight="600">Smelter</text>
+        <rect x="124" y="190" width="40" height="24" rx="3" fill="#475569" stroke="#f59e0b" stroke-width="1.5"/>
+        <text x="144" y="205" text-anchor="middle" fill="#fde68a" font-size="8.5" font-weight="600">Ammo</text>
+      </g>
+
+      <!-- ZONE 1 WALL (Active in Phase 1; demoted/opened in Phase 2 & 3) -->
+      <g id="wall-z1-active">
+        <path d="M 206 90 L 218 115 L 218 232 L 206 254" fill="none" stroke="#e2e8f0" stroke-width="6" stroke-linecap="round"/>
+        <circle cx="215" cy="136" r="6" fill="#f59e0b" stroke="#111827" stroke-width="1.5"/>
+        <circle cx="215" cy="182" r="6" fill="#f59e0b" stroke="#111827" stroke-width="1.5"/>
+        <circle cx="215" cy="222" r="6" fill="#f59e0b" stroke="#111827" stroke-width="1.5"/>
+      </g>
+      <g id="wall-z1-repurposed" class="hidden">
+        <path d="M 206 90 L 214 115 M 214 232 L 206 254" fill="none" stroke="#64748b" stroke-width="4" stroke-dasharray="4 3"/>
+      </g>
+
+      <!-- ZONE 2 BRIDGE, FACTORY & WALL -->
+      <g id="z2-content">
+        <!-- Steel Truss Supply Bridges over Turquoise River -->
+        <rect x="220" y="166" width="66" height="14" rx="2" fill="#334155" stroke="#fbbf24" stroke-width="1.6"/>
+        <line x1="224" y1="173" x2="282" y2="173" stroke="#fbbf24" stroke-width="2" stroke-dasharray="5 3"/>
+
+        <rect x="224" y="218" width="64" height="12" rx="2" fill="#334155" stroke="#fbbf24" stroke-width="1.4"/>
+        <line x1="228" y1="224" x2="284" y2="224" stroke="#fbbf24" stroke-width="2" stroke-dasharray="5 3"/>
+
+        <!-- Elevated Trestle Rails in Zone 2 -->
+        <path d="M 286 173 L 380 173 L 434 173" fill="none" stroke="#fbbf24" stroke-width="3"/>
+        <path d="M 346 124 L 380 124 L 380 173" fill="none" stroke="#fbbf24" stroke-width="2.5"/>
+        <path d="M 352 242 L 380 242 L 380 198 L 434 198" fill="none" stroke="#38bdf8" stroke-width="2.5"/>
+
+        <!-- Zone 2 Refineries -->
+        <rect x="296" y="156" width="46" height="30" rx="3" fill="#3f4f59" stroke="#fbbf24" stroke-width="1.5"/>
+        <text x="319" y="174" text-anchor="middle" fill="#fde68a" font-size="8.5" font-weight="600">Refinery</text>
+        <rect x="360" y="156" width="44" height="30" rx="3" fill="#3f4f59" stroke="#38bdf8" stroke-width="1.5"/>
+        <text x="382" y="174" text-anchor="middle" fill="#bae6fd" font-size="8.5" font-weight="600">Arc Lab</text>
+
+        <!-- Zone 2 Forward Bastion Wall -->
+        <g id="wall-z2-active">
+          <path d="M 436 86 L 448 118 L 448 228 L 436 256" fill="none" stroke="#e2e8f0" stroke-width="6" stroke-linecap="round"/>
+          <circle cx="446" cy="132" r="6" fill="#f59e0b" stroke="#111827" stroke-width="1.5"/>
+          <circle cx="446" cy="174" r="7" fill="#38bdf8" stroke="#111827" stroke-width="1.5"/>
+          <circle cx="446" cy="216" r="6" fill="#f59e0b" stroke="#111827" stroke-width="1.5"/>
+        </g>
+      </g>
+
+      <!-- ZONE 3 MEGABASE NETWORK & OUTER WALL -->
+      <g id="z3-content">
+        <!-- Long-haul rail network -->
+        <path d="M 450 173 L 520 173 L 614 173" fill="none" stroke="#fbbf24" stroke-width="3"/>
+        <path d="M 520 173 L 520 124 L 614 124" fill="none" stroke="#a78bfa" stroke-width="2.5"/>
+        <path d="M 520 173 L 520 242 L 614 242" fill="none" stroke="#fb923c" stroke-width="2.5"/>
+
+        <!-- Zone 3 Heavy Hubs -->
+        <rect x="498" y="157" width="46" height="32" rx="4" fill="#475569" stroke="#c4b5fd" stroke-width="1.6"/>
+        <text x="521" y="176" text-anchor="middle" fill="#ede9fe" font-size="8.5" font-weight="600">Rail Hub</text>
+        <rect x="556" y="179" width="42" height="24" rx="3" fill="#475569" stroke="#fb923c" stroke-width="1.5"/>
+        <text x="577" y="194" text-anchor="middle" fill="#ffedd5" font-size="8.5" font-weight="600">Drones</text>
+
+        <!-- Outer Frontier Fortress Wall -->
+        <path d="M 618 48 L 630 105 L 630 245 L 618 298" fill="none" stroke="#f8fafc" stroke-width="6" stroke-linecap="round"/>
+        <circle cx="628" cy="96" r="6" fill="#a78bfa" stroke="#111827" stroke-width="1.5"/>
+        <circle cx="628" cy="146" r="6" fill="#f59e0b" stroke="#111827" stroke-width="1.5"/>
+        <circle cx="628" cy="196" r="7" fill="#38bdf8" stroke="#111827" stroke-width="1.5"/>
+        <circle cx="628" cy="248" r="6" fill="#fb923c" stroke="#111827" stroke-width="1.5"/>
+      </g>
+
+      <!-- FOG OF WAR OVERLAYS (for Phase 1 and Phase 2) -->
+      <rect id="fog-z2" x="276" y="38" width="218" height="270" fill="#0f1419" fill-opacity="0.72" class="hidden"/>
+      <rect id="fog-z3" x="494" y="38" width="206" height="270" fill="#0f1419" fill-opacity="0.78" class="hidden"/>
+
+      <!-- WAVE ARROWS PER PHASE -->
+      <!-- Phase 1 Waves: Spawn at River Breach -> hit Wall 1 -->
+      <g id="waves-p1" class="hidden">
+        <path d="M 326 155 Q 282 155 232 162" fill="none" stroke="#f87171" stroke-width="3" stroke-dasharray="6 4" marker-end="url(#arrowRed)"/>
+        <path d="M 326 208 Q 282 208 232 198" fill="none" stroke="#f87171" stroke-width="3" stroke-dasharray="6 4" marker-end="url(#arrowRed)"/>
+        <rect x="332" y="164" width="94" height="32" rx="6" fill="#450a0a" stroke="#f87171" stroke-width="1.5"/>
+        <text x="379" y="184" text-anchor="middle" fill="#fecaca" font-size="11" font-weight="700">WAVE BREACH 1</text>
+      </g>
+
+      <!-- Phase 2 Waves: Spawn past Ridge -> hit Wall 2 -->
+      <g id="waves-p2" class="hidden">
+        <path d="M 556 152 Q 512 152 464 160" fill="none" stroke="#f87171" stroke-width="3" stroke-dasharray="6 4" marker-end="url(#arrowRed)"/>
+        <path d="M 556 206 Q 512 206 464 196" fill="none" stroke="#f87171" stroke-width="3" stroke-dasharray="6 4" marker-end="url(#arrowRed)"/>
+        <rect x="562" y="164" width="96" height="32" rx="6" fill="#450a0a" stroke="#f87171" stroke-width="1.5"/>
+        <text x="610" y="184" text-anchor="middle" fill="#fecaca" font-size="11" font-weight="700">WAVE BREACH 2</text>
+      </g>
+
+      <!-- Phase 3 & Overview Waves: Multi-lane Frontier Siege -> hit Outer Wall -->
+      <g id="waves-p3">
+        <path d="M 694 96 L 646 96" fill="none" stroke="#f87171" stroke-width="3" stroke-dasharray="6 4" marker-end="url(#arrowRed)"/>
+        <path d="M 694 172 L 646 172" fill="none" stroke="#f87171" stroke-width="3.5" stroke-dasharray="6 4" marker-end="url(#arrowRed)"/>
+        <path d="M 694 248 L 646 248" fill="none" stroke="#f87171" stroke-width="3" stroke-dasharray="6 4" marker-end="url(#arrowRed)"/>
+      </g>
+
+      <!-- Overview Callout Arrows showing push direction -->
+      <g id="overview-callouts">
+        <rect x="190" y="274" width="88" height="22" rx="4" fill="#1e293b" stroke="#fbbf24" stroke-width="1"/>
+        <text x="234" y="289" text-anchor="middle" fill="#fde68a" font-size="10" font-weight="700">1. Bridge Gorge</text>
+        <rect x="412" y="274" width="98" height="22" rx="4" fill="#1e293b" stroke="#c4b5fd" stroke-width="1"/>
+        <text x="461" y="289" text-anchor="middle" fill="#ddd6fe" font-size="10" font-weight="700">2. Claim Frontier</text>
+      </g>
+    </svg>
+
+    <div class="legend">
+      <span class="leg-item"><span class="swatch" style="background:#38bdf8"></span>Central Core</span>
+      <span class="leg-item"><span class="swatch" style="background:#f59e0b"></span>Rail &amp; Supply Bridges</span>
+      <span class="leg-item"><span class="swatch" style="background:#e2e8f0"></span>Bastion Walls &amp; Turrets</span>
+      <span class="leg-item"><span class="swatch" style="background:#2a8c99"></span>Natural River Barrier</span>
+      <span class="leg-item"><span class="swatch" style="background:#f87171"></span>Telegraphed Wave Routes</span>
+    </div>
+  </div>
+
+  <div class="caption-card" id="caption">
+    <strong>How Option 3 stays as clean as Option 1:</strong> Every phase plays with pure, telegraphed Tower Defense waves against your current front wall. Whenever <em>your factory</em> is ready for richer ore and more space, you push across the next natural barrier (bridge the river → seal the inner breach → move your wall forward) and turn yesterday's frontline into safe factory floor.
+  </div>
+</div>
+
+<script>
+const captions = {
+  overview: '<strong>How Option 3 stays as clean as Option 1:</strong> Every phase plays with pure, telegraphed Tower Defense waves against your current front wall. Whenever <em>your factory</em> is ready for richer ore and more space, you push across the next natural barrier (bridge the river → seal the inner breach → move your wall forward) and turn yesterday\'s frontline into safe factory floor.',
+  '1': '<strong>Phase 1 (Scale 1 — Tight &amp; Tactical):</strong> Just pure Option 1 Tower Defense! You start with Iron &amp; Coal in a sheltered mountain pocket, feeding one compact bastion wall against telegraphed waves crossing the river breach. (Also our exact first playable milestone!)',
+  '2': '<strong>Phase 2 (Scale 2 — Cross the Gorge):</strong> Once ammo is automated, you build steel truss bridges across the turquoise river, claim Copper &amp; Arc Crystal, and raise Wall #2. Your old Zone 1 wall dismantles into safe refinery floor, and waves shift outward to Breach 2.',
+  '3': '<strong>Phase 3 (Scale 3 — Frontier Megabase):</strong> Long-haul elevated rails, drones, and high-tier Titanium/Thermal lines feed a sprawling multi-lane outer fortress holding simultaneous heavy siege waves across the whole valley.'
+};
+
+function setPhase(p) {
+  document.querySelectorAll('.pill').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.phase === p);
+  });
+
+  const show = (id, visible) => {
+    document.getElementById(id).classList.toggle('hidden', !visible);
+  };
+
+  show('wall-z1-active', p === 'overview' || p === '1');
+  show('wall-z1-repurposed', p === '2' || p === '3');
+  show('z2-content', p === 'overview' || p === '2' || p === '3');
+  show('z3-content', p === 'overview' || p === '3');
+  show('fog-z2', p === '1');
+  show('fog-z3', p === '1' || p === '2');
+  show('waves-p1', p === '1');
+  show('waves-p2', p === '2');
+  show('waves-p3', p === 'overview' || p === '3');
+  show('overview-callouts', p === 'overview');
+
+  document.getElementById('caption').innerHTML = captions[p];
+}
+</script>
+</body>
+</html>

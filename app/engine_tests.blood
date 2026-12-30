@@ -1,0 +1,329 @@
+namespace app
+
+priv fn abs_f32(x: f32) -> f32 {
+    if x < 0.0 { -x } else { x }
+}
+
+test "tile_to_world and screen_to_tile roundtrip across all 48x32 tiles at multiple pan and zoom states" {
+    let vw: f32 = 1280.0
+    let vh: f32 = 720.0
+    let cams = [
+        Camera25D { x: 0.0, y: 0.0, zoom: 0.5 },
+        Camera25D { x: 530.0, y: 830.0, zoom: 1.0 },
+        Camera25D { x: -320.0, y: 1240.0, zoom: 1.8 },
+    ]
+    for ci in 0..cams.len() {
+        let cam = cams[ci]
+        for gy in 0..sim.MAP_H {
+            for gx in 0..sim.MAP_W {
+                let wp = tile_to_world(gx.to_f32() + 0.5, gy.to_f32() + 0.5)
+                let sp = world_to_screen(wp.x, wp.y, cam, vw, vh)
+                let back = screen_to_tile(sp.x, sp.y, cam, vw, vh)
+                assert(back.x == gx.to_i64())
+                assert(back.y == gy.to_i64())
+            }
+        }
+    }
+}
+
+test "sim_drag_dir handles all 4 cardinal moves and rejects same or non-adjacent tiles" {
+    assert(sim_drag_dir(10, 10, 11, 10) == .Some(.East))
+    assert(sim_drag_dir(10, 10, 9, 10) == .Some(.West))
+    assert(sim_drag_dir(10, 10, 10, 11) == .Some(.South))
+    assert(sim_drag_dir(10, 10, 10, 9) == .Some(.North))
+
+    // Same tile, diagonal, and jumps > 1 return .None
+    assert(sim_drag_dir(10, 10, 10, 10) == .None)
+    assert(sim_drag_dir(10, 10, 11, 11) == .None)
+    assert(sim_drag_dir(10, 10, 12, 10) == .None)
+    assert(sim_drag_dir(10, 10, 10, 8) == .None)
+}
+
+test "apply_belt_drag_step auto-turns previous belt corner seamlessly" {
+    let w = sim.World.new_zone1_empty()
+    let dir: sim.Dir = .East
+    // Place initial belt at (15, 15) facing East
+    assert(w.place(15u64, 15u64, .RollerTrough, dir))
+    // Drag East to (16, 15)
+    assert(apply_belt_drag_step(mut w, 15, 15, 16, 15, mut dir))
+    assert(dir == .East)
+    assert(w.cell(16u64, 15u64).build is .RollerTrough)
+    assert(w.cell(16u64, 15u64).dir == .East)
+    // Turn South to (16, 16): previous belt at (16, 15) must automatically turn South!
+    assert(apply_belt_drag_step(mut w, 16, 15, 16, 16, mut dir))
+    assert(dir == .South)
+    assert(w.cell(16u64, 15u64).dir == .South)
+    assert(w.cell(16u64, 16u64).dir == .South)
+    assert(is_belt_corner(w, 16u64, 15u64, .South))
+}
+
+test "cursor-centered zoom preserves exact world point under mouse cursor" {
+    let vw: f32 = 1280.0
+    let vh: f32 = 720.0
+    let cam = Camera25D.zone1_default()
+    let mx: f32 = 912.5
+    let my: f32 = 248.25
+
+    let before = screen_to_world(mx, my, cam, vw, vh)
+    cam.zoom_at(1.35, mx, my, vw, vh)
+    let after_in = screen_to_world(mx, my, cam, vw, vh)
+    assert(abs_f32(before.x - after_in.x) < 0.01)
+    assert(abs_f32(before.y - after_in.y) < 0.01)
+
+    cam.zoom_at(0.55, mx, my, vw, vh)
+    let after_out = screen_to_world(mx, my, cam, vw, vh)
+    assert(abs_f32(before.x - after_out.x) < 0.01)
+    assert(abs_f32(before.y - after_out.y) < 0.01)
+
+    // Clamping bounds enforced
+    cam.zoom_at(100.0, mx, my, vw, vh)
+    assert(cam.zoom <= CAM_MAX_ZOOM)
+    cam.zoom_at(0.01, mx, my, vw, vh)
+    assert(cam.zoom >= CAM_MIN_ZOOM)
+}
+
+test "dock hit-testing selects every slot and blocks world placement inside dock tray" {
+    let vw: f32 = 1280.0
+    let vh: f32 = 720.0
+    let dw = dock_total_width()
+    let dh = dock_total_height()
+    let dx = (vw - dw) * 0.5
+    let dy = vh - dh - DOCK_MARGIN_BOTTOM
+    let cy = dy + DOCK_PAD + DOCK_SLOT_H * 0.5
+
+    // Each of the 6 slots [0..5] hits cleanly and reports is_over_dock == true
+    let s: i32 = 0
+    while s < DOCK_SLOTS {
+        let cx = dx + DOCK_PAD + s.to_f32() * (DOCK_SLOT_W + DOCK_GAP) + DOCK_SLOT_W * 0.5
+        assert(is_over_dock(cx, cy, vw, vh))
+        assert(dock_hit_slot(cx, cy, vw, vh) == .Some(s))
+        s += 1
+    }
+
+    // Point well above the dock in the world is not over the dock
+    assert(!is_over_dock(640.0, 360.0, vw, vh))
+    assert(dock_hit_slot(640.0, 360.0, vw, vh) == .None)
+}
+
+priv fn qa_dock_center(slot: i32, vw: f32, vh: f32) -> Vec2 {
+    let dw = dock_total_width()
+    let dh = dock_total_height()
+    let dx = (vw - dw) * 0.5
+    let dy = vh - dh - DOCK_MARGIN_BOTTOM
+    Vec2 {
+        x: dx + DOCK_PAD + slot.to_f32() * (DOCK_SLOT_W + DOCK_GAP) + DOCK_SLOT_W * 0.5,
+        y: dy + DOCK_PAD + DOCK_SLOT_H * 0.5,
+    }
+}
+
+priv fn qa_tile_center(gx: u64, gy: u64, cam: Camera25D, vw: f32, vh: f32) -> Vec2 {
+    let wp = tile_to_world(gx.to_f32() + 0.5, gy.to_f32() + 0.5)
+    world_to_screen(wp.x, wp.y, cam, vw, vh)
+}
+
+priv fn qa_mouse_input(mx: f32, my: f32, left_down: i32, left_pressed: i32, left_released: i32) -> FtInput {
+    FtInput {
+        win_w: 1280,
+        win_h: 720,
+        mouse_x: mx,
+        mouse_y: my,
+        mouse_left_down: left_down,
+        mouse_left_pressed: left_pressed,
+        mouse_left_released: left_released,
+    }
+}
+
+priv fn set_belt_progress(mut w: sim.World, x: u64, y: u64, progress: u64) {
+    let idx = sim.cell_idx(w.width, x, y)
+    let c = w.cells[idx]
+    c.item = .IronOre
+    c.progress = progress
+    w.cells[idx] = c
+}
+
+test "belt_item_world_pos maintains handoff continuity, Bezier corner curve, and bridge lift" {
+    let w = sim.World.new_zone1_empty()
+
+    // 1. Straight East belt chain: (10,15) -> (11,15) -> (12,15)
+    assert(w.place(10u64, 15u64, .RollerTrough, .East))
+    assert(w.place(11u64, 15u64, .RollerTrough, .East))
+    assert(w.place(12u64, 15u64, .RollerTrough, .East))
+
+    set_belt_progress(mut w, 10u64, 15u64, sim.TILE_UNITS)
+    let p10_end = belt_item_world_pos(w, 10u64, 15u64)
+
+    set_belt_progress(mut w, 11u64, 15u64, 0u64)
+    let p11_start = belt_item_world_pos(w, 11u64, 15u64)
+    set_belt_progress(mut w, 11u64, 15u64, sim.TILE_UNITS / 2u64)
+    let p11_mid = belt_item_world_pos(w, 11u64, 15u64)
+    set_belt_progress(mut w, 11u64, 15u64, sim.TILE_UNITS)
+    let p11_end = belt_item_world_pos(w, 11u64, 15u64)
+
+    let b_in = tile_to_world(11.0, 15.5)
+    let b_mid = tile_to_world(11.5, 15.5)
+    let b_out = tile_to_world(12.0, 15.5)
+
+    // Handoff continuity: t=1.0 on (10,15) equals t=0.0 on (11,15) within < 0.5 px
+    assert(abs_f32(p10_end.x - p11_start.x) < 0.5)
+    assert(abs_f32(p10_end.y - p11_start.y) < 0.5)
+
+    // Boundary & center alignment (with constant ground belt lift)
+    let ground_lift = b_mid.y - p11_mid.y
+    assert(abs_f32(p11_start.x - b_in.x) < 0.5)
+    assert(abs_f32(p11_start.y - (b_in.y - ground_lift)) < 0.5)
+    assert(abs_f32(p11_mid.x - b_mid.x) < 0.5)
+    assert(abs_f32(p11_end.x - b_out.x) < 0.5)
+    assert(abs_f32(p11_end.y - (b_out.y - ground_lift)) < 0.5)
+
+    // 2. 90-degree corner: (14,15) East -> (15,15) South -> (15,16) South
+    assert(w.place(14u64, 15u64, .RollerTrough, .East))
+    assert(w.place(15u64, 15u64, .RollerTrough, .South))
+    assert(w.place(15u64, 16u64, .RollerTrough, .South))
+    assert(is_belt_corner(w, 15u64, 15u64, .South))
+
+    set_belt_progress(mut w, 14u64, 15u64, sim.TILE_UNITS)
+    let c_in_prev = belt_item_world_pos(w, 14u64, 15u64)
+
+    set_belt_progress(mut w, 15u64, 15u64, 0u64)
+    let c_start = belt_item_world_pos(w, 15u64, 15u64)
+    set_belt_progress(mut w, 15u64, 15u64, sim.TILE_UNITS / 2u64)
+    let c_mid = belt_item_world_pos(w, 15u64, 15u64)
+    set_belt_progress(mut w, 15u64, 15u64, sim.TILE_UNITS)
+    let c_end = belt_item_world_pos(w, 15u64, 15u64)
+
+    set_belt_progress(mut w, 15u64, 16u64, 0u64)
+    let c_out_next = belt_item_world_pos(w, 15u64, 16u64)
+
+    // Corner entry & exit handoffs match adjacent tiles within < 0.5 px
+    assert(abs_f32(c_in_prev.x - c_start.x) < 0.5)
+    assert(abs_f32(c_in_prev.y - c_start.y) < 0.5)
+    assert(abs_f32(c_end.x - c_out_next.x) < 0.5)
+    assert(abs_f32(c_end.y - c_out_next.y) < 0.5)
+
+    // Midpoint follows quadratic Bezier (ox = -0.125, oy = +0.125), NOT straight chord (-0.25, +0.25)
+    let bez_mid = tile_to_world(15.5 - 0.125, 15.5 + 0.125)
+    let chord_mid = Vec2 {
+        x: (c_start.x + c_end.x) * 0.5,
+        y: (c_start.y + c_end.y) * 0.5,
+    }
+    assert(abs_f32(c_mid.x - bez_mid.x) < 0.5)
+    assert(abs_f32(c_mid.y - (bez_mid.y - ground_lift)) < 0.5)
+    assert(abs_f32(c_mid.x - chord_mid.x) > 5.0 || abs_f32(c_mid.y - chord_mid.y) > 5.0)
+
+    // 3. Auto-bridge lift strictly exceeds ground belt lift
+    assert(w.place(33u64, 11u64, .RollerTrough, .East))
+    assert(w.cell(33u64, 11u64).is_bridge)
+    set_belt_progress(mut w, 33u64, 11u64, sim.TILE_UNITS / 2u64)
+    let br_mid = belt_item_world_pos(w, 33u64, 11u64)
+    let br_base = tile_to_world(33.5, 11.5)
+    let bridge_lift = br_base.y - br_mid.y
+    assert(bridge_lift > ground_lift)
+}
+
+test "step_ui_interaction selects dock tools without click-through, rotates dir, and auto-bridges L-drag" {
+    provide { GpuHost } {
+        let vw: f32 = 1280.0
+        let vh: f32 = 720.0
+        let dt: f32 = 1.0 / 60.0
+        let w = sim.World.new_zone1_empty()
+        let ui = UiState.new_default()
+
+        // Clicking Build Dock slot 3 selects .Smelter and does NOT place anything under the dock
+        let s3 = qa_dock_center(3, vw, vh)
+        let under_s3 = screen_to_tile(s3.x, s3.y, ui.cam, vw, vh)
+        assert(sim.in_bounds(w.width, w.height, under_s3.x, under_s3.y))
+        let before_build = w.cell(under_s3.x.to_u64(), under_s3.y.to_u64()).build
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(s3.x, s3.y, 1, 1, 0), dt)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(s3.x, s3.y, 0, 0, 1), dt)
+        assert(ui.tool is .Smelter)
+        assert(!ui.hover_active)
+        assert(w.cell(under_s3.x.to_u64(), under_s3.y.to_u64()).build == before_build)
+
+        // Clicking Build Dock slot 5 rotates place_dir clockwise across the full cycle
+        let s5 = qa_dock_center(5, vw, vh)
+        assert(ui.place_dir == .East)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(s5.x, s5.y, 1, 1, 0), dt)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(s5.x, s5.y, 0, 0, 1), dt)
+        assert(ui.place_dir == .South)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(s5.x, s5.y, 1, 1, 0), dt)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(s5.x, s5.y, 0, 0, 1), dt)
+        assert(ui.place_dir == .West)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(s5.x, s5.y, 1, 1, 0), dt)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(s5.x, s5.y, 0, 0, 1), dt)
+        assert(ui.place_dir == .North)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(s5.x, s5.y, 1, 1, 0), dt)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(s5.x, s5.y, 0, 0, 1), dt)
+        assert(ui.place_dir == .East)
+
+        // Select Belt (slot 0) and drag L-shape across ground -> corners -> River (.River at y=12; y=13 is .Ford)
+        let s0 = qa_dock_center(0, vw, vh)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(s0.x, s0.y, 1, 1, 0), dt)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(s0.x, s0.y, 0, 0, 1), dt)
+        assert(ui.tool is .RollerTrough)
+
+        ui.cam = Camera25D { x: 960.0, y: 1290.0, zoom: 0.86 }
+        let path_x: Vec<u64> = [25u64, 26u64, 27u64, 28u64, 28u64, 28u64, 29u64, 30u64, 31u64, 32u64, 33u64, 34u64, 35u64]
+        let path_y: Vec<u64> = [14u64, 14u64, 14u64, 14u64, 13u64, 12u64, 12u64, 12u64, 12u64, 12u64, 12u64, 12u64, 12u64]
+        let last_pt = Vec2 { x: 0.0, y: 0.0 }
+        for i in 0..path_x.len() {
+            let pt = qa_tile_center(path_x[i], path_y[i], ui.cam, vw, vh)
+            let pressed: i32 = if i == 0u64 { 1 } else { 0 }
+            step_ui_interaction(mut w, mut ui, qa_mouse_input(pt.x, pt.y, 1, pressed, 0), dt)
+            last_pt = pt
+        }
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(last_pt.x, last_pt.y, 0, 0, 1), dt)
+
+        // All dragged cells contain belts
+        for i in 0..path_x.len() {
+            assert(w.cell(path_x[i], path_y[i]).build is .RollerTrough)
+        }
+        // Auto-turned 90-degree corners at (28,14) East->North and (28,12) North->East
+        assert(w.cell(28u64, 14u64).dir == .North)
+        assert(is_belt_corner(w, 28u64, 14u64, .North))
+        assert(w.cell(28u64, 12u64).dir == .East)
+        assert(is_belt_corner(w, 28u64, 12u64, .East))
+        // Automatic Steel Truss Bridges over River tiles (32..34, 12)
+        assert(w.cell(32u64, 12u64).is_bridge)
+        assert(w.cell(33u64, 12u64).is_bridge)
+        assert(w.cell(34u64, 12u64).is_bridge)
+        // Ground & Ford tiles remain non-bridge belts
+        assert(!w.cell(25u64, 14u64).is_bridge)
+        assert(!w.cell(28u64, 13u64).is_bridge)
+        assert(!w.cell(35u64, 12u64).is_bridge)
+    }
+}
+
+test "all key Zone 1 landmarks project well inside hero terrain rect with zero Core clipping" {
+    let min_x = TERRAIN_X0
+    let max_x = TERRAIN_X0 + TERRAIN_W
+    let min_y = TERRAIN_Y0
+    let max_y = TERRAIN_Y0 + TERRAIN_H
+    let margin: f32 = 150.0
+
+    let landmarks: Vec<TilePos> = [
+        TilePos { x: 4, y: 15 },   // Central Core
+        TilePos { x: 10, y: 22 },  // Coal Patch
+        TilePos { x: 10, y: 9 },   // Iron Miner
+        TilePos { x: 16, y: 9 },   // Smelter #1
+        TilePos { x: 16, y: 12 },  // Smelter #2
+        TilePos { x: 27, y: 15 },  // Bastion Wall Choke
+        TilePos { x: 33, y: 11 },  // Auto-Bridge over River
+    ]
+
+    for i in 0..landmarks.len() {
+        let lp = landmarks[i]
+        let wp = tile_to_world(lp.x.to_f32() + 0.5, lp.y.to_f32() + 0.5)
+        assert(wp.x >= min_x + margin && wp.x <= max_x - margin)
+        assert(wp.y >= min_y + margin && wp.y <= max_y - margin)
+    }
+
+    // Core monumental sprite (314x300, anchored at wy + w*0.268 - h*0.5) must not clip any edge
+    let core_wp = tile_to_world(4.5, 15.5)
+    let core_w: f32 = 314.0
+    let core_h: f32 = 300.0
+    let core_cy = core_wp.y + core_w * 0.268 - core_h * 0.5
+    assert(core_wp.x - core_w * 0.5 >= min_x)
+    assert(core_wp.x + core_w * 0.5 <= max_x)
+    assert(core_cy - core_h * 0.5 >= min_y)
+    assert(core_cy + core_h * 0.5 <= max_y)
+}

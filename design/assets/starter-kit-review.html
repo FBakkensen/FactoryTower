@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Starter 2.5D Sprite Kit Review</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+    color: var(--foreground, #e5e7eb);
+    line-height: 1.35;
+  }
+  .wrap {
+    width: 100%;
+    max-width: 728px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 580px) {
+    .wrap { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .card {
+    background: var(--card, #181c22);
+    border: 1px solid var(--border, rgba(255,255,255,0.14));
+    border-radius: var(--radius, 10px);
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .card.approved { border-color: rgba(52,211,153,0.45); }
+  .card.rework   { border-color: rgba(251,191,36,0.55); }
+  .head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 4px;
+  }
+  .title {
+    font-size: 12px;
+    font-weight: 700;
+    color: #f9fafb;
+  }
+  .badge {
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 1.5px 5px;
+    border-radius: 3px;
+    white-space: nowrap;
+  }
+  .b-ok   { background: rgba(52,211,153,0.18); color: #6ee7b7; }
+  .b-new  { background: rgba(56,189,248,0.18); color: #7dd3fc; }
+  .b-redo { background: rgba(251,191,36,0.2); color: #fde68a; }
+  .imgbox {
+    width: 100%;
+    height: 190px;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #808080;
+  }
+  .imgbox img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .sub {
+    font-size: 10.5px;
+    color: var(--muted-foreground, #9ca3af);
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="head"><span class="title">Central Core</span><span class="badge b-new">New · 3×3</span></div>
+    <div class="imgbox"><img src="/home/fbakkensen/repos/FactoryTower/design/assets/hero-core-concept.jpg" alt="Central Core"></div>
+    <div class="sub">Cyan reactor hub, copper conduits, intake ports.</div>
+  </div>
+
+  <div class="card">
+    <div class="head"><span class="title">Ore Miner</span><span class="badge b-new">New · 2×2</span></div>
+    <div class="imgbox"><img src="/home/fbakkensen/repos/FactoryTower/design/assets/hero-miner-concept.jpg" alt="Ore Miner"></div>
+    <div class="sub">A-frame drill auger, ochre motor housing, output chute.</div>
+  </div>
+
+  <div class="card approved">
+    <div class="head"><span class="title">Blast Smelter</span><span class="badge b-ok">Approved · 2×2</span></div>
+    <div class="imgbox"><img src="/home/fbakkensen/repos/FactoryTower/design/assets/hero-smelter-concept.jpg" alt="Blast Smelter"></div>
+    <div class="sub">Blazing grated firebox, twin stacks, front-right chute.</div>
+  </div>
+
+  <div class="card">
+    <div class="head"><span class="title">Bastion Wall</span><span class="badge b-new">New · 1×1</span></div>
+    <div class="imgbox"><img src="/home/fbakkensen/repos/FactoryTower/design/assets/hero-wall-concept.jpg" alt="Bastion Wall"></div>
+    <div class="sub">Sloped slate-teal glacis, 3 steel ribs, amber brow.</div>
+  </div>
+
+  <div class="card">
+    <div class="head"><span class="title">Steel Bridge</span><span class="badge b-new">New · 1×1</span></div>
+    <div class="imgbox"><img src="/home/fbakkensen/repos/FactoryTower/design/assets/hero-bridge-concept.jpg" alt="Steel Truss Bridge"></div>
+    <div class="sub">Cross-braced truss span (inner track can match new belt).</div>
+  </div>
+
+  <div class="card rework">
+    <div class="head"><span class="title">Current Belt</span><span class="badge b-redo">Needs Redesign</span></div>
+    <div class="imgbox"><img src="/home/fbakkensen/repos/FactoryTower/design/assets/roller-trough-concept.jpg" alt="Current Roller Trough"></div>
+    <div class="sub">Too tall/hollow &amp; bright rollers — ready to redesign!</div>
+  </div>
+</div>
+</body>
+</html>

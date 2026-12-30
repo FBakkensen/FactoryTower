@@ -1,0 +1,115 @@
+namespace sim
+
+pub const TICKS_PER_SEC: u64 = 60u64
+pub const TICKS_PER_MIN: u64 = 3600u64
+pub const TILE_UNITS: u64 = 240u64
+pub const T1_BELT_SPEED: u64 = 4u64
+
+pub const MAP_W: u64 = 48u64
+pub const MAP_H: u64 = 32u64
+
+pub const MINER_PERIOD_TICKS: u64 = 60u64      // 60 items/min
+pub const SMELTER_PERIOD_TICKS: u64 = 120u64   // 30 items/min
+
+pub const CORE_POWER_MW: u64 = 24u64
+pub const MINER_POWER_MW: u64 = 6u64
+pub const SMELTER_POWER_MW: u64 = 6u64
+
+@derive(Copy, Eq, Show)
+pub enum Dir {
+    North,
+    East,
+    South,
+    West,
+}
+
+pub fn Dir.dx(d: Dir) -> i64 {
+    match d {
+        .North => 0,
+        .East => 1,
+        .South => 0,
+        .West => -1,
+    }
+}
+
+pub fn Dir.dy(d: Dir) -> i64 {
+    match d {
+        .North => -1,
+        .East => 0,
+        .South => 1,
+        .West => 0,
+    }
+}
+
+pub fn Dir.cw(d: Dir) -> Dir {
+    match d {
+        .North => .East,
+        .East => .South,
+        .South => .West,
+        .West => .North,
+    }
+}
+
+pub fn Dir.ccw(d: Dir) -> Dir {
+    match d {
+        .North => .West,
+        .West => .South,
+        .South => .East,
+        .East => .North,
+    }
+}
+
+pub fn Dir.right(d: Dir) -> Dir { d.cw() }
+pub fn Dir.left(d: Dir) -> Dir { d.ccw() }
+
+@derive(Copy, Eq, Show)
+pub enum TileKind {
+    Ground,
+    Cliff,
+    River,
+    Ford,
+    IronOre,
+    CoalOre,
+    CopperOre,
+    CrystalOre,
+}
+
+@derive(Copy, Eq, Show)
+pub enum ItemKind {
+    None,
+    IronOre,
+    IronPlate,
+    Coal,
+}
+
+@derive(Copy, Eq, Show)
+pub enum BuildKind {
+    Empty,
+    Core,
+    Miner,
+    Smelter,
+    RollerTrough,
+    Splitter,
+    Wall,
+}
+
+@derive(Copy, Eq)
+pub struct Cell {
+    pub terrain: TileKind = .Ground,
+    pub elevation: u8 = 1u8,
+    pub build: BuildKind = .Empty,
+    pub dir: Dir = .East,
+    pub is_bridge: bool = false,
+
+    // Belt / splitter transit item (progress in 0..TILE_UNITS)
+    pub item: ItemKind = .None,
+    pub progress: u64 = 0u64,
+    pub moved_tick: u64 = 0u64,
+
+    // Machine state
+    pub in_item: ItemKind = .None,
+    pub in_count: u64 = 0u64,
+    pub work_ticks: u64 = 0u64,
+    pub out_item: ItemKind = .None,
+    pub split_toggle: bool = false,
+}

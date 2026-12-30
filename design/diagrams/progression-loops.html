@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Research & Progression Loops</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+    color: var(--foreground, #e5e7eb);
+    line-height: 1.4;
+  }
+  .wrap {
+    width: 100%;
+    max-width: 728px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 600px) {
+    .wrap { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--card, #181c22);
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    border-radius: var(--radius, 10px);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+  .title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #f9fafb;
+  }
+  .tag {
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    padding: 2px 6px;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+  .t-amber { background: rgba(245,158,11,0.18); color: #fbbf24; }
+  .t-red   { background: rgba(248,113,113,0.18); color: #fca5a5; }
+  .t-cyan  { background: rgba(56,189,248,0.18); color: #7dd3fc; }
+  svg.diag {
+    width: 100%;
+    height: 152px;
+    display: block;
+    background: #12161b;
+    border-radius: 7px;
+    border: 1px solid rgba(255,255,255,0.07);
+  }
+  .desc {
+    font-size: 11.5px;
+    color: var(--muted-foreground, #9ca3af);
+  }
+  .desc strong { color: var(--foreground, #f3f4f6); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- Option 1: Pure Factory Science -->
+  <div class="card">
+    <div class="head">
+      <span class="title">1 · Belt Science</span>
+      <span class="tag t-amber">Factorio</span>
+    </div>
+    <svg class="diag" viewBox="0 0 216 152" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <marker id="a1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+          <path d="M0 1 L10 5 L0 9z" fill="#fbbf24"/>
+        </marker>
+        <marker id="aC" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+          <path d="M0 1 L10 5 L0 9z" fill="#38bdf8"/>
+        </marker>
+      </defs>
+      <!-- Factory box -->
+      <rect x="14" y="54" width="68" height="40" rx="5" fill="#1e293b" stroke="#f59e0b" stroke-width="1.4"/>
+      <text x="48" y="72" text-anchor="middle" fill="#f8fafc" font-size="10" font-weight="700">Factory</text>
+      <text x="48" y="85" text-anchor="middle" fill="#fbbf24" font-size="8.5">Ore &amp; Parts</text>
+
+      <!-- Split to Ammo (Wall) vs Science (Core) -->
+      <path d="M 82 66 L 106 66 L 106 34 L 128 34" fill="none" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#a1)"/>
+      <path d="M 82 82 L 106 82 L 106 114 L 128 114" fill="none" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#aC)"/>
+
+      <rect x="132" y="16" width="70" height="36" rx="5" fill="#2c2419" stroke="#fbbf24" stroke-width="1.4"/>
+      <text x="167" y="32" text-anchor="middle" fill="#fde68a" font-size="9.5" font-weight="700">Ammo Line</text>
+      <text x="167" y="44" text-anchor="middle" fill="#94a3b8" font-size="8">Hold Waves</text>
+
+      <rect x="132" y="96" width="70" height="36" rx="5" fill="#152533" stroke="#38bdf8" stroke-width="1.4"/>
+      <text x="167" y="112" text-anchor="middle" fill="#bae6fd" font-size="9.5" font-weight="700">Core Lab</text>
+      <text x="167" y="124" text-anchor="middle" fill="#7dd3fc" font-size="8">Unlock Tech</text>
+
+      <text x="108" y="78" text-anchor="middle" fill="#94a3b8" font-size="8.5" font-weight="700">SPLIT</text>
+    </svg>
+    <div class="desc"><strong>Pure belt tension:</strong> every plate sent to Core Research is a plate <em>not</em> turned into ammo. Scales cleanly to 100h science buses.</div>
+  </div>
+
+  <!-- Option 2: Combat Salvage -->
+  <div class="card">
+    <div class="head">
+      <span class="title">2 · Wave Salvage</span>
+      <span class="tag t-red">TD Loop</span>
+    </div>
+    <svg class="diag" viewBox="0 0 216 152" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <marker id="aR" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+          <path d="M0 1 L10 5 L0 9z" fill="#f87171"/>
+        </marker>
+      </defs>
+      <rect x="14" y="22" width="76" height="34" rx="5" fill="#1e293b" stroke="#f59e0b" stroke-width="1.4"/>
+      <text x="52" y="37" text-anchor="middle" fill="#f8fafc" font-size="9.5" font-weight="700">Factory</text>
+      <text x="52" y="49" text-anchor="middle" fill="#fbbf24" font-size="8">100% Ammo</text>
+
+      <line x1="90" y1="39" x2="124" y2="39" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#a1)"/>
+
+      <rect x="128" y="22" width="74" height="34" rx="5" fill="#3a1c1c" stroke="#f87171" stroke-width="1.4"/>
+      <text x="165" y="37" text-anchor="middle" fill="#fecaca" font-size="9.5" font-weight="700">Beat Waves</text>
+      <text x="165" y="49" text-anchor="middle" fill="#fca5a5" font-size="8">Drop Cores</text>
+
+      <path d="M 165 56 L 165 112 L 94 112" fill="none" stroke="#f87171" stroke-width="1.8" marker-end="url(#aR)"/>
+
+      <rect x="14" y="94" width="76" height="36" rx="5" fill="#152533" stroke="#38bdf8" stroke-width="1.4"/>
+      <text x="52" y="110" text-anchor="middle" fill="#bae6fd" font-size="9.5" font-weight="700">Tech Tree</text>
+      <text x="52" y="122" text-anchor="middle" fill="#7dd3fc" font-size="8">Unlock Tiers</text>
+
+      <line x1="52" y1="94" x2="52" y2="60" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#aC)"/>
+    </svg>
+    <div class="desc"><strong>All-in on war:</strong> your factory builds pure defense &amp; expansion; defeating waves and bosses earns Salvage to unlock new tech.</div>
+  </div>
+
+  <!-- Option 3: Two-Way Hybrid -->
+  <div class="card">
+    <div class="head">
+      <span class="title">3 · Two-Way Loop</span>
+      <span class="tag t-cyan">Hybrid</span>
+    </div>
+    <svg class="diag" viewBox="0 0 216 152" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <marker id="aP" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+          <path d="M0 1 L10 5 L0 9z" fill="#c4b5fd"/>
+        </marker>
+      </defs>
+      <!-- Top flow: Factory -> Ammo -> Frontline -->
+      <rect x="12" y="22" width="72" height="38" rx="5" fill="#1e293b" stroke="#f59e0b" stroke-width="1.4"/>
+      <text x="48" y="38" text-anchor="middle" fill="#f8fafc" font-size="9.5" font-weight="700">Factory</text>
+      <text x="48" y="51" text-anchor="middle" fill="#fbbf24" font-size="8">Crafts Parts</text>
+
+      <line x1="84" y1="35" x2="128" y2="35" stroke="#fbbf24" stroke-width="2" marker-end="url(#a1)"/>
+      <text x="106" y="29" text-anchor="middle" fill="#fde68a" font-size="8" font-weight="700">Ammo →</text>
+
+      <rect x="132" y="22" width="72" height="38" rx="5" fill="#3a1c1c" stroke="#f87171" stroke-width="1.4"/>
+      <text x="168" y="38" text-anchor="middle" fill="#fecaca" font-size="9.5" font-weight="700">Front Wall</text>
+      <text x="168" y="51" text-anchor="middle" fill="#fca5a5" font-size="8">Salvages!</text>
+
+      <!-- Return flow: Salvage belts BACK from Wall -> Lab -->
+      <path d="M 168 60 L 168 112 L 138 112" fill="none" stroke="#c4b5fd" stroke-width="2" marker-end="url(#aP)"/>
+      <text x="162" y="88" text-anchor="end" fill="#ddd6fe" font-size="8" font-weight="700">← Salvage</text>
+
+      <!-- Factory parts also go to Lab -->
+      <path d="M 48 60 L 48 112 L 76 112" fill="none" stroke="#38bdf8" stroke-width="2" marker-end="url(#aC)"/>
+      <text x="54" y="88" text-anchor="start" fill="#7dd3fc" font-size="8" font-weight="700">Parts →</text>
+
+      <rect x="80" y="94" width="54" height="38" rx="5" fill="#231c33" stroke="#c4b5fd" stroke-width="1.5"/>
+      <text x="107" y="111" text-anchor="middle" fill="#ede9fe" font-size="9.5" font-weight="700">Core Lab</text>
+      <text x="107" y="124" text-anchor="middle" fill="#c4b5fd" font-size="8">New Tiers</text>
+    </svg>
+    <div class="desc"><strong>Ammo out, Salvage back:</strong> industrial tech uses Factory parts, while advanced weapons &amp; tiers blend parts with <strong>belted enemy salvage</strong>!</div>
+  </div>
+</div>
+</body>
+</html>

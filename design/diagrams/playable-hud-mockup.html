@@ -1,0 +1,770 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Playable Screen & Minimal HUD Mockup</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+    color: var(--foreground, #e5e7eb);
+    line-height: 1.35;
+  }
+  .wrap {
+    width: 100%;
+    max-width: 728px;
+  }
+  .sim-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+  }
+  .seg {
+    display: inline-flex;
+    gap: 4px;
+    background: var(--card, #181c22);
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    border-radius: var(--radius, 8px);
+    padding: 3px;
+  }
+  .mode-btn {
+    padding: 5px 10px;
+    font-size: 11.5px;
+    font-weight: 600;
+    font-family: inherit;
+    border: none;
+    border-radius: calc(var(--radius, 8px) - 3px);
+    background: transparent;
+    color: var(--muted-foreground, #9ca3af);
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+  }
+  .mode-btn:hover { color: #f9fafb; }
+  .mode-btn.active { background: #f59e0b; color: #111827; }
+  .mode-btn.active-danger { background: #ef4444; color: #ffffff; }
+  .hint {
+    font-size: 11.5px;
+    color: var(--muted-foreground, #9ca3af);
+  }
+
+  /* Game Viewport Frame */
+  .viewport {
+    position: relative;
+    width: 100%;
+    height: 430px;
+    border-radius: var(--radius, 10px);
+    overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.16);
+    background: #1f262a;
+    user-select: none;
+  }
+  canvas#game {
+    display: block;
+    width: 100%;
+    height: 430px;
+    cursor: crosshair;
+  }
+
+  /* HUD Overlays */
+  .hud-tl {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    pointer-events: none;
+  }
+  .hud-box {
+    background: rgba(15, 20, 26, 0.86);
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    border-radius: 7px;
+    padding: 7px 10px;
+    backdrop-filter: blur(4px);
+    box-shadow: 0 4px 12px rgba(0,0,0,0.35);
+  }
+  .hud-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 11px;
+  }
+  .lbl {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #94a3b8;
+  }
+  .mono {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-weight: 700;
+    font-size: 11.5px;
+  }
+  .bar-track {
+    width: 175px;
+    height: 6px;
+    background: #1e293b;
+    border-radius: 3px;
+    overflow: hidden;
+    margin-top: 4px;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 3px;
+    transition: width 0.2s, background 0.2s;
+  }
+  .res-strip {
+    display: flex;
+    gap: 10px;
+    font-size: 11px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    color: #e2e8f0;
+  }
+  .dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    margin-right: 4px;
+    vertical-align: middle;
+  }
+
+  /* Top Right Wave & Expansion Card */
+  .hud-tr {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    pointer-events: none;
+  }
+  .wave-badge {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 2px 6px;
+    border-radius: 4px;
+  }
+  .wb-calm { background: rgba(245,158,11,0.2); color: #fbbf24; }
+  .wb-live { background: rgba(239,68,68,0.28); color: #fca5a5; }
+  .wave-icons {
+    display: flex;
+    gap: 6px;
+    margin-top: 4px;
+    font-size: 10.5px;
+    color: #cbd5e1;
+  }
+  .expand-pill {
+    background: rgba(15, 23, 42, 0.88);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    color: #7dd3fc;
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 4px 8px;
+    border-radius: 6px;
+    letter-spacing: 0.04em;
+  }
+
+  /* Hover / Selected Ratio Inspector Card */
+  .inspector {
+    position: absolute;
+    right: 10px;
+    bottom: 64px;
+    width: 215px;
+    background: rgba(15, 20, 26, 0.92);
+    border: 1px solid rgba(251, 191, 36, 0.48);
+    border-radius: 8px;
+    padding: 8px 10px;
+    pointer-events: none;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.45);
+  }
+  .insp-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: #f9fafb;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .insp-status {
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 3px;
+  }
+  .st-ok { background: rgba(52,211,153,0.18); color: #6ee7b7; }
+  .st-warn { background: rgba(239,68,68,0.25); color: #fca5a5; }
+  .insp-body {
+    margin-top: 5px;
+    font-size: 11px;
+    color: #cbd5e1;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .insp-io {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10.5px;
+    color: #fde68a;
+  }
+
+  /* Bottom Minimal Build Dock */
+  .dock {
+    position: absolute;
+    left: 50%;
+    bottom: 10px;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 5px;
+    background: rgba(15, 20, 26, 0.9);
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    border-radius: 9px;
+    padding: 5px 6px;
+    backdrop-filter: blur(4px);
+    box-shadow: 0 6px 18px rgba(0,0,0,0.5);
+  }
+  .slot {
+    width: 56px;
+    padding: 4px 3px;
+    border-radius: 5px;
+    border: 1px solid rgba(255,255,255,0.08);
+    background: rgba(30, 41, 59, 0.72);
+    color: #cbd5e1;
+    font-family: inherit;
+    text-align: center;
+    cursor: pointer;
+    position: relative;
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .slot:hover { border-color: rgba(251,191,36,0.55); color: #fff; }
+  .slot.sel {
+    border-color: #f59e0b;
+    background: rgba(245,158,11,0.2);
+    color: #fef3c7;
+  }
+  .slot-key {
+    position: absolute;
+    top: 2px;
+    left: 4px;
+    font-size: 8.5px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    color: #94a3b8;
+  }
+  .slot-ico {
+    display: block;
+    font-size: 14px;
+    line-height: 1.2;
+    margin-top: 2px;
+  }
+  .slot-name {
+    display: block;
+    font-size: 9px;
+    font-weight: 600;
+    margin-top: 1px;
+    white-space: nowrap;
+  }
+
+  /* Subtle brownout screen edge pulse */
+  .brownout-vignette {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    box-shadow: inset 0 0 42px rgba(239, 68, 68, 0.42);
+    opacity: 0;
+    transition: opacity 0.25s;
+  }
+  .brownout-vignette.on { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="sim-bar">
+    <div class="seg" role="group" aria-label="Simulation State">
+      <button class="mode-btn" id="m-build" onclick="setState('build')">Build Phase</button>
+      <button class="mode-btn active" id="m-wave" onclick="setState('wave')">Wave Active (Cap Surge)</button>
+      <button class="mode-btn" id="m-brownout" onclick="setState('brownout')">Brownout! (0% Cap)</button>
+    </div>
+    <span class="hint">Click any building in the viewport to inspect its ratios</span>
+  </div>
+
+  <div class="viewport">
+    <canvas id="game" width="728" height="430"></canvas>
+    <div class="brownout-vignette" id="vignette"></div>
+
+    <!-- Top Left: Power, Capacitors & Resource Rates -->
+    <div class="hud-tl">
+      <div class="hud-box">
+        <div class="hud-row">
+          <span class="lbl">Grid Power</span>
+          <span class="mono" id="pwr-text" style="color:#fbbf24">74 / 60 MW</span>
+        </div>
+        <div class="bar-track">
+          <div class="bar-fill" id="pwr-bar" style="width:100%; background:#f59e0b"></div>
+        </div>
+        <div class="hud-row" style="margin-top:6px">
+          <span class="lbl">Capacitor Bank</span>
+          <span class="mono" id="cap-text" style="color:#38bdf8">64% · -14 MW</span>
+        </div>
+        <div class="bar-track">
+          <div class="bar-fill" id="cap-bar" style="width:64%; background:#38bdf8"></div>
+        </div>
+      </div>
+
+      <div class="hud-box">
+        <div class="res-strip">
+          <span><i class="dot" style="background:#cbd5e1"></i>Fe +60/m</span>
+          <span><i class="dot" style="background:#f59e0b"></i>Ammo +60/m</span>
+          <span><i class="dot" style="background:#64748b"></i>Coal +30/m</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Top Right: Wave Telemetry & Frontier Expansion -->
+    <div class="hud-tr">
+      <div class="hud-box" style="text-align:right">
+        <div class="hud-row">
+          <span class="wave-badge wb-live" id="wave-badge">WAVE 4 · LIVE</span>
+          <span class="mono" id="wave-timer" style="color:#f8fafc">14 left</span>
+        </div>
+        <div class="wave-icons" id="wave-comp">
+          <span>● 10× Skitter</span>
+          <span style="color:#7dd3fc">◆ 4× Shielded</span>
+        </div>
+      </div>
+      <div class="expand-pill">ZONE 1 · BRIDGE ZONE 2 READY →</div>
+    </div>
+
+    <!-- Bottom Right: Floating Ratio Inspector -->
+    <div class="inspector" id="inspector">
+      <div class="insp-title">
+        <span id="insp-name">Ammo Press</span>
+        <span class="insp-status st-ok" id="insp-st">100% SYNC</span>
+      </div>
+      <div class="insp-body">
+        <div class="insp-io" id="insp-io">60/m Iron Plate → 60/m Shells</div>
+        <div id="insp-pwr">Power: 12 MW · Feeds 4× Autocannon</div>
+      </div>
+    </div>
+
+    <!-- Bottom Center: Minimal Build Dock -->
+    <div class="dock" id="dock">
+      <button class="slot sel" onclick="selSlot(this)"><span class="slot-key">1</span><span class="slot-ico">═</span><span class="slot-name">Trough</span></button>
+      <button class="slot" onclick="selSlot(this)"><span class="slot-key">2</span><span class="slot-ico">╬</span><span class="slot-name">Splitter</span></button>
+      <button class="slot" onclick="selSlot(this)"><span class="slot-key">3</span><span class="slot-ico">⛏</span><span class="slot-name">Miner</span></button>
+      <button class="slot" onclick="selSlot(this)"><span class="slot-key">4</span><span class="slot-ico">▣</span><span class="slot-name">Smelter</span></button>
+      <button class="slot" onclick="selSlot(this)"><span class="slot-key">5</span><span class="slot-ico">⚙</span><span class="slot-name">Press</span></button>
+      <button class="slot" onclick="selSlot(this)"><span class="slot-key">6</span><span class="slot-ico">⚡</span><span class="slot-name">Boiler</span></button>
+      <button class="slot" onclick="selSlot(this)"><span class="slot-key">7</span><span class="slot-ico">▮</span><span class="slot-name">Cap Bank</span></button>
+      <button class="slot" onclick="selSlot(this)"><span class="slot-key">8</span><span class="slot-ico">🛡</span><span class="slot-name">Wall</span></button>
+      <button class="slot" onclick="selSlot(this)"><span class="slot-key">9</span><span class="slot-ico">⟿</span><span class="slot-name">AutoGun</span></button>
+      <button class="slot" onclick="selSlot(this)"><span class="slot-key">0</span><span class="slot-ico">✦</span><span class="slot-name">Arc Pylon</span></button>
+    </div>
+  </div>
+</div>
+
+<script>
+let state = 'wave'; // 'build' | 'wave' | 'brownout'
+let selectedId = 'press';
+let simT = 1.6;
+let lastTs = null;
+
+// Clickable buildings with exact ratio data
+const buildings = [
+  { id: 'miner',   x: 112, y: 145, w: 46, h: 42, name: 'Iron Miner',     io: 'Iron Vein → 60/m Ore',         pwr: 'Power: 8 MW · Saturates 1× T1 Trough',   kind: 'prod' },
+  { id: 'smelter', x: 215, y: 145, w: 50, h: 44, name: 'Smelter Array',  io: '60/m Ore → 60/m Iron Plate',   pwr: 'Power: 14 MW · 2× Smelters (30/m ea)',   kind: 'prod' },
+  { id: 'press',   x: 215, y: 222, w: 50, h: 44, name: 'Ammo Press',     io: '60/m Iron Plate → 60/m Shells',pwr: 'Power: 12 MW · Feeds 4× Autocannon',     kind: 'prod' },
+  { id: 'boiler',  x: 112, y: 266, w: 54, h: 46, name: 'Coal Boiler',    io: '30/m Coal → +60 MW Steady',    pwr: 'Grid Backbone · Powers Zone 1',          kind: 'pwr'  },
+  { id: 'cap',     x: 215, y: 292, w: 44, h: 36, name: 'Capacitor Bank', io: 'Stores 120 MJ · Max ±40 MW',   pwr: 'Buffers Arc Pylon wave-time surges',     kind: 'cap'  },
+  { id: 'gun1',    x: 416, y: 158, w: 38, h: 38, name: 'Twin Autocannon',io: '15/m Shells → High DPS',       pwr: 'Power: 0 MW · Brownout-proof!',          kind: 'ammo' },
+  { id: 'arc',     x: 416, y: 230, w: 38, h: 38, name: 'Arc Pylon',      io: 'Power as Ammo · Zero Belts',   pwr: 'Idle: 2 MW · Firing Spike: 32 MW',       kind: 'arc'  },
+];
+
+function selSlot(el) {
+  document.querySelectorAll('.slot').forEach(s => s.classList.remove('sel'));
+  el.classList.add('sel');
+}
+
+function updateInspector() {
+  const b = buildings.find(x => x.id === selectedId) || buildings[2];
+  document.getElementById('insp-name').textContent = b.name;
+  document.getElementById('insp-io').textContent = b.io;
+  document.getElementById('insp-pwr').textContent = b.pwr;
+  const st = document.getElementById('insp-st');
+  if (state === 'brownout' && (b.kind === 'arc' || b.kind === 'prod')) {
+    st.textContent = b.kind === 'arc' ? 'STALLED · NO PWR' : '55% BROWNOUT';
+    st.className = 'insp-status st-warn';
+  } else if (state === 'brownout' && b.kind === 'ammo') {
+    st.textContent = 'FIRING · BELT OK';
+    st.className = 'insp-status st-ok';
+  } else {
+    st.textContent = '100% SYNC';
+    st.className = 'insp-status st-ok';
+  }
+}
+
+function setState(s) {
+  state = s;
+  document.getElementById('m-build').className = 'mode-btn' + (s === 'build' ? ' active' : '');
+  document.getElementById('m-wave').className = 'mode-btn' + (s === 'wave' ? ' active' : '');
+  document.getElementById('m-brownout').className = 'mode-btn' + (s === 'brownout' ? ' active-danger' : '');
+
+  const pwrText = document.getElementById('pwr-text');
+  const pwrBar = document.getElementById('pwr-bar');
+  const capText = document.getElementById('cap-text');
+  const capBar = document.getElementById('cap-bar');
+  const wBadge = document.getElementById('wave-badge');
+  const wTimer = document.getElementById('wave-timer');
+  const vig = document.getElementById('vignette');
+
+  if (s === 'build') {
+    pwrText.textContent = '42 / 60 MW'; pwrText.style.color = '#6ee7b7';
+    pwrBar.style.width = '70%'; pwrBar.style.background = '#34d399';
+    capText.textContent = '100% · +18 MW'; capText.style.color = '#38bdf8';
+    capBar.style.width = '100%'; capBar.style.background = '#38bdf8';
+    wBadge.textContent = 'BUILD PHASE'; wBadge.className = 'wave-badge wb-calm';
+    wTimer.textContent = 'Wave 4 in 0:24';
+    vig.classList.remove('on');
+  } else if (s === 'wave') {
+    pwrText.textContent = '74 / 60 MW'; pwrText.style.color = '#fbbf24';
+    pwrBar.style.width = '100%'; pwrBar.style.background = '#f59e0b';
+    capText.textContent = '64% · -14 MW'; capText.style.color = '#38bdf8';
+    capBar.style.width = '64%'; capBar.style.background = '#38bdf8';
+    wBadge.textContent = 'WAVE 4 · LIVE'; wBadge.className = 'wave-badge wb-live';
+    wTimer.textContent = '14 left';
+    vig.classList.remove('on');
+  } else {
+    pwrText.textContent = '74 / 40 MW!'; pwrText.style.color = '#f87171';
+    pwrBar.style.width = '100%'; pwrBar.style.background = '#ef4444';
+    capText.textContent = '0% · BROWNOUT'; capText.style.color = '#f87171';
+    capBar.style.width = '4%'; capBar.style.background = '#ef4444';
+    wBadge.textContent = 'WAVE 4 · ALERT'; wBadge.className = 'wave-badge wb-live';
+    wTimer.textContent = '11 left';
+    vig.classList.add('on');
+  }
+  updateInspector();
+  draw(simT);
+}
+
+// Belt paths
+const pathOre   = [{x: 158, y: 166}, {x: 215, y: 166}];
+const pathPlate = [{x: 240, y: 189}, {x: 240, y: 222}];
+const pathAmmo  = [{x: 265, y: 244}, {x: 318, y: 244}, {x: 318, y: 177}, {x: 416, y: 177}];
+
+function strokePoly(ctx, pts) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+  ctx.stroke();
+}
+
+function samplePoly(pts, frac) {
+  let lens = [0], tot = 0;
+  for (let i = 1; i < pts.length; i++) {
+    tot += Math.hypot(pts[i].x - pts[i-1].x, pts[i].y - pts[i-1].y);
+    lens.push(tot);
+  }
+  const d = ((frac % 1) + 1) % 1 * tot;
+  for (let i = 1; i < pts.length; i++) {
+    if (d <= lens[i] || i === pts.length - 1) {
+      const t = (d - lens[i-1]) / (lens[i] - lens[i-1] || 1);
+      return { x: pts[i-1].x + (pts[i].x - pts[i-1].x) * t, y: pts[i-1].y + (pts[i].y - pts[i-1].y) * t };
+    }
+  }
+  return pts[0];
+}
+
+function drawBelt(ctx, pts, itemColor, count, speed, t) {
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(0,0,0,0.4)'; ctx.lineWidth = 17;
+  ctx.save(); ctx.translate(2, 3); strokePoly(ctx, pts); ctx.restore();
+  ctx.strokeStyle = '#525b66'; ctx.lineWidth = 15; strokePoly(ctx, pts);
+  ctx.strokeStyle = '#1f262e'; ctx.lineWidth = 10; strokePoly(ctx, pts);
+  ctx.strokeStyle = '#475569'; ctx.lineWidth = 8; ctx.setLineDash([2, 5]);
+  ctx.lineDashOffset = -(t * speed * 120); strokePoly(ctx, pts); ctx.setLineDash([]);
+  for (let i = 0; i < count; i++) {
+    const p = samplePoly(pts, (i / count + t * speed) % 1);
+    ctx.fillStyle = itemColor;
+    ctx.fillRect(p.x - 4, p.y - 3.5, 8, 7);
+  }
+  ctx.restore();
+}
+
+function draw(t) {
+  const c = document.getElementById('game');
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = 728, h = 430;
+  if (c.width !== w * dpr || c.height !== h * dpr) {
+    c.width = w * dpr; c.height = h * dpr;
+  }
+  const ctx = c.getContext('2d');
+  ctx.save();
+  ctx.scale(dpr, dpr);
+
+  const dim = state === 'brownout' ? 0.86 : 1;
+  const speedMult = state === 'brownout' ? 0.45 : 1;
+
+  // 2A+2B Sunlit Alpine-Canyon terrain
+  const bg = ctx.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, '#363c37');
+  bg.addColorStop(0.55, '#474034');
+  bg.addColorStop(1, '#3d352c');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle tile grid (clean placement readability!)
+  ctx.strokeStyle = 'rgba(255,255,255,0.038)';
+  ctx.lineWidth = 1;
+  for (let gx = 0; gx < w; gx += 24) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke(); }
+  for (let gy = 0; gy < h; gy += 24) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke(); }
+
+  // Top & Bottom Dark Basalt Mountain Cliffs
+  ctx.fillStyle = '#20262b';
+  ctx.beginPath();
+  ctx.moveTo(0, 0); ctx.lineTo(w, 0); ctx.lineTo(w, 86);
+  ctx.lineTo(540, 96); ctx.lineTo(445, 118); ctx.lineTo(395, 118); ctx.lineTo(340, 74); ctx.lineTo(0, 82);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#5c5549'; ctx.lineWidth = 2; ctx.stroke();
+
+  ctx.fillStyle = '#1b2024';
+  ctx.beginPath();
+  ctx.moveTo(0, h); ctx.lineTo(w, h); ctx.lineTo(w, 344);
+  ctx.lineTo(535, 332); ctx.lineTo(445, 312); ctx.lineTo(395, 312); ctx.lineTo(335, 358); ctx.lineTo(0, 352);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#524b41'; ctx.lineWidth = 2; ctx.stroke();
+
+  // Turquoise River Gorge cutting past the defense line (Zone 1 -> Zone 2 barrier!)
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(476, 72);
+  ctx.bezierCurveTo(500, 165, 466, 250, 488, 360);
+  ctx.lineTo(526, 360);
+  ctx.bezierCurveTo(504, 250, 538, 165, 514, 72);
+  ctx.closePath();
+  const rg = ctx.createLinearGradient(472, 0, 530, 0);
+  rg.addColorStop(0, '#164e5a');
+  rg.addColorStop(0.5, '#278d9c');
+  rg.addColorStop(1, '#144550');
+  ctx.fillStyle = rg; ctx.fill();
+  ctx.strokeStyle = 'rgba(153, 246, 228, 0.35)'; ctx.lineWidth = 1.5; ctx.stroke();
+
+  // Stone Ford / Bridge crossing where enemies march in
+  ctx.fillStyle = '#3f464d';
+  ctx.fillRect(466, 178, 66, 72);
+  ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.6;
+  ctx.strokeRect(466, 178, 66, 72);
+  ctx.restore();
+
+  // Pine trees on cliff ledges
+  const pines = [[36,92],[62,102],[310,88],[346,96],[565,104],[604,98],[48,342],[302,346],[572,336]];
+  for (const [px, py] of pines) {
+    ctx.fillStyle = 'rgba(0,0,0,0.32)'; ctx.beginPath(); ctx.ellipse(px + 4, py + 4, 9, 5, 0, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#294837'; ctx.beginPath(); ctx.arc(px, py, 8.5, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#3d694f'; ctx.beginPath(); ctx.arc(px - 2, py - 2, 5, 0, Math.PI*2); ctx.fill();
+  }
+
+  // Iron & Coal Ore patches
+  ctx.fillStyle = '#64748b';
+  [[96,154],[106,174],[124,138]].forEach(([x,y]) => { ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI*2); ctx.fill(); });
+  ctx.fillStyle = '#27303a';
+  [[96,282],[108,302]].forEach(([x,y]) => { ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI*2); ctx.fill(); });
+
+  // Subtle power lines connecting Boiler -> Capacitor -> Arc Pylon
+  ctx.save();
+  ctx.strokeStyle = state === 'brownout' ? 'rgba(239,68,68,0.45)' : 'rgba(56,189,248,0.35)';
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(166, 290); ctx.lineTo(215, 308); ctx.lineTo(416, 250);
+  ctx.moveTo(237, 292); ctx.lineTo(237, 189);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // Supply Belts (T1 Steel Roller-Troughs)
+  drawBelt(ctx, pathOre,   '#cbd5e1', 3, 0.35 * speedMult, t);
+  drawBelt(ctx, pathPlate, '#94a3b8', 2, 0.40 * speedMult, t);
+  drawBelt(ctx, pathAmmo,  '#fbbf24', 9, 0.22 * speedMult, t);
+
+  // Sloped Bastion Wall across the canyon choke point
+  ctx.fillStyle = 'rgba(0,0,0,0.42)'; ctx.fillRect(426, 118, 26, 198);
+  ctx.fillStyle = '#475569'; ctx.fillRect(422, 114, 24, 198);
+  ctx.fillStyle = '#64748b'; ctx.fillRect(422, 114, 8, 198);
+  ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.5; ctx.strokeRect(422, 114, 24, 198);
+
+  // Draw Buildings
+  for (const b of buildings) {
+    const sel = b.id === selectedId;
+    ctx.save();
+    // Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.42)';
+    ctx.fillRect(b.x + 4, b.y + 5, b.w, b.h);
+    // Body
+    ctx.fillStyle = b.kind === 'cap' ? '#1e3a4c' : '#3a434c';
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+    ctx.strokeStyle = sel ? '#fbbf24' : '#94a3b8';
+    ctx.lineWidth = sel ? 2.4 : 1.3;
+    ctx.strokeRect(b.x, b.y, b.w, b.h);
+
+    // Distinct top industrial details
+    if (b.kind === 'prod') {
+      ctx.fillStyle = '#b47824'; ctx.fillRect(b.x + 4, b.y + 4, b.w - 8, 12);
+      ctx.fillStyle = state === 'brownout' ? '#9a3412' : '#fb923c';
+      ctx.fillRect(b.x + 8, b.y + b.h - 14, b.w - 16, 9);
+    } else if (b.kind === 'pwr') {
+      ctx.fillStyle = '#475569'; ctx.fillRect(b.x + 6, b.y + 6, b.w - 12, 16);
+      ctx.fillStyle = state === 'brownout' ? '#dc2626' : '#f59e0b';
+      ctx.fillRect(b.x + 10, b.y + 28, b.w - 20, 10);
+    } else if (b.kind === 'cap') {
+      const capFill = state === 'build' ? 1 : state === 'wave' ? 0.64 : 0.06;
+      ctx.fillStyle = '#0f172a'; ctx.fillRect(b.x + 6, b.y + 8, b.w - 12, 20);
+      ctx.fillStyle = state === 'brownout' ? '#ef4444' : '#38bdf8';
+      ctx.fillRect(b.x + 8, b.y + 10, (b.w - 16) * capFill, 16);
+    } else if (b.kind === 'ammo') {
+      const rec = (state !== 'build') ? Math.max(0, Math.sin(t * 20)) * 3 : 0;
+      ctx.fillStyle = '#d49434'; ctx.beginPath(); ctx.arc(b.x + 19, b.y + 19, 11, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(b.x + 25 - rec, b.y + 13, 19, 4);
+      ctx.fillRect(b.x + 25 - rec, b.y + 21, 19, 4);
+    } else if (b.kind === 'arc') {
+      ctx.fillStyle = '#b45309'; ctx.beginPath(); ctx.arc(b.x + 19, b.y + 19, 11, 0, Math.PI*2); ctx.fill();
+      const lit = state === 'wave' || (state === 'build' && Math.sin(t * 3) > -0.8);
+      ctx.fillStyle = state === 'brownout' ? '#475569' : (lit ? '#38bdf8' : '#0284c7');
+      ctx.beginPath(); ctx.arc(b.x + 19, b.y + 19, 6, 0, Math.PI*2); ctx.fill();
+    }
+
+    // Compact label under building
+    ctx.fillStyle = 'rgba(15,23,42,0.78)';
+    ctx.fillRect(b.x - 2, b.y + b.h + 2, b.w + 4, 12);
+    ctx.fillStyle = sel ? '#fde68a' : '#cbd5e1';
+    ctx.font = '600 8.5px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(b.name.split(' ')[0], b.x + b.w / 2, b.y + b.h + 10.5);
+    ctx.restore();
+  }
+
+  // Combat & Enemy Wave (Active in 'wave' and 'brownout'; preview arrow in 'build')
+  if (state === 'build') {
+    // Telegraphed incoming route preview!
+    ctx.save();
+    ctx.strokeStyle = 'rgba(248, 113, 113, 0.72)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([8, 6]);
+    ctx.lineDashOffset = t * 24;
+    ctx.beginPath();
+    ctx.moveTo(690, 214); ctx.lineTo(545, 214); ctx.lineTo(464, 214);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#fca5a5';
+    ctx.font = '700 10px system-ui, sans-serif';
+    ctx.fillText('NEXT WAVE ROUTE', 568, 200);
+    ctx.restore();
+  } else {
+    // Live Enemies crossing ford
+    const enemies = [
+      {bx: 540, y: 186, sh: false}, {bx: 585, y: 204, sh: false}, {bx: 625, y: 178, sh: false},
+      {bx: 562, y: 232, sh: true},  {bx: 618, y: 242, sh: true},  {bx: 668, y: 218, sh: true}
+    ];
+    const pts = [];
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      const ex = 486 + ((e.bx - 486 - t * 18) % 210 + 210) % 210;
+      const ey = e.y + Math.sin(t * 4 + i) * 2.5;
+      if (e.sh) pts.push({x: ex, y: ey});
+      if (e.sh) {
+        ctx.strokeStyle = 'rgba(56,189,248,0.75)'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(ex, ey, 12, 0, Math.PI*2); ctx.stroke();
+        ctx.fillStyle = '#334155'; ctx.fillRect(ex - 8, ey - 6, 16, 12);
+        ctx.strokeStyle = '#cbd5e1'; ctx.strokeRect(ex - 8, ey - 6, 16, 12);
+      } else {
+        ctx.fillStyle = '#1f2937'; ctx.strokeStyle = '#9ca3af'; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.arc(ex, ey, 6, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+      }
+      ctx.fillStyle = '#ef4444'; ctx.fillRect(ex - 5, ey - 2, 3, 4);
+    }
+
+    // Autocannon ALWAYS fires (even during brownout! belt-fed!)
+    if (Math.sin(t * 20) > 0.3) {
+      ctx.fillStyle = 'rgba(251,146,60,0.85)'; ctx.beginPath(); ctx.arc(462, 177, 7, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#fef08a'; ctx.beginPath(); ctx.arc(461, 177, 3.5, 0, Math.PI*2); ctx.fill();
+    }
+    for (let i = 0; i < 4; i++) {
+      const p = (t * 2.4 + i * 0.25) % 1;
+      const tx = 464 + p * 120;
+      ctx.strokeStyle = '#fde047'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(tx, 177 + p * 12); ctx.lineTo(tx + 11, 177 + p * 13); ctx.stroke();
+    }
+
+    // Arc Pylon ONLY fires when power/capacitors are alive (stalls in brownout!)
+    if (state === 'wave' && pts.length >= 2) {
+      const chain = [{x: 435, y: 249}, pts[0], pts[1]];
+      ctx.strokeStyle = 'rgba(56,189,248,0.45)'; ctx.lineWidth = 6;
+      drawArcBolt(ctx, chain, t);
+      ctx.strokeStyle = '#e0f2fe'; ctx.lineWidth = 2;
+      drawArcBolt(ctx, chain, t);
+    } else if (state === 'brownout') {
+      ctx.fillStyle = '#ef4444';
+      ctx.font = '700 9.5px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('⚡ NO PWR', 435, 224);
+    }
+  }
+
+  // Slight global dimming in brownout
+  if (dim < 1) {
+    ctx.fillStyle = 'rgba(15, 10, 10, 0.16)';
+    ctx.fillRect(0, 0, w, h);
+  }
+  ctx.restore();
+}
+
+function drawArcBolt(ctx, pts, t) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i-1], b = pts[i];
+    for (let s = 1; s <= 5; s++) {
+      const f = s / 5;
+      const j = s < 5 ? Math.sin(t * 28 + i * 5 + s * 6) * 5 : 0;
+      ctx.lineTo(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f + j);
+    }
+  }
+  ctx.stroke();
+}
+
+// Click to inspect any building
+document.getElementById('game').addEventListener('click', (ev) => {
+  const rect = ev.target.getBoundingClientRect();
+  const x = (ev.clientX - rect.left) * (728 / rect.width);
+  const y = (ev.clientY - rect.top) * (430 / rect.height);
+  for (const b of buildings) {
+    if (x >= b.x - 8 && x <= b.x + b.w + 8 && y >= b.y - 8 && y <= b.y + b.h + 14) {
+      selectedId = b.id;
+      updateInspector();
+      draw(simT);
+      return;
+    }
+  }
+});
+
+function tick(ts) {
+  if (lastTs !== null) simT += Math.min((ts - lastTs) / 1000, 0.05);
+  lastTs = ts;
+  draw(simT);
+  requestAnimationFrame(tick);
+}
+
+setState('wave');
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

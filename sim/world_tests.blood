@@ -1,0 +1,422 @@
+namespace sim
+
+test "miner feeds T1 roller-trough at exact 60 items per minute" {
+    let w = World.new_zone1_empty()
+    // Place Iron Miner on Iron Ore patch at (10, 9), 3 roller-troughs, delivering straight into a Core sink
+    assert w.place(10u64, 9u64, .Miner, .East)
+    assert w.place(11u64, 9u64, .RollerTrough, .East)
+    assert w.place(12u64, 9u64, .RollerTrough, .East)
+    assert w.place(13u64, 9u64, .RollerTrough, .East)
+    assert w.place(14u64, 9u64, .Core, .East)
+
+    // Warm up pipeline for 10 seconds (600 ticks)
+    for _ in 0..600u64 { w.step_tick() }
+    let before = w.total_items_delivered
+
+    // Run exactly 1 simulated minute (3,600 ticks)
+    for _ in 0..TICKS_PER_MIN { w.step_tick() }
+    let delivered_per_min = w.total_items_delivered - before
+
+    assert delivered_per_min == 60u64
+}
+
+test "1 miner splits cleanly into 2 smelters producing exact 60 plates per minute" {
+    let w = World.new_zone1_empty()
+    // 1x Miner (60/m) -> Trough -> Splitter -> 2x Smelters (30/m each) -> Core sinks
+    assert w.place(10u64, 9u64, .Miner, .East)
+    assert w.place(11u64, 9u64, .RollerTrough, .East)
+    assert w.place(12u64, 9u64, .Splitter, .East)
+
+    // Straight branch -> Smelter A -> Core A
+    assert w.place(13u64, 9u64, .RollerTrough, .East)
+    assert w.place(14u64, 9u64, .Smelter, .East)
+    assert w.place(15u64, 9u64, .RollerTrough, .East)
+    assert w.place(16u64, 9u64, .Core, .East)
+
+    // South/Right branch -> Smelter B -> Core B
+    assert w.place(12u64, 10u64, .RollerTrough, .South)
+    assert w.place(12u64, 11u64, .RollerTrough, .East)
+    assert w.place(13u64, 11u64, .RollerTrough, .East)
+    assert w.place(14u64, 11u64, .Smelter, .East)
+    assert w.place(15u64, 11u64, .RollerTrough, .East)
+    assert w.place(16u64, 11u64, .Core, .East)
+
+    // Warm up pipeline for 15 seconds (900 ticks)
+    for _ in 0..900u64 { w.step_tick() }
+    let smelted_before = w.total_plates_smelted
+    let delivered_before = w.total_items_delivered
+
+    // Run exactly 1 full simulated minute (3,600 ticks)
+    for _ in 0..TICKS_PER_MIN { w.step_tick() }
+
+    assert w.total_plates_smelted - smelted_before == 60u64
+    assert w.total_items_delivered - delivered_before == 60u64
+}
+
+test "strict item conservation across full minute" {
+    let w = World.new_zone1_demo()
+    for _ in 0..TICKS_PER_MIN { w.step_tick() }
+    let in_world = w.count_items_in_world()
+    assert w.total_ore_mined == in_world + w.total_items_delivered
+}
+
+test "auto-bridge allowed on river while buildings are rejected on river and cliff" {
+    let w = World.new_zone1_empty()
+    // (33, 11) is inside the Turquoise River Gorge
+    assert w.cell(33u64, 11u64).terrain is .River
+    assert !w.can_place(33u64, 11u64, .Smelter)
+    assert !w.can_place(33u64, 11u64, .Wall)
+    assert w.place(33u64, 11u64, .RollerTrough, .East)
+    assert w.cell(33u64, 11u64).is_bridge
+    // (10, 1) is an Alpine Cliff
+    assert w.cell(10u64, 1u64).terrain is .Cliff
+    assert !w.can_place(10u64, 1u64, .RollerTrough)
+}
+
+test "simulation is strictly deterministic across runs" {
+    let a = World.new_zone1_demo()
+    let b = World.new_zone1_demo()
+    for _ in 0..1200u64 {
+        a.step_tick()
+        b.step_tick()
+    }
+    assert a.state_hash() == b.state_hash()
+}
+
+test "Dir math covers full 4-way cycle for dx, dy, cw, ccw, left, right" {
+    assert Dir.dx(.North) == 0
+    assert Dir.dy(.North) == -1
+    assert Dir.dx(.East) == 1
+    assert Dir.dy(.East) == 0
+    assert Dir.dx(.South) == 0
+    assert Dir.dy(.South) == 1
+    assert Dir.dx(.West) == -1
+    assert Dir.dy(.West) == 0
+
+    assert Dir.cw(.North) is .East
+    assert Dir.cw(.East) is .South
+    assert Dir.cw(.South) is .West
+    assert Dir.cw(.West) is .North
+
+    assert Dir.ccw(.North) is .West
+    assert Dir.ccw(.West) is .South
+    assert Dir.ccw(.South) is .East
+    assert Dir.ccw(.East) is .North
+
+    assert Dir.right(.North) is .East
+    assert Dir.right(.East) is .South
+    assert Dir.right(.South) is .West
+    assert Dir.right(.West) is .North
+
+    assert Dir.left(.North) is .West
+    assert Dir.left(.West) is .South
+    assert Dir.left(.South) is .East
+    assert Dir.left(.East) is .North
+
+    let dirs: Vec<Dir> = [.North, .East, .South, .West]
+    for d in dirs {
+        assert d.cw().ccw() == d
+        assert d.ccw().cw() == d
+        assert d.cw().cw().cw().cw() == d
+        assert d.ccw().ccw().ccw().ccw() == d
+        assert d.right() == d.cw()
+        assert d.left() == d.ccw()
+    }
+}
+
+test "placement rules enforce bounds, core protection, ore miners, and terrain restrictions" {
+    let w = World.new_zone1_empty()
+
+    // in_bounds checks
+    assert in_bounds(w.width, w.height, 0, 0)
+    assert in_bounds(w.width, w.height, (w.width - 1u64).to_i64(), (w.height - 1u64).to_i64())
+    assert !in_bounds(w.width, w.height, -1, 0)
+    assert !in_bounds(w.width, w.height, 0, -1)
+    assert !in_bounds(w.width, w.height, w.width.to_i64(), 0)
+    assert !in_bounds(w.width, w.height, 0, w.height.to_i64())
+
+    // Out-of-bounds placement and removal safely return false
+    assert !w.can_place(w.width, 0u64, .RollerTrough)
+    assert !w.can_place(0u64, w.height, .RollerTrough)
+    assert !w.place(w.width, 5u64, .Wall, .East)
+    assert !w.place(5u64, w.height, .Smelter, .East)
+    assert !w.remove(w.width, 5u64)
+    assert !w.remove(5u64, w.height)
+    assert !w.remove(999u64, 999u64)
+
+    // Core at (4, 15) cannot be overwritten or removed
+    assert w.cell(4u64, 15u64).build is .Core
+    assert !w.can_place(4u64, 15u64, .Empty)
+    assert !w.can_place(4u64, 15u64, .Wall)
+    assert !w.can_place(4u64, 15u64, .RollerTrough)
+    assert !w.can_place(4u64, 15u64, .Smelter)
+    assert !w.can_place(4u64, 15u64, .Splitter)
+    assert !w.can_place(4u64, 15u64, .Miner)
+    assert !w.can_place(4u64, 15u64, .Core)
+    assert !w.place(4u64, 15u64, .Wall, .East)
+    assert !w.remove(4u64, 15u64)
+    assert w.cell(4u64, 15u64).build is .Core
+
+    // Miner allowed on Iron, Coal, Copper, and Crystal ore patches
+    assert w.cell(10u64, 9u64).terrain is .IronOre
+    assert w.cell(10u64, 21u64).terrain is .CoalOre
+    assert w.cell(39u64, 9u64).terrain is .CopperOre
+    assert w.cell(39u64, 21u64).terrain is .CrystalOre
+    assert w.place(10u64, 9u64, .Miner, .East)
+    assert w.place(10u64, 21u64, .Miner, .East)
+    assert w.place(39u64, 9u64, .Miner, .East)
+    assert w.place(39u64, 21u64, .Miner, .East)
+
+    // Miner rejected on Ground, River, Ford, and Cliff
+    assert w.cell(6u64, 15u64).terrain is .Ground
+    assert w.cell(33u64, 11u64).terrain is .River
+    assert w.cell(33u64, 15u64).terrain is .Ford
+    assert w.cell(10u64, 1u64).terrain is .Cliff
+    assert !w.can_place(6u64, 15u64, .Miner)
+    assert !w.can_place(33u64, 11u64, .Miner)
+    assert !w.can_place(33u64, 15u64, .Miner)
+    assert !w.can_place(10u64, 1u64, .Miner)
+
+    // Smelter, Splitter, and Wall rejected on River and Cliff
+    assert !w.can_place(33u64, 11u64, .Smelter)
+    assert !w.can_place(33u64, 11u64, .Splitter)
+    assert !w.can_place(33u64, 11u64, .Wall)
+    assert !w.can_place(10u64, 1u64, .Smelter)
+    assert !w.can_place(10u64, 1u64, .Splitter)
+    assert !w.can_place(10u64, 1u64, .Wall)
+
+    // Smelter, Splitter, and Wall allowed on Ground and Ford
+    assert w.can_place(6u64, 15u64, .Smelter)
+    assert w.can_place(6u64, 15u64, .Splitter)
+    assert w.can_place(6u64, 15u64, .Wall)
+    assert w.place(6u64, 15u64, .Smelter, .East)
+    assert w.place(7u64, 15u64, .Splitter, .East)
+    assert w.place(8u64, 15u64, .Wall, .East)
+
+    assert w.can_place(33u64, 15u64, .Smelter)
+    assert w.can_place(33u64, 15u64, .Splitter)
+    assert w.can_place(33u64, 15u64, .Wall)
+    assert w.place(33u64, 15u64, .Smelter, .East)
+    assert w.place(33u64, 16u64, .Splitter, .East)
+    assert w.place(33u64, 17u64, .Wall, .East)
+
+    // RollerTrough on Ford is not marked as a bridge
+    assert w.place(33u64, 18u64, .RollerTrough, .East)
+    assert !w.cell(33u64, 18u64).is_bridge
+}
+
+test "removing buildings clears items, resets is_bridge, and updates power demand immediately" {
+    let w = World.new_zone1_empty()
+
+    // Removing an empty cell returns false
+    assert !w.remove(6u64, 15u64)
+
+    // Bridge removal resets is_bridge
+    assert w.place(33u64, 11u64, .RollerTrough, .East)
+    assert w.cell(33u64, 11u64).is_bridge
+    assert w.remove(33u64, 11u64)
+    assert w.cell(33u64, 11u64).build is .Empty
+    assert !w.cell(33u64, 11u64).is_bridge
+
+    // Build Miner -> Belt -> Smelter chain and verify power demand
+    assert w.power_supply_mw == CORE_POWER_MW
+    assert w.power_demand_mw == 0u64
+    assert w.place(10u64, 9u64, .Miner, .East)
+    assert w.place(11u64, 9u64, .RollerTrough, .East)
+    assert w.place(12u64, 9u64, .Smelter, .East)
+    assert w.power_demand_mw == MINER_POWER_MW + SMELTER_POWER_MW
+
+    // Run until smelter holds input + progress, belt holds item, and miner backs up out_item
+    for _ in 0..420u64 { w.step_tick() }
+    assert !(w.cell(10u64, 9u64).out_item is .None)
+    assert !(w.cell(11u64, 9u64).item is .None)
+    assert w.cell(11u64, 9u64).progress > 0u64
+    assert w.cell(12u64, 9u64).in_count > 0u64
+    assert !(w.cell(12u64, 9u64).out_item is .None)
+
+    // Remove belt: clears transit item and progress
+    assert w.remove(11u64, 9u64)
+    let belt_c = w.cell(11u64, 9u64)
+    assert belt_c.build is .Empty
+    assert belt_c.item is .None
+    assert belt_c.progress == 0u64
+
+    // Remove smelter: clears buffers/work_ticks and drops power demand immediately
+    assert w.remove(12u64, 9u64)
+    let sm_c = w.cell(12u64, 9u64)
+    assert sm_c.build is .Empty
+    assert sm_c.in_item is .None
+    assert sm_c.in_count == 0u64
+    assert sm_c.work_ticks == 0u64
+    assert sm_c.out_item is .None
+    assert w.power_demand_mw == MINER_POWER_MW
+
+    // Remove miner: clears out_item/work_ticks and drops power demand to zero
+    assert w.remove(10u64, 9u64)
+    let m_c = w.cell(10u64, 9u64)
+    assert m_c.build is .Empty
+    assert m_c.out_item is .None
+    assert m_c.work_ticks == 0u64
+    assert w.power_demand_mw == 0u64
+}
+
+test "50 percent power brownout scales miner throughput to exact 30 per minute with conservation" {
+    let w = World.new_zone1_empty()
+    // Deliver into the starter Core at (4, 15) so total supply stays exactly 24 MW
+    assert w.place(9u64, 9u64, .Miner, .West)
+    for x in 5u64..9u64 {
+        assert w.place(x, 9u64, .RollerTrough, .West)
+    }
+    assert w.place(4u64, 9u64, .RollerTrough, .South)
+    for y in 10u64..15u64 {
+        assert w.place(4u64, y, .RollerTrough, .South)
+    }
+
+    // Add 7 idle smelters (7 * 6 = 42 MW) + 1 miner (6 MW) = 48 MW demand vs 24 MW supply (50%)
+    for i in 0..7u64 {
+        assert w.place(15u64 + i, 15u64, .Smelter, .East)
+    }
+    assert w.power_supply_mw == 24u64
+    assert w.power_demand_mw == 48u64
+
+    // Warm up pipeline for 15 seconds (900 ticks)
+    for _ in 0..900u64 { w.step_tick() }
+    let before = w.total_items_delivered
+
+    // Run exactly 1 simulated minute (3,600 ticks) at 50% satisfaction
+    for _ in 0..TICKS_PER_MIN { w.step_tick() }
+    let delivered_per_min = w.total_items_delivered - before
+
+    assert delivered_per_min == 30u64
+    assert w.total_plates_smelted == 0u64
+    assert w.total_ore_mined == w.count_items_in_world() + w.total_items_delivered
+}
+
+test "dead-end belt backpressures cleanly and resumes exact 60 per minute on recovery" {
+    let w = World.new_zone1_empty()
+    assert w.place(10u64, 9u64, .Miner, .East)
+    assert w.place(11u64, 9u64, .RollerTrough, .East)
+    assert w.place(12u64, 9u64, .RollerTrough, .East)
+    assert w.place(13u64, 9u64, .RollerTrough, .East)
+
+    // Fill dead-end belt (3 tiles + 1 miner output slot = 4 items capacity)
+    for _ in 0..600u64 { w.step_tick() }
+    assert w.total_ore_mined == 4u64
+    assert w.count_items_in_world() == 4u64
+    assert w.total_items_delivered == 0u64
+    assert w.cell(10u64, 9u64).out_item is .IronOre
+    assert w.cell(11u64, 9u64).progress == TILE_UNITS
+    assert w.cell(12u64, 9u64).progress == TILE_UNITS
+    assert w.cell(13u64, 9u64).progress == TILE_UNITS
+
+    // Hold stalled for another 600 ticks: no duplication or loss
+    for _ in 0..600u64 { w.step_tick() }
+    assert w.total_ore_mined == 4u64
+    assert w.count_items_in_world() == 4u64
+    assert w.total_items_delivered == 0u64
+
+    // Extend dead-end into a Core sink and warm up
+    assert w.place(14u64, 9u64, .Core, .East)
+    for _ in 0..600u64 { w.step_tick() }
+    let before = w.total_items_delivered
+
+    // Verify full 60/min flow resumes with strict conservation
+    for _ in 0..TICKS_PER_MIN { w.step_tick() }
+    assert w.total_items_delivered - before == 60u64
+    assert w.total_ore_mined == w.count_items_in_world() + w.total_items_delivered
+}
+
+test "splitter routes 100 percent out open branch when other branch is absent or blocked" {
+    // Case 1: Right branch absent, straight branch open -> 60/min straight
+    let a = World.new_zone1_empty()
+    assert a.place(10u64, 9u64, .Miner, .East)
+    assert a.place(11u64, 9u64, .RollerTrough, .East)
+    assert a.place(12u64, 9u64, .Splitter, .East)
+    assert a.place(13u64, 9u64, .RollerTrough, .East)
+    assert a.place(14u64, 9u64, .Core, .East)
+
+    for _ in 0..600u64 { a.step_tick() }
+    let a_before = a.total_items_delivered
+    for _ in 0..TICKS_PER_MIN { a.step_tick() }
+    assert a.total_items_delivered - a_before == 60u64
+    assert a.total_ore_mined == a.count_items_in_world() + a.total_items_delivered
+
+    // Case 2: Straight branch blocked by a dead-end belt, right branch open -> 60/min right
+    let b = World.new_zone1_empty()
+    assert b.place(10u64, 9u64, .Miner, .East)
+    assert b.place(11u64, 9u64, .RollerTrough, .East)
+    assert b.place(12u64, 9u64, .Splitter, .East)
+    assert b.place(13u64, 9u64, .RollerTrough, .East) // dead-end blocker holds 1 item
+    assert b.place(12u64, 10u64, .RollerTrough, .South)
+    assert b.place(12u64, 11u64, .Core, .South)
+
+    for _ in 0..600u64 { b.step_tick() }
+    assert b.cell(13u64, 9u64).item is .IronOre
+    let b_before = b.total_items_delivered
+    for _ in 0..TICKS_PER_MIN { b.step_tick() }
+    assert b.total_items_delivered - b_before == 60u64
+    assert b.total_ore_mined == b.count_items_in_world() + b.total_items_delivered
+}
+
+test "winding snake belt path using all 4 cardinal directions delivers exact 60 per minute" {
+    let w = World.new_zone1_empty()
+    // Path turns North -> East -> South -> West -> South -> East into Core
+    assert w.place(10u64, 9u64, .Miner, .North)
+    assert w.place(10u64, 8u64, .RollerTrough, .North)
+    assert w.place(10u64, 7u64, .RollerTrough, .East)
+    assert w.place(11u64, 7u64, .RollerTrough, .East)
+    assert w.place(12u64, 7u64, .RollerTrough, .East)
+    assert w.place(13u64, 7u64, .RollerTrough, .South)
+    assert w.place(13u64, 8u64, .RollerTrough, .South)
+    assert w.place(13u64, 9u64, .RollerTrough, .South)
+    assert w.place(13u64, 10u64, .RollerTrough, .West)
+    assert w.place(12u64, 10u64, .RollerTrough, .West)
+    assert w.place(11u64, 10u64, .RollerTrough, .South)
+    assert w.place(11u64, 11u64, .RollerTrough, .East)
+    assert w.place(12u64, 11u64, .Core, .East)
+
+    // Warm up past full snake transit time (11 belt tiles = 660 ticks + mining)
+    for _ in 0..1200u64 { w.step_tick() }
+    let before = w.total_items_delivered
+
+    for _ in 0..TICKS_PER_MIN { w.step_tick() }
+    assert w.total_items_delivered - before == 60u64
+    assert w.total_ore_mined == w.count_items_in_world() + w.total_items_delivered
+}
+
+test "coal miner produces Coal and smelter rejects Coal input" {
+    let w = World.new_zone1_empty()
+    assert w.cell(10u64, 21u64).terrain is .CoalOre
+    assert w.place(10u64, 21u64, .Miner, .East)
+    assert w.place(11u64, 21u64, .RollerTrough, .East)
+    assert w.place(12u64, 21u64, .Smelter, .East)
+
+    for _ in 0..300u64 { w.step_tick() }
+
+    assert w.cell(11u64, 21u64).item is .Coal
+    assert !(w.cell(11u64, 21u64).item is .IronOre)
+    assert w.cell(11u64, 21u64).progress == TILE_UNITS
+    assert w.cell(10u64, 21u64).out_item is .Coal
+    assert w.cell(12u64, 21u64).in_count == 0u64
+    assert w.cell(12u64, 21u64).in_item is .None
+    assert w.total_plates_smelted == 0u64
+    assert w.total_ore_mined == w.count_items_in_world() + w.total_items_delivered
+}
+
+test "10 minute run delivers exact 600 plates with zero drift and strict conservation" {
+    let w = World.new_zone1_demo()
+    // Cap the merged output line of the starter demo factory with a Core at (26, 12)
+    assert w.place(26u64, 12u64, .Core, .East)
+
+    // Warm up full demo factory for 20 seconds (1,200 ticks)
+    for _ in 0..1200u64 { w.step_tick() }
+    let smelted_before = w.total_plates_smelted
+    let delivered_before = w.total_items_delivered
+
+    // Run 10 simulated minutes (36,000 ticks)
+    for _ in 0..(10u64 * TICKS_PER_MIN) { w.step_tick() }
+
+    assert w.total_plates_smelted - smelted_before == 600u64
+    assert w.total_items_delivered - delivered_before == 600u64
+    assert w.total_ore_mined == w.count_items_in_world() + w.total_items_delivered
+}

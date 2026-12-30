@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Phase 1 Building Roster & Ratio Balancer</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+    color: var(--foreground, #e5e7eb);
+    line-height: 1.4;
+  }
+  .wrap {
+    width: 100%;
+    max-width: 728px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .panel {
+    background: var(--card, #181c22);
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    border-radius: var(--radius, 10px);
+    padding: 12px;
+  }
+  .sec-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 9px;
+    gap: 8px;
+  }
+  .sec-title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--muted-foreground, #9ca3af);
+  }
+  .sec-hint {
+    font-size: 11px;
+    color: var(--muted-foreground, #9ca3af);
+  }
+
+  /* Clean 2-column building roster grid */
+  .roster {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+  @media (max-width: 560px) {
+    .roster { grid-template-columns: 1fr; }
+  }
+  .bcard {
+    background: #12161b;
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 7px;
+    padding: 8px 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .binfo {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .bname {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #f8fafc;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tag {
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 1.5px 5px;
+    border-radius: 3px;
+  }
+  .t-prod { background: rgba(245,158,11,0.18); color: #fbbf24; }
+  .t-pwr  { background: rgba(56,189,248,0.18); color: #7dd3fc; }
+  .t-def  { background: rgba(248,113,113,0.18); color: #fca5a5; }
+  .t-salv { background: rgba(167,139,250,0.2); color: #c4b5fd; }
+  .bio {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10.5px;
+    color: #cbd5e1;
+  }
+  .bpwr {
+    font-size: 10.5px;
+    color: #94a3b8;
+  }
+  .stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .sbtn {
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    border: 1px solid rgba(255,255,255,0.16);
+    background: #1e293b;
+    color: #f8fafc;
+    font-weight: 700;
+    font-size: 13px;
+    cursor: pointer;
+    line-height: 1;
+  }
+  .sbtn:hover { border-color: #f59e0b; color: #fbbf24; }
+  .cnt {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 12.5px;
+    font-weight: 700;
+    min-width: 18px;
+    text-align: center;
+    color: #fbbf24;
+  }
+
+  /* Live Ratio & Power Sandbox Summary */
+  .meters {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  @media (max-width: 560px) {
+    .meters { grid-template-columns: 1fr; }
+  }
+  .mbox {
+    background: #12161b;
+    border: 1px solid rgba(255,255,255,0.09);
+    border-radius: 7px;
+    padding: 9px 10px;
+  }
+  .mlbl {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #94a3b8;
+  }
+  .mval {
+    margin-top: 3px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .msub {
+    margin-top: 3px;
+    font-size: 10.5px;
+    color: #94a3b8;
+  }
+  .ok { color: #6ee7b7; }
+  .warn { color: #fbbf24; }
+  .bad { color: #f87171; }
+  .cyan { color: #7dd3fc; }
+
+  .foot-strip {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255,255,255,0.08);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 11px;
+    color: #94a3b8;
+  }
+  .foot-strip strong { color: #e2e8f0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- Interactive Live Math Readout -->
+  <div class="panel">
+    <div class="sec-head">
+      <span class="sec-title">Live Phase 1 Ratio &amp; Wave Surge Check</span>
+      <span class="sec-hint">Click + / − below to test how cleanly the numbers align</span>
+    </div>
+    <div class="meters">
+      <div class="mbox">
+        <div class="mlbl">Iron → Ammo Flow</div>
+        <div class="mval" id="m-ammo">60 → 60 / min</div>
+        <div class="msub" id="m-ammo-sub">100% belt sync (4× AutoGun)</div>
+      </div>
+      <div class="mbox">
+        <div class="mlbl">Steady Power (Build)</div>
+        <div class="mval" id="m-steady">46 / 80 MW</div>
+        <div class="msub" id="m-steady-sub">+34 MW headroom · Coal OK</div>
+      </div>
+      <div class="mbox">
+        <div class="mlbl">Wave Spike (Arc Firing)</div>
+        <div class="mval" id="m-wave">104 / 80 MW</div>
+        <div class="msub" id="m-wave-sub">1× Cap Bank covers 24 MW surge</div>
+      </div>
+    </div>
+    <div class="foot-strip">
+      <span><strong>Included free/passive:</strong> T1 Roller-Trough (60/m, auto-bridges) · Splitter/Merger · Bastion Wall · Central Core (+20 MW &amp; built-in Lab)</span>
+    </div>
+  </div>
+
+  <!-- Building Roster with Interactive Counters -->
+  <div class="panel">
+    <div class="sec-head">
+      <span class="sec-title">Phase 1 Active Buildings (10 Core Machines)</span>
+      <span class="sec-hint">Starter preset: 1 ammo wing + 2 Arc Pylons + Salvage Lab</span>
+    </div>
+    <div class="roster" id="roster"></div>
+  </div>
+</div>
+
+<script>
+const defs = [
+  { id: 'ironMiner', name: 'Iron Miner',         tag: 'Extract', cls: 't-prod', io: 'Vein → 60/m Iron Ore',          pwr: '8 MW steady',          n: 1 },
+  { id: 'smelter',   name: 'Blast Smelter',      tag: 'Refine',  cls: 't-prod', io: '30/m Ore → 30/m Plate',         pwr: '6 MW steady',          n: 2 },
+  { id: 'press',     name: 'Ordnance Press',     tag: 'Ammo',    cls: 't-prod', io: '60/m Plate → 60/m Shells',      pwr: '12 MW steady',         n: 1 },
+  { id: 'techLab',   name: 'Tech Assembler',     tag: 'Tech',    cls: 't-salv', io: '30/m Plate + 15/m Salvage → Tech', pwr: '10 MW steady',      n: 0 },
+  { id: 'coalMiner', name: 'Coal Miner',         tag: 'Fuel',    cls: 't-pwr',  io: 'Vein → 60/m Coal',              pwr: '8 MW steady',          n: 1 },
+  { id: 'boiler',    name: 'Coal Boiler',        tag: 'Power',   cls: 't-pwr',  io: '30/m Coal → +60 MW',            pwr: 'Steady grid supply',   n: 1 },
+  { id: 'cap',       name: 'Capacitor Bank',     tag: 'Buffer',  cls: 't-pwr',  io: '600 MJ · up to +40 MW',         pwr: 'Buffers ~20–30s surge',n: 1 },
+  { id: 'autogun',   name: 'Twin Autocannon',    tag: 'Ammo TD', cls: 't-def',  io: '15/m Shells → High DPS',        pwr: '0 MW (brownout-proof)',n: 4 },
+  { id: 'arc',       name: 'Arc Discharge Pylon',tag: 'Power TD',cls: 't-def',  io: 'Zero Belts · Slow + Chain',     pwr: '2 MW idle / 30 MW fire',n: 2 },
+  { id: 'drone',     name: 'Scavenger Drone Bay',tag: 'Salvage', cls: 't-salv', io: '2 Drones → Return Salvage',     pwr: '6 MW steady',          n: 1 },
+];
+
+const counts = {};
+defs.forEach(d => counts[d.id] = d.n);
+
+function renderRoster() {
+  const el = document.getElementById('roster');
+  el.innerHTML = defs.map(d => `
+    <div class="bcard">
+      <div class="binfo">
+        <div class="bname">${d.name} <span class="tag ${d.cls}">${d.tag}</span></div>
+        <div class="bio">${d.io}</div>
+        <div class="bpwr">${d.pwr}</div>
+      </div>
+      <div class="stepper">
+        <button class="sbtn" onclick="adj('${d.id}', -1)">−</button>
+        <span class="cnt" id="cnt-${d.id}">${counts[d.id]}</span>
+        <button class="sbtn" onclick="adj('${d.id}', 1)">+</button>
+      </div>
+    </div>
+  `).join('');
+  updateMath();
+}
+
+function adj(id, delta) {
+  counts[id] = Math.max(0, Math.min(12, counts[id] + delta));
+  document.getElementById('cnt-' + id).textContent = counts[id];
+  updateMath();
+}
+
+function updateMath() {
+  const ore = counts.ironMiner * 60;
+  const plates = Math.min(ore, counts.smelter * 30);
+  const techPlateNeed = counts.techLab * 30;
+  const platesForAmmo = Math.max(0, plates - techPlateNeed);
+  const shells = Math.min(platesForAmmo, counts.press * 60);
+  const gunNeed = counts.autogun * 15;
+
+  const coalProd = counts.coalMiner * 60;
+  const activeBoilers = Math.min(counts.boiler, Math.floor(coalProd / 30));
+  const supply = 20 + activeBoilers * 60; // +20 MW Core backup
+
+  const steadyDraw =
+    counts.ironMiner * 8 +
+    counts.smelter * 6 +
+    counts.press * 12 +
+    counts.techLab * 10 +
+    counts.coalMiner * 8 +
+    counts.arc * 2 +
+    counts.drone * 6;
+
+  const waveDraw = steadyDraw + counts.arc * 28; // +28 MW delta per Arc firing (total 30 MW)
+  const capMax = counts.cap * 40;
+
+  // Ammo meter
+  const mAmmo = document.getElementById('m-ammo');
+  const mAmmoSub = document.getElementById('m-ammo-sub');
+  mAmmo.textContent = `${shells} prod / ${gunNeed} need`;
+  if (gunNeed === 0) {
+    mAmmo.className = 'mval warn';
+    mAmmoSub.textContent = 'No kinetic guns placed';
+  } else if (shells === gunNeed) {
+    mAmmo.className = 'mval ok';
+    mAmmoSub.textContent = `100% synced · ${ore} ore → ${plates} plate → ${shells} shell`;
+  } else if (shells > gunNeed) {
+    mAmmo.className = 'mval ok';
+    mAmmoSub.textContent = `+${shells - gunNeed}/m surplus (for Tech Packs!)`;
+  } else {
+    mAmmo.className = 'mval bad';
+    mAmmoSub.textContent = `Short -${gunNeed - shells}/m! Add Smelters/Press`;
+  }
+
+  // Steady power meter
+  const mSt = document.getElementById('m-steady');
+  const mStSub = document.getElementById('m-steady-sub');
+  mSt.textContent = `${steadyDraw} / ${supply} MW`;
+  const coalShort = counts.boiler * 30 > coalProd;
+  if (steadyDraw > supply) {
+    mSt.className = 'mval bad';
+    mStSub.textContent = coalShort ? 'BROWNOUT · Boilers starved of Coal!' : 'BROWNOUT · Add Coal Boiler!';
+  } else {
+    mSt.className = 'mval ok';
+    mStSub.textContent = coalShort
+      ? `+${supply - steadyDraw} MW (1+ Boiler lacks Coal)`
+      : `+${supply - steadyDraw} MW headroom (charges Caps)`;
+  }
+
+  // Wave surge meter
+  const mWv = document.getElementById('m-wave');
+  const mWvSub = document.getElementById('m-wave-sub');
+  mWv.textContent = `${waveDraw} / ${supply} MW`;
+  const deficit = waveDraw - supply;
+  if (deficit <= 0) {
+    mWv.className = 'mval ok';
+    mWvSub.textContent = 'Zero capacitor drain during waves';
+  } else if (deficit <= capMax) {
+    mWv.className = 'mval cyan';
+    const sec = Math.round((counts.cap * 600) / deficit);
+    mWvSub.textContent = `Caps cover -${deficit} MW surge (~${sec}s buffer)`;
+  } else {
+    mWv.className = 'mval bad';
+    mWvSub.textContent = `BROWNOUT RISK! Need +${deficit - capMax} MW Caps/Power`;
+  }
+}
+
+renderRoster();
+</script>
+</body>
+</html>

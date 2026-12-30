@@ -1,0 +1,23 @@
+# Compiled binaries & Blood build cache
+/factorytower
+/.blood/
+*.o
+*.a
+*.so
+target/
+build/
+
+# Regenerable raw QA frame dumps (keep stitched sheet_*.png & gameplay_clip.mp4!)
+design/qa/clip/
+design/qa/0*.png
+design/qa/belt_*.png
+design/qa/ux_*.png
+
+# Python / OS / editor temporary files
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+*.swp
+*.swo
+*~

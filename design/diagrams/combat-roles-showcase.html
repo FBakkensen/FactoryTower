@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Turret Roles & Enemy Archetypes</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+    color: var(--foreground, #e5e7eb);
+    line-height: 1.4;
+  }
+  .wrap {
+    width: 100%;
+    max-width: 728px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 560px) {
+    .grid { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--card, #181c22);
+    border: 1px solid var(--border, rgba(255,255,255,0.12));
+    border-radius: var(--radius, 10px);
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+  .title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #f9fafb;
+  }
+  .pill {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 2px 6px;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+  .p-amber { background: rgba(245,158,11,0.18); color: #fbbf24; }
+  .p-cyan  { background: rgba(56,189,248,0.18); color: #7dd3fc; }
+  .p-orange{ background: rgba(251,146,60,0.20); color: #fdba74; }
+  .p-violet{ background: rgba(167,139,250,0.20); color: #c4b5fd; }
+  canvas.sim {
+    width: 100%;
+    height: 136px;
+    display: block;
+    border-radius: 6px;
+    background: #1f2529;
+  }
+  .meta {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 11.5px;
+    color: var(--muted-foreground, #9ca3af);
+  }
+  .meta strong { color: var(--foreground, #f3f4f6); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="grid">
+    <div class="card">
+      <div class="head">
+        <span class="title">1 · Twin Autocannon</span>
+        <span class="pill p-amber">High Belt Volume</span>
+      </div>
+      <canvas class="sim" id="sim-auto" width="340" height="136"></canvas>
+      <div class="meta">
+        <div><strong>Counters:</strong> Fast Swarm Skitter-Drones</div>
+        <div><strong>Factory Pull:</strong> Eats high-volume cheap iron shells — tests raw belt saturation.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="head">
+        <span class="title">2 · Arc Discharge Pylon</span>
+        <span class="pill p-cyan">Crystal / Power Spike</span>
+      </div>
+      <canvas class="sim" id="sim-arc" width="340" height="136"></canvas>
+      <div class="meta">
+        <div><strong>Counters:</strong> Shielded Strider-Mechs &amp; Packs</div>
+        <div><strong>Factory Pull:</strong> Low item rate + Arc Cells / big power surge during live waves.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="head">
+        <span class="title">3 · Siege Mortar</span>
+        <span class="pill p-orange">Explosive Ordnance</span>
+      </div>
+      <canvas class="sim" id="sim-mortar" width="340" height="136"></canvas>
+      <div class="meta">
+        <div><strong>Counters:</strong> Armored Tracked Crawlers (AoE)</div>
+        <div><strong>Factory Pull:</strong> Multi-step HE shells (casing + explosive); fires right over cliffs &amp; walls.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="head">
+        <span class="title">4 · Heavy Rail Lance</span>
+        <span class="pill p-violet">Deep Chain · Phase 2–3</span>
+      </div>
+      <canvas class="sim" id="sim-rail" width="340" height="136"></canvas>
+      <div class="meta">
+        <div><strong>Counters:</strong> Towering Wall-Breaker Bosses</div>
+        <div><strong>Factory Pull:</strong> Precision late-game rounds (alloy + wire + core); pierces straight through lines.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let t = 1.2;
+let last = null;
+
+function drawGround(ctx, w, h) {
+  const g = ctx.createLinearGradient(0, 0, w, h);
+  g.addColorStop(0, '#2e3438');
+  g.addColorStop(0.5, '#3b3730');
+  g.addColorStop(1, '#312c27');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+
+  // Grid
+  ctx.strokeStyle = 'rgba(255,255,255,0.035)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x < w; x += 20) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+  for (let y = 0; y < h; y += 20) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+
+  // Supply belt feeding into bastion wall from left
+  ctx.fillStyle = '#22282f';
+  ctx.fillRect(0, 58, 56, 20);
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(0, 58, 56, 20);
+
+  // Sloped Bastion Wall
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.fillRect(60, 12, 22, 114);
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(56, 8, 22, 118);
+  ctx.fillStyle = '#64748b';
+  ctx.fillRect(56, 8, 7, 118);
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect(56, 8, 22, 118);
+}
+
+function drawBeltItems(ctx, color, speed, count, t) {
+  for (let i = 0; i < count; i++) {
+    const x = ((i / count + t * speed) % 1) * 52;
+    ctx.fillStyle = color;
+    ctx.fillRect(x, 64, 7, 8);
+  }
+}
+
+// 1. Twin Autocannon vs Fast Swarm Drones
+function drawAuto(ctx, w, h, t) {
+  drawGround(ctx, w, h);
+  drawBeltItems(ctx, '#fbbf24', 0.45, 5, t);
+
+  // Turret base
+  ctx.fillStyle = '#334155'; ctx.fillRect(50, 50, 34, 36);
+  ctx.strokeStyle = '#cbd5e1'; ctx.strokeRect(50, 50, 34, 36);
+  const rec = Math.max(0, Math.sin(t * 22)) * 3;
+  ctx.fillStyle = '#d49434'; ctx.beginPath(); ctx.arc(68, 68, 11, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillRect(74 - rec, 62, 20, 4);
+  ctx.fillRect(74 - rec, 70, 20, 4);
+
+  // Rapid muzzle flash
+  if (Math.sin(t * 22) > 0.3) {
+    ctx.fillStyle = 'rgba(251,146,60,0.85)';
+    ctx.beginPath(); ctx.arc(97, 68, 7, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath(); ctx.arc(96, 68, 3.5, 0, Math.PI*2); ctx.fill();
+  }
+
+  // Fast tracer stream
+  for (let i = 0; i < 6; i++) {
+    const p = (t * 2.6 + i / 6) % 1;
+    const x = 98 + p * 165;
+    const y = 66 + Math.sin(i * 2.1) * 14 * p;
+    ctx.strokeStyle = '#fde047'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 12, y); ctx.stroke();
+  }
+
+  // Swarm Skitter-Drones
+  const swarm = [
+    {bx: 215, by: 46, sp: 18}, {bx: 255, by: 68, sp: 22}, {bx: 235, by: 92, sp: 16},
+    {bx: 285, by: 52, sp: 20}, {bx: 295, by: 84, sp: 19}, {bx: 195, by: 70, sp: 21}
+  ];
+  for (let i = 0; i < swarm.length; i++) {
+    const s = swarm[i];
+    const x = 150 + ((s.bx - 150 - t * s.sp) % 175 + 175) % 175;
+    const y = s.by + Math.sin(t * 6 + i) * 3;
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(x + 2, y + 6, 8, 4, 0, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#1f2937'; ctx.strokeStyle = '#9ca3af'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(x, y, 6.5, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+    // Crimson optic
+    ctx.fillStyle = '#ef4444'; ctx.fillRect(x - 5, y - 2, 3, 4);
+  }
+  // Hit sparks near front drone
+  const spk = (t * 4) % 1;
+  ctx.fillStyle = `rgba(251,146,60,${1 - spk})`;
+  ctx.beginPath(); ctx.arc(195, 68, 4 + spk * 9, 0, Math.PI*2); ctx.fill();
+}
+
+// 2. Arc Discharge Pylon vs Shielded Strider-Mechs
+function drawArc(ctx, w, h, t) {
+  drawGround(ctx, w, h);
+  drawBeltItems(ctx, '#38bdf8', 0.18, 3, t);
+
+  // Pylon tower
+  ctx.fillStyle = '#273444'; ctx.fillRect(50, 50, 34, 36);
+  ctx.strokeStyle = '#7dd3fc'; ctx.strokeRect(50, 50, 34, 36);
+  ctx.fillStyle = '#b45309'; ctx.beginPath(); ctx.arc(67, 68, 12, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.arc(67, 68, 6 + Math.sin(t * 8) * 1.2, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#e0f2fe'; ctx.beginPath(); ctx.arc(67, 68, 3, 0, Math.PI*2); ctx.fill();
+
+  // 3 Shielded Striders
+  const targets = [
+    {x: 185 - (t * 8 % 22), y: 58},
+    {x: 242 - (t * 8 % 22), y: 84},
+    {x: 292 - (t * 8 % 22), y: 52}
+  ];
+
+  // Chain lightning bolt!
+  const pts = [{x: 73, y: 68}, ...targets];
+  ctx.save();
+  ctx.strokeStyle = 'rgba(56,189,248,0.45)'; ctx.lineWidth = 6;
+  drawJagged(ctx, pts, t);
+  ctx.strokeStyle = '#e0f2fe'; ctx.lineWidth = 2;
+  drawJagged(ctx, pts, t);
+  ctx.restore();
+
+  for (const tg of targets) {
+    // Energy shield ring
+    ctx.strokeStyle = 'rgba(56,189,248,0.75)'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(tg.x, tg.y, 14, 0, Math.PI*2); ctx.stroke();
+    // Strider body
+    ctx.fillStyle = '#334155'; ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1.2;
+    ctx.fillRect(tg.x - 9, tg.y - 7, 18, 14); ctx.strokeRect(tg.x - 9, tg.y - 7, 18, 14);
+    ctx.fillStyle = '#ef4444'; ctx.fillRect(tg.x - 8, tg.y - 2, 4, 4);
+  }
+}
+
+function drawJagged(ctx, pts, t) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i-1], b = pts[i];
+    const segs = 5;
+    for (let s = 1; s <= segs; s++) {
+      const f = s / segs;
+      const j = s < segs ? Math.sin(t * 28 + i * 7 + s * 5) * 6 : 0;
+      ctx.lineTo(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f + j);
+    }
+  }
+  ctx.stroke();
+}
+
+// 3. Siege Mortar vs Armored Tracked Crawlers
+function drawMortar(ctx, w, h, t) {
+  drawGround(ctx, w, h);
+  drawBeltItems(ctx, '#fb923c', 0.22, 3, t);
+
+  // Heavy Mortar platform
+  ctx.fillStyle = '#334155'; ctx.fillRect(48, 48, 38, 40);
+  ctx.strokeStyle = '#fdba74'; ctx.strokeRect(48, 48, 38, 40);
+  ctx.fillStyle = '#4b5563'; ctx.beginPath(); ctx.arc(67, 68, 14, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#1f2937'; ctx.beginPath(); ctx.arc(71, 68, 8, 0, Math.PI*2); ctx.fill();
+  ctx.strokeStyle = '#fb923c'; ctx.lineWidth = 2; ctx.stroke();
+
+  // Armored Tracked Tanks
+  const tanks = [{x: 220, y: 54}, {x: 245, y: 82}, {x: 284, y: 66}];
+  for (const tk of tanks) {
+    const tx = tk.x - (t * 6 % 24);
+    ctx.fillStyle = '#111827'; ctx.fillRect(tx - 14, tk.y - 11, 28, 22);
+    ctx.fillStyle = '#475569'; ctx.fillRect(tx - 11, tk.y - 8, 22, 16);
+    ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1.2; ctx.strokeRect(tx - 11, tk.y - 8, 22, 16);
+    ctx.fillStyle = '#ef4444'; ctx.fillRect(tx - 10, tk.y - 2, 4, 4);
+  }
+
+  // Arcing mortar shell + impact explosion
+  const cyc = (t * 0.65) % 1;
+  const hitX = 232, hitY = 68;
+  if (cyc < 0.72) {
+    const p = cyc / 0.72;
+    const sx = 72 + (hitX - 72) * p;
+    const sy = 68 - Math.sin(p * Math.PI) * 44;
+    // Dotted arc preview trail
+    ctx.strokeStyle = 'rgba(253, 186, 116, 0.35)';
+    ctx.setLineDash([4, 4]); ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(72, 68);
+    ctx.quadraticCurveTo(152, -20, hitX, hitY);
+    ctx.stroke(); ctx.setLineDash([]);
+    // Shell + smoke
+    ctx.fillStyle = '#fb923c';
+    ctx.beginPath(); ctx.arc(sx, sy, 4.5, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath(); ctx.arc(sx, sy, 2, 0, Math.PI*2); ctx.fill();
+  } else {
+    const ep = (cyc - 0.72) / 0.28;
+    ctx.strokeStyle = `rgba(251, 146, 60, ${1 - ep})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(hitX, hitY, 10 + ep * 32, 0, Math.PI*2); ctx.stroke();
+    ctx.fillStyle = `rgba(254, 215, 170, ${(1 - ep) * 0.65})`;
+    ctx.beginPath(); ctx.arc(hitX, hitY, 8 + ep * 18, 0, Math.PI*2); ctx.fill();
+  }
+}
+
+// 4. Heavy Rail Lance vs Towering Wall-Breaker Boss
+function drawRail(ctx, w, h, t) {
+  drawGround(ctx, w, h);
+  drawBeltItems(ctx, '#c4b5fd', 0.14, 2, t);
+
+  // Long Rail Lance platform
+  ctx.fillStyle = '#2d2640'; ctx.fillRect(46, 46, 42, 44);
+  ctx.strokeStyle = '#c4b5fd'; ctx.strokeRect(46, 46, 42, 44);
+  ctx.fillStyle = '#475569'; ctx.fillRect(58, 56, 44, 24);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fillRect(74, 59, 34, 5);
+  ctx.fillRect(74, 72, 34, 5);
+  // Glowing rail core
+  const cyc = (t * 0.55) % 1;
+  const charge = cyc < 0.65 ? cyc / 0.65 : 1;
+  ctx.fillStyle = `rgba(196, 181, 253, ${0.35 + charge * 0.65})`;
+  ctx.fillRect(72, 65, 34, 6);
+
+  // Boss Walker + escorts in a line
+  const bx = 250 - (t * 5 % 24);
+  // Boss shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.beginPath(); ctx.ellipse(bx + 4, 74, 24, 18, 0, 0, Math.PI*2); ctx.fill();
+  // Boss armored hull
+  ctx.fillStyle = '#1f2937'; ctx.strokeStyle = '#f87171'; ctx.lineWidth = 1.8;
+  ctx.fillRect(bx - 22, 46, 44, 44); ctx.strokeRect(bx - 22, 46, 44, 44);
+  ctx.fillStyle = '#374151'; ctx.fillRect(bx - 15, 53, 30, 30);
+  // Boss glowing core
+  ctx.fillStyle = '#ef4444'; ctx.beginPath(); ctx.arc(bx, 68, 7, 0, Math.PI*2); ctx.fill();
+  // Escort in front
+  ctx.fillStyle = '#334155'; ctx.fillRect(bx - 52, 60, 16, 16);
+  ctx.strokeStyle = '#94a3b8'; ctx.strokeRect(bx - 52, 60, 16, 16);
+
+  // Piercing supersonic beam!
+  if (cyc >= 0.65) {
+    const fade = 1 - (cyc - 0.65) / 0.35;
+    ctx.fillStyle = `rgba(167, 139, 250, ${fade * 0.45})`;
+    ctx.fillRect(108, 59, 232, 18);
+    ctx.fillStyle = `rgba(245, 243, 255, ${fade})`;
+    ctx.fillRect(108, 65, 232, 6);
+    // Impact ring through boss
+    ctx.strokeStyle = `rgba(196, 181, 253, ${fade})`;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(bx, 68, 12 + (1 - fade) * 24, 0, Math.PI*2); ctx.stroke();
+  }
+}
+
+function renderOne(id, fn, time) {
+  const c = document.getElementById(id);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = 340, h = 136;
+  if (c.width !== w * dpr || c.height !== h * dpr) {
+    c.width = w * dpr; c.height = h * dpr;
+  }
+  const ctx = c.getContext('2d');
+  ctx.save(); ctx.scale(dpr, dpr);
+  fn(ctx, w, h, time);
+  ctx.restore();
+}
+
+function drawAll(time) {
+  renderOne('sim-auto', drawAuto, time);
+  renderOne('sim-arc', drawArc, time);
+  renderOne('sim-mortar', drawMortar, time);
+  renderOne('sim-rail', drawRail, time);
+}
+
+function loop(ts) {
+  if (last !== null) t += Math.min((ts - last) / 1000, 0.05);
+  last = ts;
+  drawAll(t);
+  requestAnimationFrame(loop);
+}
+
+drawAll(t);
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
