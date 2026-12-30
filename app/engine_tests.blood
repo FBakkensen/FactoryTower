@@ -115,7 +115,7 @@ priv fn check_belt_pick(
     mut w: sim.World, mut ui: UiState, tx: f32, ty: f32, x: u64, y: u64, buildable: bool,
 ) needs { GpuHost } {
     let dt: f32 = 1.0 / 60.0
-    let wp = tile_to_world(tx, ty)
+    let wp = surface_to_world(w, tx, ty)
     let p = world_to_screen(wp.x, wp.y, ui.cam, 1280.0, 720.0)
     assert(p.x > 0.0 && p.x < 1280.0 && p.y > 0.0 && p.y < 720.0)
     step_ui_interaction(mut w, mut ui, qa_mouse_input(p.x, p.y, 0, 0, 0), dt)
@@ -128,6 +128,39 @@ priv fn check_belt_pick(
     step_ui_interaction(mut w, mut ui, FtInput { mouse_x: p.x, mouse_y: p.y, mouse_right_pressed: 1 }, dt)
     assert(ui.hover_active && ui.hover_gx == x && ui.hover_gy == y)
     assert(w.cell(x, y).build is .Empty)
+}
+
+test "raised surface keeps the outer footprint fixed and picks both slopes and corner creases" {
+    let w = sim.World.new_zone1_demo()
+    let rear = surface_to_world(w, 12.0, 3.0)
+    let front = surface_to_world(w, 16.0, 5.0)
+    assert(rear.y - surface_to_world(w, 11.0, 2.0).y == 26.0)
+    assert(surface_to_world(w, 17.0, 6.0).y - front.y == 94.0)
+    assert(sim.stamp_plateau(mut w, 20u64, 15u64, 2u64, 3u64, 2u64))
+    for stamp in w.plateaus {
+        let b = stamp.border
+        let center = tile_to_world(stamp.x.to_f32(), stamp.y.to_f32())
+        let cam = Camera25D { x: center.x, y: center.y, zoom: 1.37 }
+        for gy in (stamp.y - b - 1u64)..(stamp.y + stamp.height + b + 1u64) {
+            for gx in (stamp.x - b - 1u64)..(stamp.x + stamp.width + b + 1u64) {
+                for dx in [0.01f32, 0.5, 0.99] {
+                    for dy in [0.01f32, 0.5, 0.99] {
+                        let x = gx.to_f32() + dx
+                        let y = gy.to_f32() + dy
+                        let flat = tile_to_world(x, y)
+                        let rx = std.f32.max(stamp.x.to_f32() - x, x - (stamp.x + stamp.width).to_f32())
+                        let ry = std.f32.max(stamp.y.to_f32() - y, y - (stamp.y + stamp.height).to_f32())
+                        let r = clamp_f32(std.f32.max(rx, ry), 0.0, b.to_f32())
+                        let p = surface_to_world(w, x, y)
+                        assert(p.x == flat.x && abs_f32(flat.y - p.y - 34.0 * (1.0 - r / b.to_f32())) < 0.001)
+                        let s = world_to_screen(p.x, p.y, cam, 1280.0, 720.0)
+                        let hit = screen_to_surface(w, s.x, s.y, cam, 1280.0, 720.0)
+                        assert(hit.x == gx.to_i64() && hit.y == gy.to_i64())
+                    }
+                }
+            }
+        }
+    }
 }
 
 test "quarry hover, place and remove agree across the top, ring and foot at every zoom" {
@@ -165,11 +198,11 @@ test "ground and top drags stop at the cliff, keep the last turn and resume on t
         for y in [4u64, 6u64] {
             let w = sim.World.new_zone1_demo()
             let ui = UiState.new_default()
-            let start = qa_tile_center(13u64, y, ui.cam, 1280.0, 720.0)
-            let edge = qa_tile_center(14u64, y, ui.cam, 1280.0, 720.0)
-            let rock = qa_tile_center(14u64, 5u64, ui.cam, 1280.0, 720.0)
-            let other = qa_tile_center(14u64, 10u64 - y, ui.cam, 1280.0, 720.0)
-            let next = qa_tile_center(15u64, y, ui.cam, 1280.0, 720.0)
+            let start = surface_screen_center(w, 13u64, y, ui.cam, 1280.0, 720.0)
+            let edge = surface_screen_center(w, 14u64, y, ui.cam, 1280.0, 720.0)
+            let rock = surface_screen_center(w, 14u64, 5u64, ui.cam, 1280.0, 720.0)
+            let other = surface_screen_center(w, 14u64, 10u64 - y, ui.cam, 1280.0, 720.0)
+            let next = surface_screen_center(w, 15u64, y, ui.cam, 1280.0, 720.0)
             step_ui_interaction(mut w, mut ui, qa_mouse_input(start.x, start.y, 1, 1, 0), dt)
             step_ui_interaction(mut w, mut ui, qa_mouse_input(edge.x, edge.y, 1, 0, 0), dt)
             step_ui_interaction(mut w, mut ui, qa_mouse_input(rock.x, rock.y, 1, 0, 0), dt)
@@ -201,10 +234,13 @@ test "cargo crosses the plateau at normal belt height and stops before the cliff
     set_belt_progress(mut w, 13u64, 4u64, sim.TILE_UNITS / 2u64)
     let ore = belt_item_world_pos(w, 13u64, 4u64)
     let center = tile_to_world(13.5, 4.5)
-    assert(abs_f32(ore.x - center.x) < 0.1 && abs_f32(ore.y - (center.y - 10.0)) < 0.1)
+    assert(abs_f32(ore.x - center.x) < 0.1 && abs_f32(ore.y - (center.y - 34.0 - 10.0)) < 0.1)
     for _ in 0..(2u64 * sim.TILE_UNITS / sim.T1_BELT_SPEED) { w.step_tick() }
     assert(w.cell(14u64, 4u64).item is .IronOre && w.cell(14u64, 4u64).progress == sim.TILE_UNITS)
     assert(w.cell(14u64, 6u64).item is .None)
+    let stopped = belt_item_world_pos(w, 14u64, 4u64)
+    let edge = tile_to_world(14.5, 5.0)
+    assert(abs_f32(stopped.x - edge.x) < 0.1 && abs_f32(stopped.y - (edge.y - 34.0 - 10.0)) < 0.1)
 }
 
 test "cursor-centered zoom preserves exact world point under mouse cursor" {

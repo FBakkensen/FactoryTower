@@ -78,7 +78,7 @@ int32_t  ft_poll_input(FtInput *out);
 void     ft_begin_frame(float cam_x, float cam_y, float cam_zoom, float time_sec);
 
 /* Rear vertex of the playable tile rectangle, with a blocked rim on every side. */
-void     ft_draw_cliff_terrain(float origin_x, float origin_y, int32_t cols, int32_t rows, int32_t border);
+void     ft_draw_cliff_terrain(float origin_x, float origin_y, int32_t cols, int32_t rows, int32_t border, float lift);
 
 /* World-space sprite quad centered at (wx, wy), size (w, h), optional rotation & horizontal flip */
 void     ft_draw_world_quad(

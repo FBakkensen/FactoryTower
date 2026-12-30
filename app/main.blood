@@ -350,14 +350,19 @@ priv fn check_cliff_rim(mut pixels: Vec<u8>, mut bare: Vec<u8>) -> bool needs { 
     }
 
     // Sample every rim tile, including the side tips, and nearby floor.
-    // Stay 0.2 tiles either side of the outline so the feather is clear of each 9x9 patch.
+    // Probe 0.2 tiles inside and outside the fixed outline, accounting for the compressed back slope.
     let ok = true
     for y in [13.8f32, 14.2, 15.5, 16.5, 17.5, 18.8, 19.2] {
         for x in [18.8f32, 19.2, 20.5, 21.5, 22.8, 23.2] {
             if x >= 20.0 && x < 22.0 && y >= 15.0 && y < 18.0 { continue }
             let rim = x >= 19.0 && x < 23.0 && y >= 14.0 && y < 19.0
-            let p = tile_to_world(x, y)
+            let p = surface_to_world(w, x, y)
             let s = world_to_screen(p.x, p.y, ui.cam, INIT_W.to_f32(), INIT_H.to_f32())
+            step_ui_interaction(mut w, mut ui, make_qa_input(s.x, s.y, 0, 0, 0), 1.0 / 60.0)
+            if !qa_hover_matches(ui, x.to_u64(), y.to_u64()) || w.can_place(x.to_u64(), y.to_u64(), .RollerTrough) == rim {
+                qa_log("cliff_rim ($x,$y): expected_rim=$rim hover=(${ui.hover_gx},${ui.hover_gy}) placement mismatch")
+                ok = false
+            }
             let changed = 0u64
             for dy in 0u64..9u64 {
                 for dx in 0u64..9u64 {
@@ -613,14 +618,14 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
 
     if !check_cliff_rim(mut pixels, mut ref_pixels) { all_ok = false }
 
-    // Use the ordinary tile grid before and after cursor-centered zoom.
+    // Target the raised surface before and after cursor-centered zoom.
     let edge_world = sim.World.new_zone1_demo()
     let edge_ui = UiState.new_default()
     let ledge = tile_to_world(14.0, 4.0)
     edge_ui.cam = Camera25D { x: ledge.x, y: ledge.y, zoom: 1.40 }
     step_ui_interaction(mut edge_world, mut edge_ui, make_qa_input(s0.x, s0.y, 1, 1, 0), dt)
     step_ui_interaction(mut edge_world, mut edge_ui, make_qa_input(s0.x, s0.y, 0, 0, 1), dt)
-    let top = tile_screen_center(14u64, 4u64, edge_ui.cam, vw, vh)
+    let top = surface_screen_center(edge_world, 14u64, 4u64, edge_ui.cam, vw, vh)
     let zoom = make_qa_input(top.x, top.y, 0, 0, 0)
     step_ui_interaction(mut edge_world, mut edge_ui, zoom, dt)
     let before_zoom = qa_hover_matches(edge_ui, 14u64, 4u64)
@@ -637,7 +642,7 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
     for y in 2u64..6u64 {
         for x in 11u64..17u64 {
             if x > 11u64 && x < 16u64 && y > 2u64 && y < 5u64 { continue }
-            let p = tile_screen_center(x, y, edge_ui.cam, vw, vh)
+            let p = surface_screen_center(edge_world, x, y, edge_ui.cam, vw, vh)
             step_ui_interaction(mut edge_world, mut edge_ui, make_qa_input(p.x, p.y, 1, 1, 0), dt)
             step_ui_interaction(mut edge_world, mut edge_ui, make_qa_input(p.x, p.y, 0, 0, 1), dt)
             let c = edge_world.cell(x, y)
@@ -652,12 +657,12 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
     }
 
     // Drag along the base, try to cross the face, then resume on the ground.
-    let face = tile_screen_center(14u64, 5u64, edge_ui.cam, vw, vh)
-    let ground = tile_screen_center(14u64, 6u64, edge_ui.cam, vw, vh)
+    let face = surface_screen_center(edge_world, 14u64, 5u64, edge_ui.cam, vw, vh)
+    let ground = surface_screen_center(edge_world, 14u64, 6u64, edge_ui.cam, vw, vh)
     let base_ok = true
     let tip = ground
     for x in 12u64..16u64 {
-        tip = tile_screen_center(x, 6u64, edge_ui.cam, vw, vh)
+        tip = surface_screen_center(edge_world, x, 6u64, edge_ui.cam, vw, vh)
         step_ui_interaction(mut edge_world, mut edge_ui, make_qa_input(tip.x, tip.y, 1, if x == 12u64 { 1 } else { 0 }, 0), dt)
         if !qa_hover_matches(edge_ui, x, 6u64) { base_ok = false }
         if x == 14u64 {
@@ -676,7 +681,7 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
     for i in 0..route_x.len() {
         let x = route_x[i]
         let y = route_y[i]
-        let p = tile_screen_center(x, y, edge_ui.cam, vw, vh)
+        let p = surface_screen_center(edge_world, x, y, edge_ui.cam, vw, vh)
         if i == 7u64 {
             step_ui_interaction(mut edge_world, mut edge_ui, make_qa_input(tip.x, tip.y, 0, 0, 1), dt)
             let preview = make_qa_input(p.x, p.y, 0, 0, 0)

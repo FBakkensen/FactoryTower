@@ -32,6 +32,8 @@ pub const SFX_CLICK: i32 = 3
 // Exact isometric tile projection constants (slope 30/56 = 0.5357 matching sprite perspective!)
 pub const HALF_W: f32 = 56.0
 pub const HALF_H: f32 = 30.0
+// Must stay below 2 * HALF_H so even a one-tile rear slope remains pickable.
+priv const PLATEAU_LIFT: f32 = 34.0
 
 // The 2240×1260 canvas from compose_zone1_terrain spans 8/7 world units per texel.
 pub const TERRAIN_W: f32 = 2560.0
@@ -91,7 +93,7 @@ pub extern service GpuHost {
 
     fn begin_frame(cam_x: f32, cam_y: f32, cam_zoom: f32, time_sec: f32) = "ft_begin_frame"
 
-    fn draw_cliff_terrain(origin_x: f32, origin_y: f32, cols: i32, rows: i32, border: i32) = "ft_draw_cliff_terrain"
+    fn draw_cliff_terrain(origin_x: f32, origin_y: f32, cols: i32, rows: i32, border: i32, lift: f32) = "ft_draw_cliff_terrain"
 
     fn draw_world_quad(
         tex_id: i32,
@@ -178,6 +180,34 @@ pub fn tile_to_world(tx: f32, ty: f32) -> Vec2 {
     }
 }
 
+/// At fixed world X, one tile of travel along both axes spans 2 * HALF_H.
+/// The two ramps start at the unchanged outline. In projected space their
+/// runs shrink at the back and grow at the front. Taking the lower ramp
+/// also handles the side tips where the ramps meet below the top.
+priv fn surface_lift(w: sim.World, tx: f32, ty: f32, projected: bool) -> f32 {
+    let rise = if projected { PLATEAU_LIFT / (2.0 * HALF_H) } else { 0.0 }
+    for stamp in w.plateaus {
+        let border = stamp.border.to_f32()
+        let back = std.f32.max(stamp.x.to_f32() - tx, stamp.y.to_f32() - ty)
+        let front = std.f32.max(tx - (stamp.x + stamp.width).to_f32(), ty - (stamp.y + stamp.height).to_f32())
+        if back >= border || front >= border { continue }
+        let rear_ramp = (border - back) / (border - rise)
+        let front_ramp = (border - front) / (border + rise)
+        return PLATEAU_LIFT * std.f32.min(1.0, std.f32.min(rear_ramp, front_ramp))
+    }
+    0.0
+}
+
+pub fn surface_to_world(w: sim.World, tx: f32, ty: f32) -> Vec2 {
+    let p = tile_to_world(tx, ty)
+    Vec2 { x: p.x, y: p.y - surface_lift(w, tx, ty, false) }
+}
+
+pub fn surface_screen_center(w: sim.World, gx: u64, gy: u64, cam: Camera25D, vw: f32, vh: f32) -> Vec2 {
+    let p = surface_to_world(w, gx.to_f32() + 0.5, gy.to_f32() + 0.5)
+    world_to_screen(p.x, p.y, cam, vw, vh)
+}
+
 pub fn world_to_screen(wx: f32, wy: f32, cam: Camera25D, vw: f32, vh: f32) -> Vec2 {
     Vec2 {
         x: (wx - cam.x) * cam.zoom + vw * 0.5,
@@ -196,6 +226,10 @@ pub fn screen_to_world(sx: f32, sy: f32, cam: Camera25D, vw: f32, vh: f32) -> Ve
 /// Tile `(gx, gy)` spans `[gx, gx+1) x [gy, gy+1)` with center at `(gx+0.5, gy+0.5)`.
 pub fn screen_to_tile(sx: f32, sy: f32, cam: Camera25D, vw: f32, vh: f32) -> TilePos {
     let wp = screen_to_world(sx, sy, cam, vw, vh)
+    flat_tile(wp)
+}
+
+priv fn flat_tile(wp: Vec2) -> TilePos {
     let a = wp.x / HALF_W
     let b = wp.y / HALF_H
     let tx_f = (a + b) * 0.5
@@ -204,6 +238,15 @@ pub fn screen_to_tile(sx: f32, sy: f32, cam: Camera25D, vw: f32, vh: f32) -> Til
         x: floor_i64(tx_f),
         y: floor_i64(ty_f),
     }
+}
+
+priv fn screen_to_surface(w: sim.World, sx: f32, sy: f32, cam: Camera25D, vw: f32, vh: f32) -> TilePos {
+    if w.plateaus.is_empty() { return screen_to_tile(sx, sy, cam, vw, vh) }
+    let p = screen_to_world(sx, sy, cam, vw, vh)
+    let a = p.x / HALF_W
+    let b = p.y / HALF_H
+    let lift = surface_lift(w, (a + b) * 0.5, (b - a) * 0.5, true)
+    flat_tile(Vec2 { x: p.x, y: p.y + lift })
 }
 
 /// Zoom smoothly anchored at the exact world point under `(mx, my)`.
@@ -462,7 +505,7 @@ pub fn step_ui_interaction(
         ui.remove_origin = .None
     }
     let dragging = ui.drag_has_prev && ui.tool is .RollerTrough
-    let tp = screen_to_tile(inp.mouse_x, inp.mouse_y, ui.cam, vw, vh)
+    let tp = screen_to_surface(world, inp.mouse_x, inp.mouse_y, ui.cam, vw, vh)
     let hover_active = !over_dock && sim.in_bounds(world.width, world.height, tp.x, tp.y)
     let hover_ux = if hover_active { tp.x.to_u64() } else { 0u64 }
     let hover_uy = if hover_active { tp.y.to_u64() } else { 0u64 }
@@ -609,7 +652,7 @@ pub fn belt_item_world_pos(w: sim.World, x: u64, y: u64) -> Vec2 {
     let ox = u * u * p0x + t * t * p2x
     let oy = u * u * p0y + t * t * p2y
 
-    let ip = tile_to_world(x.to_f32() + 0.5 + ox, y.to_f32() + 0.5 + oy)
+    let ip = surface_to_world(w, x.to_f32() + 0.5 + ox, y.to_f32() + 0.5 + oy)
     let lift: f32 = if c.is_bridge { 13.0 } else { 10.0 }
     Vec2 { x: ip.x, y: ip.y - lift }
 }
@@ -834,11 +877,43 @@ priv fn draw_tile_frame(p: Vec2, r: f32, g: f32, b: f32, a: f32) needs { GpuHost
                       2.0 * HALF_W / 0.92, 2.0 * HALF_H / 0.92, 0, r, g, b, a)
 }
 
-priv fn draw_blocked_tile(p: Vec2) needs { GpuHost } {
-    draw_tile_frame(p, 1.0, 0.22, 0.16, 1.0)
-    for angle in [dir_to_iso_angle(.East), dir_to_iso_angle(.North)] {
-        GpuHost.draw_world_quad(TEX_WHITE, BLEND_ALPHA, p.x, p.y, 26.0, 3.0,
-                                0.0, 0.0, 1.0, 1.0, angle, 0, 1.0, 0.28, 0.20, 0.96)
+priv fn draw_world_line(p: Vec2, q: Vec2, thickness: f32, r: f32, g: f32, b: f32, a: f32) needs { GpuHost } {
+    let dx = q.x - p.x
+    let dy = q.y - p.y
+    GpuHost.draw_world_quad(TEX_WHITE, BLEND_ALPHA, (p.x + q.x) * 0.5, (p.y + q.y) * 0.5,
+                            std.f32.sqrt(dx * dx + dy * dy), thickness,
+                            0.0, 0.0, 1.0, 1.0, std.f32.atan2(dy, dx), 0, r, g, b, a)
+}
+
+priv fn draw_cliff_frame(w: sim.World, gx: u64, gy: u64, blocked: bool) needs { GpuHost } {
+    let x = gx.to_f32()
+    let y = gy.to_f32()
+    let p = surface_to_world(w, x + 0.5, y + 0.5)
+    let flat = p.y == tile_to_world(x + 0.5, y + 0.5).y
+    if flat {
+        draw_tile_frame(p, 1.0, 0.22, 0.16, 1.0)
+    } else {
+        // Integer tile edges never cross a ramp crease except at their endpoints.
+        let g: f32 = if blocked { 0.22 } else { 0.47 }
+        let b: f32 = if blocked { 0.16 } else { 0.31 }
+        let a: f32 = if blocked { 1.0 } else { 0.32 }
+        let width: f32 = if blocked { 2.5 } else { 1.4 }
+        for side in [0.0f32, 1.0] {
+            draw_world_line(surface_to_world(w, x, y + side), surface_to_world(w, x + 1.0, y + side), width, 1.0, g, b, a)
+            draw_world_line(surface_to_world(w, x + side, y), surface_to_world(w, x + side, y + 1.0), width, 1.0, g, b, a)
+        }
+    }
+    if blocked {
+        // Fit the symbol inside both halves of the projected vertical diagonal.
+        // Following the tile axes would collapse the X on the compressed rear.
+        let above = p.y - surface_to_world(w, x, y).y
+        let below = surface_to_world(w, x + 1.0, y + 1.0).y - p.y
+        let size = std.f32.min(26.0, 1.4 * std.f32.min(above, below))
+        let angle = if flat { dir_to_iso_angle(.East) } else { 0.785398 }
+        for rotation in [angle, -angle] {
+            GpuHost.draw_world_quad(TEX_WHITE, BLEND_ALPHA, p.x, p.y, size, 3.0,
+                                    0.0, 0.0, 1.0, 1.0, rotation, 0, 1.0, 0.28, 0.20, 0.96)
+        }
     }
 }
 
@@ -852,11 +927,11 @@ priv fn show_plateau_grid(hv: WorldHover, stamp: sim.PlateauStamp) -> bool {
 priv fn draw_plateau_grid(w: sim.World, stamp: sim.PlateauStamp) needs { GpuHost } {
     for y in (stamp.y - stamp.border)..(stamp.y + stamp.height + stamp.border) {
         for x in (stamp.x - stamp.border)..(stamp.x + stamp.width + stamp.border) {
-            let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
             let c = w.cell(x, y)
             if c.terrain is .Cliff {
-                draw_tile_frame(p, 1.0, 0.47, 0.31, 0.32)
+                draw_cliff_frame(w, x, y, false)
             } else {
+                let p = surface_to_world(w, x.to_f32() + 0.5, y.to_f32() + 0.5)
                 draw_tile_frame(p, 0.66, 0.98, 1.0, if c.build is .Empty { 0.53 } else { 0.18 })
             }
         }
@@ -867,14 +942,11 @@ priv fn draw_plateau_grid(w: sim.World, stamp: sim.PlateauStamp) needs { GpuHost
     let y = stamp.y.to_f32()
     let cols = stamp.width.to_f32()
     let rows = stamp.height.to_f32()
-    let edge = std.f32.sqrt(HALF_W * HALF_W + HALF_H * HALF_H)
     for side in [0.0f32, 1.0] {
-        let a = tile_to_world(x + cols * 0.5, y + rows * side)
-        let b = tile_to_world(x + cols * side, y + rows * 0.5)
-        GpuHost.draw_world_quad(TEX_WHITE, BLEND_ALPHA, a.x, a.y, edge * cols, 2.0,
-                                0.0, 0.0, 1.0, 1.0, dir_to_iso_angle(.East), 0, 0.66, 0.98, 1.0, 0.76)
-        GpuHost.draw_world_quad(TEX_WHITE, BLEND_ALPHA, b.x, b.y, edge * rows, 2.0,
-                                0.0, 0.0, 1.0, 1.0, dir_to_iso_angle(.South), 0, 0.66, 0.98, 1.0, 0.76)
+        draw_world_line(surface_to_world(w, x, y + rows * side), surface_to_world(w, x + cols, y + rows * side),
+                        2.0, 0.66, 0.98, 1.0, 0.76)
+        draw_world_line(surface_to_world(w, x + cols * side, y), surface_to_world(w, x + cols * side, y + rows),
+                        2.0, 0.66, 0.98, 1.0, 0.76)
     }
 }
 
@@ -895,7 +967,7 @@ priv fn draw_surface_grid(w: sim.World, hv: WorldHover) needs { GpuHost } {
                     if dist > 0 && dist <= 2 {
                         let c = w.cell(gx.to_u64(), gy.to_u64())
                         if sim.same_transport_level(c, hc) {
-                            let p = tile_to_world(gx.to_f32() + 0.5, gy.to_f32() + 0.5)
+                            let p = surface_to_world(w, gx.to_f32() + 0.5, gy.to_f32() + 0.5)
                             let ga: f32 = if dist == 1 { 0.18 } else { 0.08 }
                             draw_tile_frame(p, 0.85, 0.90, 0.95, ga)
                         }
@@ -908,7 +980,7 @@ priv fn draw_surface_grid(w: sim.World, hv: WorldHover) needs { GpuHost } {
     }
 
     if !(hc.build is .Empty) {
-        let hp = tile_to_world(hv.gx.to_f32() + 0.5, hv.gy.to_f32() + 0.5)
+        let hp = surface_to_world(w, hv.gx.to_f32() + 0.5, hv.gy.to_f32() + 0.5)
         let sc: f32 = if hc.build is .Core { 2.7 } else if hc.build is .Smelter || hc.build is .Miner { 2.05 } else { 1.08 }
         draw_world_sprite(TEX_ISO_DIAMOND, BLEND_ALPHA, hp.x, hp.y, 112.0 * sc, 60.0 * sc, 0, 0.98, 0.74, 0.24, 0.72)
     }
@@ -920,7 +992,7 @@ priv fn draw_belt_shadow(p: Vec2) needs { GpuHost } {
 
 priv fn draw_transport(w: sim.World, x: u64, y: u64, c: sim.Cell) needs { GpuHost } {
     if c.build is .RollerTrough || c.build is .Splitter {
-        let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
+        let p = surface_to_world(w, x.to_f32() + 0.5, y.to_f32() + 0.5)
         let corner = (c.build is .RollerTrough) && !c.is_bridge && is_belt_corner(w, x, y, c.dir)
         draw_building_sprite(c.build, c.dir, c.is_bridge, corner, p.x, p.y, 1.0, 1.0, 1.0, 1.0)
     }
@@ -1012,7 +1084,7 @@ pub fn submit_world_25d(
     // 3. The rock, placement grid, shadows and belts all share one projection.
     for stamp in w.plateaus {
         let origin = tile_to_world(stamp.x.to_f32(), stamp.y.to_f32())
-        GpuHost.draw_cliff_terrain(origin.x, origin.y, stamp.width.to_i32(), stamp.height.to_i32(), stamp.border.to_i32())
+        GpuHost.draw_cliff_terrain(origin.x, origin.y, stamp.width.to_i32(), stamp.height.to_i32(), stamp.border.to_i32(), PLATEAU_LIFT)
     }
     draw_surface_grid(w, hv)
 
@@ -1021,7 +1093,7 @@ pub fn submit_world_25d(
         for x in 0..w.width {
             let c = w.cell(x, y)
             if c.build is .Empty { continue }
-            let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
+            let p = surface_to_world(w, x.to_f32() + 0.5, y.to_f32() + 0.5)
             match c.build {
                 .Core => {
                     draw_world_sprite(TEX_SHADOW, BLEND_ALPHA, p.x + 18.0, p.y + 20.0, 390.0, 214.0, 0, 1.0, 1.0, 1.0, 0.36)
@@ -1158,12 +1230,12 @@ pub fn submit_world_25d(
     // 8. Real Translucent Sprite Placement Ghost + Glowing I/O Chevrons (empty/buildable hover)
     if hover_active && hover_gx < w.width && hover_gy < w.height {
         let hc = w.cell(hover_gx, hover_gy)
-        let hp = tile_to_world(hover_gx.to_f32() + 0.5, hover_gy.to_f32() + 0.5)
+        let hp = surface_to_world(w, hover_gx.to_f32() + 0.5, hover_gy.to_f32() + 0.5)
         let inspecting = !(hc.build is .Empty)
 
         if !inspecting && show_ghost {
             if hc.terrain is .Cliff {
-                draw_blocked_tile(hp)
+                draw_cliff_frame(w, hover_gx, hover_gy, true)
                 return
             }
             let valid = w.can_place(hover_gx, hover_gy, tool)
@@ -1182,7 +1254,7 @@ pub fn submit_world_25d(
             let span: f32 = if tool is .Smelter || tool is .Miner { 0.98 } else { 0.54 }
 
             if has_in {
-                let ip = tile_to_world(
+                let ip = surface_to_world(w,
                     hover_gx.to_f32() + 0.5 - place_dir.dx().to_f32() * span,
                     hover_gy.to_f32() + 0.5 - place_dir.dy().to_f32() * span,
                 )
@@ -1195,7 +1267,7 @@ pub fn submit_world_25d(
                 )
             }
             if has_out {
-                let op = tile_to_world(
+                let op = surface_to_world(w,
                     hover_gx.to_f32() + 0.5 + place_dir.dx().to_f32() * span,
                     hover_gy.to_f32() + 0.5 + place_dir.dy().to_f32() * span,
                 )
@@ -1209,7 +1281,7 @@ pub fn submit_world_25d(
             }
             if tool is .Splitter {
                 let rd = place_dir.right()
-                let rp = tile_to_world(
+                let rp = surface_to_world(w,
                     hover_gx.to_f32() + 0.5 + rd.dx().to_f32() * 0.54,
                     hover_gy.to_f32() + 0.5 + rd.dy().to_f32() * 0.54,
                 )
@@ -1692,7 +1764,7 @@ pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
             }
 
             // Subtle amber/status leader line connecting popup to hovered building
-            let b_wp = tile_to_world(hs.hover_gx.to_f32() + 0.5, hs.hover_gy.to_f32() + 0.5)
+            let b_wp = surface_to_world(w, hs.hover_gx.to_f32() + 0.5, hs.hover_gy.to_f32() + 0.5)
             let anchor: f32 = if hc.build is .RollerTrough { 10.0 } else { 44.0 }
             let b_sp = world_to_screen(b_wp.x, b_wp.y - anchor, hs.cam, vw, vh)
             if b_sp.x > 40.0 && b_sp.x < px - 12.0 && b_sp.y > 40.0 && b_sp.y < vh - 96.0 {
