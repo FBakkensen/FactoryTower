@@ -454,10 +454,15 @@ priv fn trace_belt_loop(w: sim.World, x: u64, y: u64, drag_from: Option<TilePos>
     .None
 }
 
+priv fn belt_source(c: sim.Cell) -> bool {
+    c.build is .Miner || c.build is .Smelter
+}
+
 /// On reversal, the opposite end becomes the front. Measure distance from
 /// the new inlet so pieces stay in place and keep their spacing.
 priv fn place_belt(mut w: sim.World, x: u64, y: u64, dir: sim.Dir) -> bool {
     let c = w.cell(x, y)
+    if belt_source(c) { return false }
     if !(c.build is .RollerTrough) { return w.place(x, y, .RollerTrough, dir) }
     if c.dir == dir { return false }
     if dir == c.dir.cw().cw() {
@@ -867,6 +872,42 @@ pub fn UiState.preview_dir(ui: UiState, w: sim.World) -> sim.Dir {
     ui.place_dir
 }
 
+// The first pointer sample can be several tiles beyond the output. Only
+// advance along the machine's axis, checking every intervening tile.
+priv fn start_output_belt(mut w: sim.World, mut ui: UiState, machine: sim.Cell, target: TilePos) needs { GpuHost } {
+    let dir = machine.dir
+    let dx = target.x - ui.drag_prev_x
+    let dy = target.y - ui.drag_prev_y
+    let steps = dx * dir.dx() + dy * dir.dy()
+    if steps <= 0 || dx != steps * dir.dx() || dy != steps * dir.dy() {
+        ui.hover_active = false
+        return
+    }
+
+    let placed = false
+    for _ in 0..steps.to_u64() {
+        let next = TilePos { x: ui.drag_prev_x + dir.dx(), y: ui.drag_prev_y + dir.dy() }
+        let x = next.x.to_u64()
+        let y = next.y.to_u64()
+        let c = w.building_cell(x, y)
+        if !sim.same_transport_level(machine, c) ||
+           !(c.build is .Empty || (c.build is .RollerTrough && c.dir == dir)) {
+            // A held button must not start another line beyond the blockage.
+            ui.wait_for_release = true
+            ui.drag_has_prev = false
+            ui.hover_active = false
+            break
+        }
+        if c.build is .Empty { placed = place_belt(mut w, x, y, dir) || placed }
+        ui.drag_tiles.push(next)
+        ui.drag_prev_x = next.x
+        ui.drag_prev_y = next.y
+        ui.place_dir = dir
+        ui.belt_rotated = false
+    }
+    if placed { GpuHost.audio_sfx(SFX_PLACE) }
+}
+
 /// Shared UI/UX interaction step used identically by live gameplay and headless `--qa` journeys.
 pub fn step_ui_interaction(
     mut world: sim.World,
@@ -947,10 +988,35 @@ pub fn step_ui_interaction(
     // keep the camera and tools live but require a release before editing.
     if ui.wait_for_release || over_status {
         ui.wait_for_release = left_down || inp.mouse_right_down != 0
+        if ui.wait_for_release { ui.hover_active = false }
         ui.drag_has_prev = false
         ui.drag_tiles.clear()
         ui.remove_origin = .None
         return
+    }
+
+    // Explicit erase takes priority over a held belt stroke.
+    let erasing = inp.mouse_right_down != 0 || inp.mouse_right_pressed != 0 || inp.remove_pressed != 0
+    let laying_belt = !erasing && (left_pressed || left_down)
+
+    // A click or a return to the source only anchors the stroke. Don't
+    // redirect the first belt back into the machine on a retrace.
+    if hover_active && ui.tool is .RollerTrough && laying_belt {
+        if belt_source(world.cell(hover_ux, hover_uy)) && (!dragging || ui.drag_tiles.get_cloned(0) == .Some(tp)) {
+            ui.drag_tiles.clear()
+            ui.drag_tiles.push(tp)
+            ui.drag_has_prev = left_down
+            ui.drag_prev_x = tp.x
+            ui.drag_prev_y = tp.y
+            return
+        }
+        if dragging && ui.drag_tiles.len() == 1 {
+            let source = world.cell(ui.drag_prev_x.to_u64(), ui.drag_prev_y.to_u64())
+            if belt_source(source) {
+                start_output_belt(mut world, mut ui, source, tp)
+                return
+            }
+        }
     }
 
     // A cliff is a real hover target, but never a drag anchor or a turn.
@@ -965,7 +1031,7 @@ pub fn step_ui_interaction(
     // Build & Remove interaction (with smart auto-turning belt drag-routing!)
     if hover_active {
         if ui.tool is .RollerTrough {
-            if left_pressed || left_down {
+            if laying_belt {
                 if !ui.drag_has_prev {
                     ui.drag_tiles.clear()
                     ui.drag_tiles.push(tp)
@@ -1003,7 +1069,7 @@ pub fn step_ui_interaction(
         }
 
         // Right-click / Right-drag or X removes smoothly
-        if inp.mouse_right_down != 0 || inp.mouse_right_pressed != 0 || inp.remove_pressed != 0 {
+        if erasing {
             // Keep a continuous erase stroke on its starting level.
             if inp.mouse_right_down != 0 {
                 if ui.remove_origin is .Some(origin) {
@@ -1827,6 +1893,20 @@ priv fn visible_tiles(w: sim.World, cam: Camera25D, vw: f32, vh: f32) -> TileBou
     }
 }
 
+priv fn draw_output_arrow(w: sim.World, hover_gx: u64, hover_gy: u64, dir: sim.Dir, span: f32) needs { GpuHost } {
+    let op = surface_to_world(w,
+        hover_gx.to_f32() + 0.5 + dir.dx().to_f32() * span,
+        hover_gy.to_f32() + 0.5 + dir.dy().to_f32() * span,
+    )
+    GpuHost.draw_world_quad(
+        TEX_ARROW, BLEND_ADDITIVE,
+        op.x, op.y - 6.0, 36.0, 36.0,
+        0.0, 0.0, 1.0, 1.0,
+        dir_to_iso_angle(dir), 0,
+        1.0, 0.70, 0.18, 0.98,
+    )
+}
+
 pub fn submit_world_25d(
     w: sim.World,
     time_sec: f32,
@@ -2084,6 +2164,9 @@ pub fn submit_world_25d(
         let hp = surface_to_world(w, hover_gx.to_f32() + 0.5, hover_gy.to_f32() + 0.5)
         let inspecting = !(hc.build is .Empty)
 
+        if show_ghost && tool is .RollerTrough && belt_source(hc) {
+            draw_output_arrow(w, hover_gx, hover_gy, hc.dir, 0.98)
+        }
         if !inspecting && show_ghost {
             if hc.terrain is .Cliff {
                 draw_cliff_frame(w, hover_gx, hover_gy, true)
@@ -2100,7 +2183,6 @@ pub fn submit_world_25d(
             draw_building_sprite(tool, place_dir, is_br, corner, hp.x, hp.y, gr, gg, gb, 0.62)
 
             // Crisp Glowing Cyan Input & Warm-Amber Output Chevrons!
-            let out_ang = dir_to_iso_angle(place_dir)
             let has_in = tool is .RollerTrough || tool is .Splitter || tool is .Smelter
             let has_out = tool is .RollerTrough || tool is .Splitter || tool is .Smelter || tool is .Miner
             let span: f32 = if tool is .Smelter || tool is .Miner { 0.98 } else { 0.54 }
@@ -2119,19 +2201,7 @@ pub fn submit_world_25d(
                     0.22, 0.92, 1.0, 0.95,
                 )
             }
-            if has_out {
-                let op = surface_to_world(w,
-                    hover_gx.to_f32() + 0.5 + place_dir.dx().to_f32() * span,
-                    hover_gy.to_f32() + 0.5 + place_dir.dy().to_f32() * span,
-                )
-                GpuHost.draw_world_quad(
-                    TEX_ARROW, BLEND_ADDITIVE,
-                    op.x, op.y - 6.0, 36.0, 36.0,
-                    0.0, 0.0, 1.0, 1.0,
-                    out_ang, 0,
-                    1.0, 0.70, 0.18, 0.98,
-                )
-            }
+            if has_out { draw_output_arrow(w, hover_gx, hover_gy, place_dir, span) }
             if tool is .Splitter {
                 let rd = place_dir.right()
                 let rp = surface_to_world(w,

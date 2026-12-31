@@ -10,6 +10,15 @@
 
 [F3 → World](../README.md#world-and-grid) lets you edit the seed and starting area. **Restart game** asks for confirmation. **Discard progress and restart** replaces the current game with a fresh Core and wall. **Cancel** keeps all progress. Close the panel to discard the draft and restore the previous pause state.
 
+## Starting belts on machines
+
+**[Belt starts at machine bases approved in play](roadmap.html#machine-base) · 2026-12-31.** Press **1** and point at the base of a miner or smelter. When the amber arrow appears, [drag from the machine’s tile](../README.md#controls) along the arrow. A click leaves the machine, its stored items and work in progress intact. Moving sideways or backwards first lays nothing. Keep holding and move to the output side to start the belt.
+
+**Seed 0 · The first plate reaches the Core**
+
+- The [input check](../app/main.blood) starts on the loaded miner at (48, 41), corrects a sideways move and turns the belt toward the smelter at (56, 43).
+- Halfway through the batch, it clicks the working smelter and drags from its tile across two output tiles. The first plate reaches the Core six seconds after completion.
+
 ## Two-smelter flow
 
 **[Production card approved in play](roadmap.html#production-card) · 2026-12-31.** The top-left **IRON PLATE** card counts plates as smelters finish them, even if they wait at the outlet. During the first minute it shows the count and elapsed time since the game started. After that it shows completions in the last 60 seconds of game time (3,600 ticks). The live status shows what the smelters are doing now. **Made** tracks the total for this game.

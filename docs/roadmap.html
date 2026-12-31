@@ -298,21 +298,22 @@
       <p class="label">Next · Logistics</p>
       <a href="#terrain">Terrain and first delivery ↓</a>
     </div>
-    <h2 id="logistics">Keep machines in place when starting a belt</h2>
+    <h2 id="logistics">Discuss belts hidden behind machines</h2>
+    <p>Open design question · How can players see where a belt connects and still reach the tiles behind the machine? No change to visibility or selection has been chosen.</p>
     <ol class="steps" role="list">
       <li class="current">
         <div>
-          <h3>Start the line on the miner or smelter</h3>
-          <p>Let players start a drag on either machine. Preserve its direction, stored items and work in progress. Lay the first belt beside its output.</p>
+          <h3>Trace the connection</h3>
+          <p>On seed 0, follow ore from the miner to a smelter with the grid off. Look where the incoming belt passes behind the furnace.</p>
         </div>
-        <p class="check"><strong>Connect the first line on seed 0</strong>Press 1. Drag from the miner itself toward the smelter, then from the smelter toward the Core. Both machines should stay put. Watch ore enter the smelter and the first plate travel to the Core.</p>
+        <p class="check"><strong>Find the last belt before the intake</strong>Can you tell which tile feeds the smelter and see whether ore reaches it?</p>
       </li>
       <li>
         <div>
-          <h3>Check both ends of a working line</h3>
-          <p>Keep the existing protection when a drag ends on a machine. A click without dragging should also leave the machine intact.</p>
+          <h3>Check access to the same tile</h3>
+          <p>Consider how to reach a belt behind a machine alongside the <a href="#machine-base">approved drag from its base</a>.</p>
         </div>
-        <p class="check"><strong>Try a single click during a batch</strong>With the belt tool selected, click the lit smelter. It should finish its plate and the <a href="#production-card">production card</a> should count it once.</p>
+        <p class="check"><strong>Point behind the smelter</strong>Can you predict whether a click will act on the machine or the belt you want to edit?</p>
       </li>
     </ol>
   </section>
@@ -445,6 +446,8 @@
       <h2 id="approved">The generated opening</h2>
       <p>Start with just the Core and Bastion Wall in a 128×96 world. The seed varies the painted cliffs, river, two iron deposits and one coal deposit. The opening camera keeps the clearing and both iron deposits clear of the HUD. Flat belts can reach all three deposits across 124 tested seeds and all four starting sizes.</p>
       <p>In <strong>F3 → World</strong>, choose a seed and a 9×9 to 15×15 starting area. Confirming <strong>Restart game</strong> replaces your game and clears progress. Cancel keeps it. Grid and balance changes apply immediately and survive restarts until you quit.</p>
+      <h3 id="machine-base">Belt starts at machine bases · Approved in play 31 Dec 2026</h3>
+      <p>Press 1 and point at the base of a miner or smelter. <a href="STATUS.md#starting-belts-on-machines">Drag along the amber arrow</a> before turning. A sideways start lays nothing. Keep holding and move in front of the output to correct it. The machine keeps its contents and progress.</p>
       <h3 id="production-card">Iron Plate production · Approved in play 31 Dec 2026</h3>
       <p>The <a href="STATUS.md#two-smelter-flow">top-left card</a> counts plates finished since game start during the first minute, then over the last 60 seconds of game time. With a steady 30 ore/min split between two smelters, production holds at 30/min even when both briefly show idle.</p>
       <h3 id="hover-readings">Flow on hover · Approved in play 31 Dec 2026</h3>
@@ -474,8 +477,8 @@
   </section>
 
   <aside aria-labelledby="review">
-    <h2 id="review">Why protect machines next?</h2>
-    <p>Players can now see steady production between batches, but they can still lose a machine before the first batch starts. Dragging a belt onto a miner or smelter leaves it in place. Starting the same drag on the machine can replace it with a belt.</p>
+    <h2 id="review">Why discuss visibility and access together?</h2>
+    <p>A tall machine can hide the belt feeding it. Expanding the area that selects the machine could make that belt harder to reach. How players see the connection and edit the hidden tile needs resolving first.</p>
     <p>Two saturated belts already take turns at a belt merge in the <a href="simulation-research.md#42-logistics-checks">simulation tests</a>. Use measured transfers to check fair turns at machine ports and after interruptions.</p>
   </aside>
   <footer>

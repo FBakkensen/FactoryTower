@@ -267,6 +267,140 @@ priv fn drag_belts(mut w: sim.World, mut ui: UiState, xs: [u64], ys: [u64]) need
     step_ui_interaction(mut w, mut ui, qa_mouse_input(tip.x, tip.y, 0, 0, 1), dt)
 }
 
+priv fn loaded_machine(kind: sim.BuildKind, dir: sim.Dir) -> sim.World {
+    let w = sim.World.new_zone1_empty()
+    let idx = sim.cell_idx(w.width, 15, 15)
+    if kind is .Miner { w.cells[idx].terrain = .IronOre }
+    assert(w.place(15, 15, kind, dir))
+    if kind is .Smelter {
+        w.cells[idx].in_item = .IronOre
+        w.cells[idx].in_count = 2
+    }
+    let period = if kind is .Miner { w.balance.miner_period() } else { w.balance.smelter_period() }
+    for _ in 0..period { w.step_tick() }
+    let c = w.cell(15, 15)
+    assert(c.worked && !(c.out_item is .None))
+    if kind is .Smelter { assert(c.in_item is .IronOre && c.in_count == 1) }
+    w
+}
+
+test "machine belt starts keep the lit machine and release its held product through the actual outlet" {
+    provide { GpuHost } {
+        for kind in [sim.BuildKind.Miner, sim.BuildKind.Smelter] {
+            for dir in [sim.Dir.North, sim.Dir.East, sim.Dir.South, sim.Dir.West] {
+                let w = loaded_machine(kind, dir)
+                let ui = UiState.new_default()
+                ui.cam = Camera25D { x: 146.0, y: 912.0, zoom: 0.99 }
+                ui.place_dir = dir.cw()
+                let machine = w.cell(15, 15)
+                let before = w.state_hash()
+                drag_belts(mut w, mut ui, [15u64], [15u64])
+                assert(!ui.drag_has_prev && w.cell(15, 15) == machine && w.state_hash() == before)
+                let x = (15 + dir.dx()).to_u64()
+                let y = (15 + dir.dy()).to_u64()
+                drag_belts(mut w, mut ui, [15u64, x], [15u64, y])
+                assert(w.cell(15, 15) == machine)
+                assert(w.cell(x, y).build is .RollerTrough && w.cell(x, y).dir == dir)
+                w.step_tick()
+                assert(w.cell(15, 15).out_item is .None && w.cell(x, y).cargo(0).item == machine.out_item)
+            }
+        }
+    }
+}
+
+test "X and right-click erase the targeted machine or exit while the belt button stays down" {
+    provide { GpuHost } {
+        for right_click in [false, true] {
+            for x in [15u64, 16u64] {
+                let w = loaded_machine(.Miner, .East)
+                assert(w.place(16, 15, .RollerTrough, .East))
+                let other = if x == 15 { 16u64 } else { 15u64 }
+                let before = w.cell(other, 15)
+                let ui = UiState.new_default()
+                ui.cam = Camera25D { x: 146.0, y: 912.0, zoom: 0.99 }
+                let start = surface_screen_center(w, 15, 15, ui.cam, 1280.0, 720.0)
+                step_ui_interaction(mut w, mut ui, qa_mouse_input(start.x, start.y, 1, 1, 0), 1.0 / 60.0)
+                assert(ui.drag_has_prev && w.cell(15, 15).build is .Miner)
+                let p = surface_screen_center(w, x, 15, ui.cam, 1280.0, 720.0)
+                let erase = qa_mouse_input(p.x, p.y, 1, 0, 0)
+                if right_click {
+                    erase.mouse_right_pressed = 1
+                    erase.mouse_right_down = 1
+                } else {
+                    erase.remove_pressed = 1
+                }
+                step_ui_interaction(mut w, mut ui, erase, 1.0 / 60.0)
+                assert(w.cell(x, 15).build is .Empty && w.cell(other, 15) == before)
+            }
+        }
+    }
+}
+
+test "machine belt starts ignore side, rear and diagonal moves until corrected, then turn and retrace" {
+    provide { GpuHost } {
+        let w = loaded_machine(.Miner, .East)
+        let machine = w.cell(15, 15)
+        let before = w.state_hash()
+        let ui = UiState.new_default()
+        ui.cam = Camera25D { x: 146.0, y: 912.0, zoom: 0.99 }
+        let xs = [15u64, 15, 14, 16, 17, 17, 17, 16, 15]
+        let ys = [15u64, 16, 15, 16, 15, 16, 15, 15, 15]
+        for i in 0..xs.len() {
+            let p = surface_screen_center(w, xs[i], ys[i], ui.cam, 1280.0, 720.0)
+            step_ui_interaction(mut w, mut ui, qa_mouse_input(p.x, p.y, 1, if i == 0 { 1 } else { 0 }, 0), 1.0 / 60.0)
+            if i < 4 {
+                assert(w.state_hash() == before && ui.drag_has_prev)
+                if i > 0 { assert(!ui.hover_active) }
+            }
+        }
+        assert(w.cell(15, 15) == machine)
+        assert(w.cell(16, 15).build is .RollerTrough && w.cell(16, 15).dir == .East)
+        assert(is_belt_corner(w, 17, 15, .South))
+        assert(w.cell(17, 16).build is .RollerTrough && w.cell(17, 16).dir == .South)
+    }
+}
+
+test "machine belt starts reuse a loaded exit and stop at obstructions until release" {
+    provide { GpuHost } {
+        for dir in [sim.Dir.East, sim.Dir.North, sim.Dir.West] {
+            let w = loaded_machine(.Smelter, .East)
+            let machine = w.cell(15, 15)
+            assert(w.place(16, 15, .RollerTrough, dir))
+            set_belt_progress(mut w, 16, 15, 72)
+            let exit = w.cell(16, 15)
+            assert(w.place(18, 15, .Wall, .North))
+            let ui = UiState.new_default()
+            ui.cam = Camera25D { x: 146.0, y: 912.0, zoom: 0.99 }
+            for x in [15u64, 19, 20] {
+                let p = surface_screen_center(w, x, 15, ui.cam, 1280.0, 720.0)
+                step_ui_interaction(mut w, mut ui, qa_mouse_input(p.x, p.y, 1, if x == 15 { 1 } else { 0 }, 0), 1.0 / 60.0)
+            }
+            assert(w.cell(15, 15) == machine && w.cell(16, 15) == exit)
+            if dir is .East {
+                assert(w.cell(17, 15).build is .RollerTrough && w.cell(17, 15).dir == .East)
+            } else {
+                assert(w.cell(17, 15).build is .Empty)
+            }
+            assert(w.cell(18, 15).build is .Wall && w.cell(19, 15).build is .Empty && w.cell(20, 15).build is .Empty)
+            let end = surface_screen_center(w, 20, 15, ui.cam, 1280.0, 720.0)
+            step_ui_interaction(mut w, mut ui, qa_mouse_input(end.x, end.y, 0, 0, 1), 1.0 / 60.0)
+            drag_belts(mut w, mut ui, [19u64, 20], [15u64, 15])
+            assert(w.cell(19, 15).build is .RollerTrough && w.cell(20, 15).build is .RollerTrough)
+        }
+    }
+}
+
+test "a belt ending on a working machine turns the last tile without touching the machine" {
+    provide { GpuHost } {
+        let w = loaded_machine(.Smelter, .East)
+        let machine = w.cell(15, 15)
+        let ui = UiState.new_default()
+        ui.cam = Camera25D { x: 146.0, y: 912.0, zoom: 0.99 }
+        drag_belts(mut w, mut ui, [14u64, 14, 15], [16u64, 15, 15])
+        assert(w.cell(15, 15) == machine && is_belt_corner(w, 14, 15, .East))
+    }
+}
+
 test "a U joining a loaded delivery belt keeps its route to the Core" {
     provide { GpuHost } {
         for receiver in [sim.BuildKind.Core, sim.BuildKind.Smelter, sim.BuildKind.Splitter, sim.BuildKind.RollerTrough] {

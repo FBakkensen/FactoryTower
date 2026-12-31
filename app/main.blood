@@ -859,6 +859,67 @@ priv fn check_ridge_corner(seed: u64, x: f32, y: f32, mut pixels: Vec<u8>, mut b
     true
 }
 
+// One ordinary seed 0 stroke from each machine. Advance the clock between
+// gestures so a press, correction or release cannot hide a reset batch.
+priv fn check_machine_drag(out_dir: str, mut pixels: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    let demo = DemoSession.new(.None)
+    let vw = INIT_W.to_f32()
+    let vh = INIT_H.to_f32()
+    qa_pan_to(mut demo, tile_to_world(52.75, 43.25))
+    demo.step(FtInput { wheel_y: 3.0, mouse_x: vw * 0.5, mouse_y: vh * 0.5 }, 0.0)
+    let cam = demo.ui.cam
+    let source = tile_screen_center(48, 41, cam, vw, vh)
+    let side = tile_screen_center(48, 42, cam, vw, vh)
+    let corner = tile_screen_center(56, 41, cam, vw, vh)
+    let inlet = tile_screen_center(56, 42, cam, vw, vh)
+    let furnace = tile_screen_center(56, 43, cam, vw, vh)
+    let outlet = tile_screen_center(56, 45, cam, vw, vh)
+
+    demo.step(FtInput { tool_pressed: 3 }, 0.0)
+    qa_click(mut demo, source)
+    for _ in 0..demo.world.balance.miner_period() { demo.world.step_tick() }
+    let miner = demo.world.cell(48, 41)
+    if !(miner.out_item is .IronOre) { return false }
+    demo.step(FtInput { tool_pressed: 1 }, 0.0)
+    demo.step(make_qa_input(source.x, source.y, 1, 1, 0), 0.0)
+    if demo.world.cell(48, 41) != miner || !qa_hover_matches(demo.ui, 48, 41) ||
+       !capture_play(demo, "${out_dir}/ux_drag_miner.png", mut pixels) { return false }
+    demo.step(make_qa_input(side.x, side.y, 1, 0, 0), 0.0)
+    if demo.ui.hover_active || !(demo.world.cell(48, 42).build is .Empty) ||
+       !capture_play(demo, "${out_dir}/ux_drag_side.png", mut pixels) { return false }
+    demo.step(make_qa_input(corner.x, corner.y, 1, 0, 0), 0.0)
+    demo.step(make_qa_input(inlet.x, inlet.y, 1, 0, 0), 0.0)
+    demo.step(make_qa_input(inlet.x, inlet.y, 0, 0, 1), 0.0)
+    if demo.world.cell(48, 41) != miner { return false }
+
+    // The turn left the tool pointing south. Click midway through the first batch.
+    demo.step(FtInput { tool_pressed: 4 }, 0.0)
+    qa_click(mut demo, furnace)
+    let half = demo.world.balance.smelter_period() / 2
+    for _ in 0..sim.TICKS_PER_MIN {
+        demo.world.step_tick()
+        if demo.world.cell(56, 43).work_ticks == half * 1000 { break }
+    }
+    let batch = demo.world.cell(56, 43)
+    if !batch.worked || batch.work_ticks != half * 1000 || batch.in_count == 0 { return false }
+    demo.step(FtInput { tool_pressed: 1 }, 0.0)
+    qa_click(mut demo, furnace)
+    if demo.world.cell(56, 43) != batch || !(demo.world.cell(56, 44).build is .Empty) { return false }
+    demo.step(make_qa_input(furnace.x, furnace.y, 1, 1, 0), 0.0)
+    if !qa_hover_matches(demo.ui, 56, 43) ||
+       !capture_play(demo, "${out_dir}/ux_drag_smelter.png", mut pixels) { return false }
+    demo.step(make_qa_input(outlet.x, outlet.y, 1, 0, 0), 0.0)
+    demo.step(make_qa_input(outlet.x, outlet.y, 0, 0, 1), 0.0)
+    if demo.world.cell(56, 43) != batch { return false }
+    demo.step(make_qa_input(70.0, 30.0, 0, 0, 0), 0.0)
+    let travel = 2 * sim.CARGO_TILE / demo.world.balance.cargo_speed()
+    for _ in 0..(half + travel) {
+        if demo.world.total_items_delivered != 0 { return false }
+        demo.world.step_tick()
+    }
+    demo.world.total_items_delivered == 1 && capture_play(demo, "${out_dir}/ux_drag_line.png", mut pixels)
+}
+
 priv fn check_play(out_dir: str, mut before: Vec<u8>, mut after: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
     // Use normal launch and the F3 restart constructor. --seed and --core-test
     // are comparison sessions with different cameras, controls and HUD.
@@ -1442,6 +1503,9 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
     let core_ok = check_core_sites(out_dir, mut pixels, mut ref_pixels)
     qa_log("QA_CHECK core_sites -> ${if core_ok { "PASS" } else { "FAIL" }}")
     if !core_ok { all_ok = false }
+    let drag_ok = check_machine_drag(out_dir, mut pixels)
+    qa_log("QA_CHECK machine_drag -> ${if drag_ok { "PASS" } else { "FAIL" }}")
+    if !drag_ok { all_ok = false }
     let play_ok = check_play(out_dir, mut pixels, mut ref_pixels)
     qa_log("QA_CHECK generated_play -> ${if play_ok { "PASS" } else { "FAIL" }}")
     if !play_ok { all_ok = false }
