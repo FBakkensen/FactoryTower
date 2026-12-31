@@ -190,14 +190,54 @@ static const char *WGSL_QUAD =
 "    let coverage = textureSampleLevel(material_tex, material_samp, at, 0).a;\n"
 "    let back = textureSampleLevel(material_tex, material_samp, at - 1.4 * texel, 0).a;\n"
 "    let chips = noise(p * 4.8) * 0.28 + noise(p * 13.0) * 0.11;\n"
-"    let edge = smoothstep(0.06, 0.31, coverage + chips) * smoothstep(0.0, 0.08, coverage);\n"
+"    // Recess every exposed face along the same broken contour. The mask\n"
+"    // rises from 0 to 1 in half a tile and rounds off projecting tips.\n"
+"    let fracture = 0.46 * noise(p * 1.7) + 0.28 * noise(p * 3.9) + chips * 0.73;\n"
+"    let front = smoothstep(0.0, 0.56, back);\n"
+"    let toe = coverage - clamp(0.36 + fracture, 0.09, 0.62);\n"
+"    let edge = mix(smoothstep(0.06, 0.31, coverage + chips) * smoothstep(0.0, 0.08, coverage),\n"
+"                   smoothstep(-0.06, 0.055, toe), front);\n"
 "    let q = in.uv;\n"
 "    var uv = q;\n"
 "    var shade = 1.0;\n"
 "    var light = in.col.z;\n"
 "    var alpha = edge;\n"
-"    // Keep the full silhouette and sunlight of each painted summit.\n"
-"    if (in.col.w > -0.5) {\n"
+"    if (in.col.w > 6.5) {\n"
+"        // Project the same broken silhouette toward the shaded east face.\n"
+"        // Vary its reach with the relief. On the sunny flank the shadow\n"
+"        // stays tucked under the stones and leaves the soil lit.\n"
+"        let reach = 0.81 + 0.48 * noise(p * 1.35);\n"
+"        let shadow = textureSampleLevel(material_tex, material_samp, at - vec2f(0.88, 0.38) * reach * texel, 0).a;\n"
+"        alpha = 0.59 * smoothstep(0.12, 0.64, shadow - clamp(fracture * 0.60, -0.12, 0.25));\n"
+"        light = 0.012;\n"
+"    } else if (in.col.w > 4.5) {\n"
+"        // Painted boulders and chips settle into the exposed strip.\n"
+"        let t = select(q.x, 1.0 - q.x, light < 0.0);\n"
+"        light = abs(light);\n"
+"        if (in.col.w > 5.5) {\n"
+"            // Loose, angular fragments below the pale summit painting.\n"
+"            uv = vec2f(69.0 + 157.0 * (1.0 - t), 409.0 + q.y * 145.0) / 1152.0;\n"
+"            light *= 0.66;\n"
+"        } else {\n"
+"            uv = vec2f(0.5 + t * 0.5, 0.64 + q.y * 0.30);\n"
+"        }\n"
+"        alpha = smoothstep(0.0, 0.23, coverage + 0.5 * chips) * smoothstep(0.0, 0.06, coverage);\n"
+"        alpha *= smoothstep(0.0, 0.21 + chips * 0.44, min(q.y, min(t, 1.0 - t)));\n"
+"    } else if (in.col.w > 3.5) {\n"
+"        // A single crop crosses the light break. Height is measured\n"
+"        // above the nearer of the two converging ground edges.\n"
+"        let x = 2.0 * q.x - 1.0;\n"
+"        let h = 2.0 * (1.0 - q.y) - 0.5 * abs(x);\n"
+"        let n = noise(p * 2.8) + chips;\n"
+"        let span = 122.0 + 78.0 * in.col.z;\n"
+"        let rise = 135.0 + 48.0 * in.col.z;\n"
+"        uv = vec2f(256.0 + span * x + 7.0 * n, 476.0 - 0.53 * span * abs(x) - rise * h + 9.0 * n) / vec2f(600,520);\n"
+"        alpha *= smoothstep(0.0, 0.04, h + 0.04 * n)\n"
+"              * (1.0 - smoothstep(0.32, 0.78, abs(x) + 0.30 * n))\n"
+"              * (1.0 - smoothstep(1.00, 1.47, h + 0.30 * n + 0.24 * (in.col.z - 0.5)));\n"
+"        light = mix(1.04, 0.74, smoothstep(-0.15, 0.26, x + 0.13 * n));\n"
+"    } else if (in.col.w > -0.5) {\n"
+"        // Keep the full silhouette and sunlight of each painted summit.\n"
 "        let index = i32(in.col.w + 0.5);\n"
 "        let id = vec2f(f32(index & 1), f32(index >> 1));\n"
 "        uv = (id + q) * 0.5;\n"
@@ -215,7 +255,7 @@ static const char *WGSL_QUAD =
 "        alpha *= smoothstep(top, top + 0.025, q.y) * smoothstep(-0.2, 0.35, back + 0.34 * coverage + chips);\n"
 "    } else if (in.col.w < -2.5) {\n"
 "        // Both flanks of the quarry paintings slope up by 0.53 per\n"
-"        // pixel. Keep fissures vertical and vary the crown, never the foot.\n"
+"        // pixel. Keep fissures vertical and vary the crown.\n"
 "        let south = q.y < 0.0;\n"
 "        let h = abs(q.y);\n"
 "        let n = noise(p * 2.8) + chips;\n"
@@ -232,16 +272,17 @@ static const char *WGSL_QUAD =
 "        // Only project back as far as the start of this run. The same\n"
 "        // screen column may hit a separate ridge across a gap.\n"
 "        let end = -3.0 - in.col.w - h;\n"
-"        alpha = smoothstep(0.0, 0.095, coverage) * smoothstep(0.0, 0.056, h + 0.058 * n)\n"
+"        alpha *= smoothstep(0.0, 0.056, h + 0.058 * n)\n"
 "              * smoothstep(0.0, 0.09, side) * smoothstep(0.0, 0.48, end + 0.12 * n)\n"
 "              * (1.0 - smoothstep(crown - 0.26, crown + 0.08, h + 0.23 * n));\n"
 "        // Match both painted flanks to the sun on the south and shade on the east.\n"
 "        light = select(1.17, 0.48, sunlit) + 0.27 * crop;\n"
 "        if (south) { light *= 1.0 + select(0.40, 0.76, sunlit) * smoothstep(0.10, 0.38, h); }\n"
-"        shade = 0.125 + 0.875 * smoothstep(0.055, 0.28, h + 0.17 * n);\n"
 "    } else {\n"
 "        uv = vec2f(0.54, 0.66) + q * vec2f(0.42, 0.22);\n"
+"        alpha = smoothstep(0.04, 0.52, coverage + chips) * smoothstep(0.0, 0.16, coverage);\n"
 "    }\n"
+"    if (in.col.w < 4.5) { shade *= 1.0 - front * 0.54 * (1.0 - smoothstep(-0.02, 0.35, toe)); }\n"
 "    let stone = textureSample(spr_tex, spr_samp, uv);\n"
 "    let lum = dot(stone.rgb, vec3f(0.33, 0.56, 0.11));\n"
 "    var rgb = mix(stone.rgb, vec3f(lum), 0.19) * shade * light * vec3f(1.13, 0.97, 0.87);\n"
@@ -2238,6 +2279,13 @@ void ft_draw_river(const uint8_t *cells, int32_t cols, int32_t rows, float half_
     }
 }
 
+static const uint8_t *cliff_pixel(int id, float x, float y) {
+    const GpuSpriteTex *tex = &g_eng.textures[FT_TEX_CLIFF + id];
+    int sx = (int)clampf(x * tex->w / 600.0f, 0, tex->w - 1);
+    int sy = (int)clampf(y * tex->h / 520.0f, 0, tex->h - 1);
+    return g_eng.cliff_rock[id] + 4 * (sy * tex->w + sx);
+}
+
 /* Unwrap the two 600x520 outcrops along their painted strata. u is horizontal
    distance from the nearest apex, d runs from 0 at the lip to 1 at the foot. */
 static const uint8_t *cliff_strata(float u, float d, int rear, int sunlit, float relief) {
@@ -2268,10 +2316,7 @@ static const uint8_t *cliff_strata(float u, float d, int rear, int sunlit, float
         // straight belt supports, down to the original foot of the wall.
         y = (sunlit ? 235.0f : 210.0f) + d * 238 - section * 0.53f;
     }
-    const GpuSpriteTex *tex = &g_eng.textures[FT_TEX_CLIFF + id];
-    int sx = (int)clampf(x * tex->w / 600.0f, 0, tex->w - 1);
-    int sy = (int)clampf(y * tex->h / 520.0f, 0, tex->h - 1);
-    return g_eng.cliff_rock[id] + 4 * (sy * tex->w + sx);
+    return cliff_pixel(id, x, y);
 }
 
 static int rock_at(const uint8_t *cells, int cols, int rows, int x, int y) {
@@ -2311,8 +2356,9 @@ static int rock_mask(const uint8_t *cells, int cols, int rows) {
     return 1;
 }
 
-// Nonnegative IDs select one of the four painted outcrops.
-enum { ROCK_RIDGE = -3, ROCK_RUBBLE = -2, ROCK_WALL = -1 };
+// IDs 0..3 select the four painted outcrops.
+enum { ROCK_RIDGE = -3, ROCK_RUBBLE = -2, ROCK_WALL = -1, ROCK_CORNER = 4,
+       ROCK_TALUS = 5, ROCK_FRAGMENTS = 6, ROCK_CAST = 7 };
 
 // Project a continuous wall up from the exposed x + 1 or y + 1 boundary.
 // Cycle through both flanks of both paintings before reusing a silhouette.
@@ -2324,6 +2370,9 @@ void ft_draw_ridge_face(int32_t x, int32_t y, int32_t length, int32_t south, flo
     // painted sunlit shelves in proportion to the height of the face.
     int pieces = south ? (length * 2 + 2) / 3 : (length + 1) / 2;
     int first = 3 + (int)(hash2d(x, y, south ? 67 : 55) * 3.999f);
+    // The bright shelf on the sheltered flank stands out in direct sun.
+    // Prefer the other flank for wide crops at a sunlit run's entrance.
+    if (south && (first & 3) == 1 && hash2d(x, y, 62) > 0.5f) first += 2;
     float start = 0;
     for (int j = 0; j < pieces; ++j) {
         int sx = south ? x + j : x, sy = south ? y : y + j;
@@ -2366,15 +2415,43 @@ static void outcrop(int tex, float cx, float cy, float w, float h,
     push_quad(tex, FT_BLEND_ROCK, v[0], v[1], v[2], v[3]);
 }
 
+// Centre the painted buttress on the shared outer vertex of both runs.
+void ft_draw_ridge_corner(int32_t x, int32_t y, float half_w, float half_h) {
+    outcrop(FT_TEX_CLIFF, (x - y) * half_w, (x + y - 2) * half_h,
+            2 * half_w, 4 * half_h, half_w, half_h, hash2d(x, y, 91), ROCK_CORNER);
+}
+
+// The same mask clips boulders to unbuildable ground even at one-cell steps.
+static void draw_talus(const uint8_t *cells, int cols, int rows, int x, int y,
+                       float cx, float cy, float half_w, float half_h) {
+    for (int south = 0; south <= 1; ++south) {
+        if (rock_at(cells, cols, rows, x + !south, y + south)) continue;
+        float size = hash2d(x, y, 312 + south);
+        if (size < 0.28f) continue;
+        float along = 0.24f + 0.52f * hash2d(x, y, 314 + south);
+        float w = 14 + 63 * size * size;
+        float h = w * (0.49f + 0.20f * hash2d(x, y, 316 + south));
+        float sx = cx + (south ? -1 : 1) * half_w * (1 - along);
+        float sy = cy + half_h * along - h * 0.39f - 3;
+        float light = (south ? 0.60f : 0.41f) + hash2d(x, y, 318 + south) * 0.26f;
+        int loose = hash2d(x, y, 320 + south) > 0.48f;
+        outcrop(loose ? FT_TEX_ALPINE_OUTCROPS : FT_TEX_ALPINE_DETAILS,
+                sx, sy, w, h, half_w, half_h, south ? -light : light,
+                loose ? ROCK_FRAGMENTS : ROCK_TALUS);
+    }
+}
+
 // Keep only the strongest local candidate for each silhouette. A large
 // angled buttress is recognizable well beyond an adjacent grid cell.
 static int outcrop_variant(const uint8_t *cells, int cols, int rows, int x, int y) {
     float priority = hash2d(x, y, 199);
     if (priority < 0.78f) return -1;
     int id = (int)(hash2d(x, y, 235) * 3.999f);
-    for (int j = -3; j <= 3; ++j) {
-        for (int i = -3; i <= 3; ++i) {
-            if (abs(i - j) > 3 || abs(i + j) > 4) continue;
+    // The long diagonal red shelf is particularly conspicuous in pairs.
+    int reach = id == 2 ? 6 : 3;
+    for (int j = -reach; j <= reach; ++j) {
+        for (int i = -reach; i <= reach; ++i) {
+            if (abs(i - j) > reach || abs(i + j) > reach + 1) continue;
             if (rock_at(cells, cols, rows, x + i, y + j) &&
                 hash2d(x + i, y + j, 199) > priority &&
                 (int)(hash2d(x + i, y + j, 235) * 3.999f) == id) return -1;
@@ -2383,19 +2460,18 @@ static int outcrop_variant(const uint8_t *cells, int cols, int rows, int x, int 
     return id;
 }
 
-void ft_draw_rock_faces(const uint8_t *cells, int32_t cols, int32_t rows, float half_w, float half_h) {
-    if (cols <= 0 || rows <= 0) return;
-    if (!rock_mask(cells, cols, rows)) {
-        g_eng.frame_failed = 1;
-        return;
-    }
+enum RockLayer { SHADOW, RUBBLE, WALL, CROWN, TALUS };
+
+static void rock_layers(float half_w, float half_h, enum RockLayer first, enum RockLayer last) {
+    const GpuSpriteTex *mask = &g_eng.textures[FT_TEX_ROCK_FACES];
+    int cols = mask->cols, rows = mask->rows;
+    const uint8_t *cells = g_eng.rock_cells;
     // Coarse diagonal cull includes the entire tallest crown (328 * .83).
     float reach_x = g_eng.width * 0.5f / g_eng.cam_zoom + 170;
     float reach_y = g_eng.height * 0.5f / g_eng.cam_zoom + 273;
     // Paint each layer back to front. The rubble fills gaps between faces,
     // so even an isolated tip reads as blocked. Only shadows reach the floor.
-    enum { SHADOW, RUBBLE, WALL, CROWN };
-    for (int pass = SHADOW; pass <= CROWN; ++pass) {
+    for (enum RockLayer pass = first; pass <= last; ++pass) {
         for (int d = 0; d < cols + rows - 1; ++d) {
             float cy = (d + 1) * half_h;
             if (fabsf(cy - g_eng.cam_y) > reach_y) continue;
@@ -2403,9 +2479,13 @@ void ft_draw_rock_faces(const uint8_t *cells, int32_t cols, int32_t rows, float 
                 int y = d - x;
                 float cx = (x - y) * half_w;
                 if (fabsf(cx - g_eng.cam_x) > reach_x || !rock_at(cells, cols, rows, x, y)) continue;
+                if (pass == TALUS) {
+                    draw_talus(cells, cols, rows, x, y, cx, cy, half_w, half_h);
+                    continue;
+                }
                 if (pass == SHADOW) {
-                    ft_draw_world_quad(FT_TEX_SHADOW, FT_BLEND_ALPHA, cx + 14, cy + 12, 144, 79,
-                                       0, 0, 1, 1, 0, 0, 1, 1, 1, 0.87f);
+                    ft_draw_world_quad(FT_TEX_SHADOW, FT_BLEND_ALPHA, cx + 5, cy + 10, 140, 70,
+                                       0, 0, 1, 1, 0, 0, 1, 1, 1, 0.67f);
                     continue;
                 }
                 if (pass == RUBBLE) {
@@ -2440,6 +2520,65 @@ void ft_draw_rock_faces(const uint8_t *cells, int32_t cols, int32_t rows, float 
     }
 }
 
+void ft_draw_rock_faces(const uint8_t *cells, int32_t cols, int32_t rows, float half_w, float half_h) {
+    if (cols <= 0 || rows <= 0) return;
+    if (!rock_mask(cells, cols, rows)) {
+        g_eng.frame_failed = 1;
+        return;
+    }
+    outcrop(FT_TEX_WHITE, g_eng.cam_x, g_eng.cam_y, g_eng.width / g_eng.cam_zoom,
+            g_eng.height / g_eng.cam_zoom, half_w, half_h, 1, ROCK_CAST);
+    rock_layers(half_w, half_h, SHADOW, CROWN);
+}
+
+// Draw after the faces so low boulders can overlap the rock they broke from.
+void ft_draw_talus(float half_w, float half_h) {
+    if (!g_eng.frame_failed) rock_layers(half_w, half_h, TALUS, TALUS);
+}
+
+// The broken shelf and loose stones in the lower left of each painting.
+// Position the crops under their corresponding fissures in cliff_strata.
+// Keep the original bottom silhouettes, merging only the tops and sides.
+static void cliff_scree(uint8_t *px, int w, int h, int scale, int i, float dx,
+                        float base, float room, float floor_y) {
+    static const struct {
+        float center, width, inset;
+        int source;
+        float crop, span, light;
+    } piles[] = {
+        { -24, 61,  1, 1, 167,  110, 1.06f },
+        { -70, 43,  3, 0, 111,   97, 1.03f },
+        {-100, 19,  1, 1, 139,   60, 1.04f },
+        {-183, 74,  7, 1, 122,  178, 0.98f },
+        {-220, 21,  3, 0, 115,   73, 1.08f },
+        {-261, 32,  3, 1, 118,  109, 1.01f },
+        {  16, 43,  1, 0, 104,  -81, 0.90f },
+        {  63, 39,  3, 1,  83, -102, 0.74f },
+        {  95, 29,  8, 1, 157,  -88, 0.75f },
+    };
+    float fade = smoothstepf(12, 46, room);
+    if (!fade) return;
+    for (size_t n = 0; n < sizeof(piles) / sizeof(piles[0]); ++n) {
+        float u = (dx - piles[n].center) / piles[n].width;
+        if (fabsf(u) >= 0.5f) continue;
+        float sx = piles[n].crop + u * piles[n].span;
+        float sy = piles[n].source ? 384 + sx * 0.46f : 351 + sx * 0.51f;
+        float size = scale * piles[n].width / fabsf(piles[n].span);
+        float bottom = base - scale * piles[n].inset;
+        for (int j = (int)(bottom - 60 * size); j < bottom + 15 * size; ++j) {
+            float rise = (bottom - j) / size;
+            const uint8_t *rock = cliff_pixel(piles[n].source, sx, sy - rise);
+            float alpha = rock[3] / 255.0f * smoothstepf(0.5f, 0.35f, fabsf(u))
+                        * smoothstepf(60, 34, rise) * fade;
+            // Keep the entire rock on the blocked slope, even at narrow tips.
+            alpha *= smoothstepf(0, 6, room + (j - base) / scale)
+                   * smoothstepf(0, 2, (floor_y - j) / scale);
+            float k = piles[n].light * (0.50f + 0.50f * smoothstepf(-4, 17, rise)) / 255;
+            set_px_blend(px, w, h, i, j, k * rock[0], k * rock[1], k * rock[2], alpha);
+        }
+    }
+}
+
 /* The lifted top compresses the rear and stretches the front, while the
    outside of the blocked border stays fixed. Cache the result at up to 2x. */
 static int cliff_texture(int cols, int rows, int border, float half_w, float half_h,
@@ -2463,6 +2602,14 @@ static int cliff_texture(int cols, int rows, int border, float half_w, float hal
         float dx = x - (cols - rows) * half_w;
         float back = fabsf(x) * half_h / half_w;
         float front = (cols + rows) * half_h - fabsf(dx) * half_h / half_w;
+        // Round the point and erode the foot independently of the lip.
+        // One ground level per column avoids detached slivers of rock.
+        float rounding = (hypotf(dx, 21) - fabsf(dx)) * half_h / half_w;
+        float notch = 9 + rounding + 16 * (vnoise2d(dx * 0.045f, 0, 186) - 0.5f)
+                    + 17 * (fbm2d(dx * 0.10f, 0, 214) - 0.47f);
+        float room = front + 2 * reach - back;
+        // Tuck both ends under the compressed rear rim.
+        float toe = front + reach - (8 + (fmaxf(2, notch) - 8) * smoothstepf(12, 42, room));
         for (int j = 0; j < h; ++j) {
             float y = (j + 0.5f) / scale - reach;
             // Invert y = y0 - lift * (1 - d / reach). Take the larger
@@ -2490,21 +2637,45 @@ static int cliff_texture(int cols, int rows, int border, float half_w, float hal
             const uint8_t *rock = cliff_strata(fabsf(u), d / reach, rear, sunlit, relief);
             float edge = reach - d;
             float blend, light;
+            float alpha = smoothstepf(-0.5f, 0.5f, toe - y);
             if (rear) {
                 blend = smoothstepf(-5, 15, depth + 18 * relief);
                 light = 1.05f - 0.25f * smoothstepf(31, 60, depth + 31 * relief);
                 float inset = clampf(2.5f + 38 * relief, 0, 9);
                 float fade = 1.0f - 0.6f * smoothstepf(0, reach, back - front);
-                p[3] = f2u8(smoothstepf(inset * fade, (inset + 4) * fade, edge));
+                alpha *= smoothstepf(inset * fade, (inset + 4) * fade, edge);
             } else {
                 blend = smoothstepf(-7, -1, depth + 9 * relief);
-                light = 0.35f + 0.65f * smoothstepf(0, 13, edge - 14 * relief);
-                // Vary the contact shadow, keeping its end on the floor edge.
-                p[3] = f2u8(smoothstepf(0, fmaxf(1, 4 + 10 * relief), edge));
+                light = 0.50f + 0.50f * smoothstepf(0, 10, toe - y - 14 * relief);
             }
+            p[3] = f2u8(alpha);
             blend *= rock[3] / 255.0f;
             for (int k = 0; k < 3; ++k)
                 p[k] = (uint8_t)fminf(255, soil[k] * (1 - blend) + light * rock[k] * blend);
+        }
+        float floor_y = (front + 2 * reach) * scale;
+        cliff_scree(px, w, h, scale, i, dx, floor_y - rounding * scale, room - rounding, floor_y);
+    }
+    // Project the finished silhouette down and right. Work backwards to
+    // sample only the original rock, never a previously cast shadow.
+    for (int i = w - 1; i >= 0; --i) {
+        float dx = (i + 0.5f) / scale - (cols + 2 * border) * half_w;
+        int bottom = h - (int)(fabsf(dx) * half_h / half_w * scale);
+        for (int j = (int)fminf(h - 1, bottom + 9 * scale);
+             j >= 8 * scale && j > bottom - 36 * scale; --j) {
+            uint8_t *p = px + 4 * (j * w + i);
+            if (p[3] == 255) continue;
+            float shadow = 0;
+            for (int n = 1; n <= 8; ++n) {
+                int off = n * scale;
+                if (i >= off / 2)
+                    shadow += p[3 - 4 * (off * w + off / 2)] * (9 - n) / 37.0f;
+            }
+            if (shadow <= 0) continue;
+            float alpha = p[3] + shadow * (1 - p[3] / 255.0f);
+            for (int k = 0; k < 3; ++k)
+                p[k] = (uint8_t)(24 + (p[k] - 24) * p[3] / alpha);
+            p[3] = (uint8_t)alpha;
         }
     }
     int id = g_eng.texture_count;

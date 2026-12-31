@@ -697,12 +697,9 @@ priv fn check_quarry_corner(demo: DemoSession, pixels: Vec<u8>) -> bool needs { 
     let .Some(stamp) = demo.world.plateaus.get_view(0u64) else { return false }
     let corner = (stamp.x + stamp.width - 1u64).to_f32()
     let lip = (stamp.y + stamp.height).to_f32()
-    let foot = lip + stamp.border.to_f32()
     let detail: Vec<u64> = []
-    let light: Vec<u64> = []
-    for y in [lip - 0.2, lip + 0.05, foot - 0.06, foot + 0.1] {
+    for y in [lip - 0.2, lip + 0.05] {
         let contrast = 0u64
-        let brightness = 0u64
         for i in 4u64..36u64 {
             let p = surface_to_world(demo.world, corner + i.to_f32() / 40.0, y)
             let s = world_to_screen(p.x, p.y, demo.ui.cam, INIT_W.to_f32(), INIT_H.to_f32())
@@ -710,48 +707,171 @@ priv fn check_quarry_corner(demo: DemoSession, pixels: Vec<u8>) -> bool needs { 
             let offset = (s.y.to_u64() * INIT_W.to_u64() + s.x.to_u64()) * 4u64
             for c in offset..(offset + 3u64) {
                 contrast += abs_diff_u8(pixels[c], pixels[c + INIT_W.to_u64() * 4u64])
-                brightness += pixels[c].to_u64()
             }
         }
         detail.push(contrast)
-        light.push(brightness)
     }
-    qa_log("quarry corner: summit/rock contrast=${detail[0u64]}/${detail[1u64]} foot/floor light=${light[2u64]}/${light[3u64]}")
-    // At least 50% more texture at the lip and a shadow at least 1/3 darker than the floor.
-    detail[1u64] * 2u64 > detail[0u64] * 3u64 && light[2u64] * 3u64 < light[3u64] * 2u64
+    qa_log("quarry corner: summit/rock contrast=${detail[0u64]}/${detail[1u64]}")
+    // Keep at least 50% more texture at the lip. Follow all four summit
+    // tiles straight down the screen to the foot (both tile axes advance).
+    detail[1u64] * 2u64 > detail[0u64] * 3u64 &&
+    check_rock_foot(demo.ui.cam, .South, stamp.x + stamp.border, stamp.y + stamp.height + stamp.border, stamp.width, pixels)
 }
 
-// Sample parallel strips on the unmarked face, its contact shadow and the
-// first usable tile. A centre-only check misses a false strip of flat ground.
-priv fn check_ridge_foot(seed: u64, face: sim.Dir, x: u64, y: u64, length: u64, mut pixels: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
-    let demo = DemoSession.new_game(sim.WorldSettings { seed: seed }, FtInput {})
+// Match the floor against the same seed without the cliffs. Shadows are
+// allowed on the first usable tile, but it must still read as ground.
+priv fn ridge_ground(demo: DemoSession, mut bare: Vec<u8>) -> bool needs { GpuHost } {
+    let .Some(settings) = demo.world.settings else { return false }
+    let ground = sim.World.generate(settings)
+    for c in mut ground.cells {
+        if c.terrain is .Cliff { c.terrain = .Ground }
+    }
+    render_frame_readback(ground, demo.ui, 0.0, false, 0.0, 0.0, mut bare)
+}
+
+priv fn ridge_tile(demo: DemoSession, pixels: Vec<u8>, bare: Vec<u8>, x: u64, y: u64, rock: bool) -> bool needs { std.sys.Stdio } {
+    let center = tile_screen_center(x, y, demo.ui.cam, INIT_W.to_f32(), INIT_H.to_f32())
+    if !crossing_in_view(center, demo.ui.cam) { return false }
+    let changed = sample_pixel_diff(pixels, bare, center, 12u64, true)
+    let terrain = demo.world.cell(x, y).terrain
+    let usable = demo.world.can_place(x, y, .RollerTrough)
+    let ok = if rock { terrain is .Cliff && !usable && changed >= 40u64 } else { terrain is .Ground && usable && changed == 0u64 }
+    if !ok { qa_log("ridge ($x,$y): expected rock=$rock, got $terrain usable=$usable changed=$changed/81") }
+    ok
+}
+
+priv fn check_ridge_strip(
+    demo: DemoSession, face: sim.Dir, x: u64, y: u64, length: u64, pixels: Vec<u8>, bare: Vec<u8>,
+) -> bool needs { std.sys.Stdio } {
     let dx = if face is .East { 1u64 } else { 0u64 }
     let dy = 1u64 - dx
-    let half = length.to_f32() * 0.5
-    let center = tile_to_world((x + dx).to_f32() + dy.to_f32() * half, (y + dy).to_f32() + dx.to_f32() * half)
-    demo.ui.cam = Camera25D { x: center.x, y: center.y, zoom: 0.96 }
-    if !render_frame_readback(demo.world, demo.ui, 0.0, false, 0.0, 0.0, mut pixels) { return false }
     for tile in 0..length {
         let gx = x + tile * dy
         let gy = y + tile * dx
-        let light: Vec<u64> = []
-        for across in [0.65f32, 0.94, 1.08] {
-            let brightness = 0u64
-            for i in 4u64..36u64 {
-                let along = i.to_f32() / 40.0
-                let p = tile_to_world(gx.to_f32() + (if face is .East { across } else { along }),
-                                      gy.to_f32() + (if face is .East { along } else { across }))
-                let s = world_to_screen(p.x, p.y, demo.ui.cam, INIT_W.to_f32(), INIT_H.to_f32())
-                if !tile_center_on_screen(s, INIT_W.to_f32(), INIT_H.to_f32()) { return false }
-                let offset = (s.y.to_u64() * INIT_W.to_u64() + s.x.to_u64()) * 4u64
-                for c in offset..(offset + 3u64) { brightness += pixels[c].to_u64() }
+        if !ridge_tile(demo, pixels, bare, gx, gy, true) ||
+           !ridge_tile(demo, pixels, bare, gx + dx, gy + dy, false) { return false }
+    }
+    check_rock_foot(demo.ui.cam, face, x + dx, y + dy, length, pixels)
+}
+
+priv fn check_rock_foot(
+    cam: Camera25D, face: sim.Dir, x: u64, y: u64, length: u64, pixels: Vec<u8>,
+) -> bool needs { std.sys.Stdio } {
+    let vw = INIT_W.to_f32()
+    let vh = INIT_H.to_f32()
+    // Sum parallel rows from 20 px up the rock to 14 px onto the floor.
+    let rows = Vec.filled(35u64, 0u64)
+    let detail = 0u64
+    let foot = 0u64
+    for tile in 0..length {
+        for i in 4u64..36u64 {
+            let along = tile.to_f32() + i.to_f32() / 40.0
+            let p = if face is .East {
+                tile_to_world(x.to_f32(), y.to_f32() + along)
+            } else {
+                tile_to_world(x.to_f32() + along, y.to_f32())
             }
-            light.push(brightness)
+            let s = world_to_screen(p.x, p.y, cam, vw, vh)
+            if s.x < 0.0 || s.x >= vw || s.y < 20.0 || s.y + 16.0 >= vh { return false }
+            let stride = INIT_W.to_u64() * 4u64
+            // Follow the shadow separately in each column. A three-pixel
+            // average discounts dark flecks between the stones.
+            let darkest = std.u64.MAX
+            for row in 0..rows.len() {
+                let off = (s.y.to_u64() + row - 20u64) * stride + s.x.to_u64() * 4u64
+                let patch = 0u64
+                for c in off..(off + 3u64) {
+                    rows[row] += pixels[c].to_u64()
+                    if row < 4u64 { detail += abs_diff_u8(pixels[c], pixels[c + stride]) }
+                    patch += pixels[c].to_u64() + pixels[c + stride].to_u64() + pixels[c + 2u64 * stride].to_u64()
+                }
+                if row >= 8u64 && row <= 24u64 { darkest = std.num.min(darkest, patch) }
+            }
+            foot += darkest
         }
-        // Require a shadow at least 25% darker than both sides on every tile.
-        if demo.world.can_place(gx, gy, .RollerTrough) || !demo.world.can_place(gx + dx, gy + dy, .RollerTrough) ||
-           light[1u64] * 4u64 > std.num.min(light[0u64], light[2u64]) * 3u64 {
-            qa_log("ridge seed=$seed $face ($gx,$gy): face/foot/floor light=${light[0u64]}/${light[1u64]}/${light[2u64]}")
+    }
+    // A natural edge can have sharp individual stones. On the rejected
+    // bend the *whole run* brightened by over a quarter of the floor
+    // brightness in just two pixels. Look for that step anywhere near
+    // contact, and for a shadow darker than both textured rock and floor.
+    let wall = (rows[0u64] + rows[1u64] + rows[2u64] + rows[3u64]) / 4u64
+    let floor = (rows[32u64] + rows[33u64] + rows[34u64]) / 3u64
+    foot /= 3u64
+    let jump = 0u64
+    for row in 8u64..=26u64 {
+        if rows[row + 2u64] > rows[row] { jump = std.num.max(jump, rows[row + 2u64] - rows[row]) }
+    }
+    // Four face rows should average at least 5% local contrast.
+    let ok = detail * 5u64 > wall && foot * 5u64 > floor &&
+             foot * 4u64 <= std.num.min(wall, floor) * 3u64 && jump * 4u64 < floor
+    if !ok { qa_log("rock foot $face ($x,$y): wall/foot/floor=$wall/$foot/$floor detail=$detail jump=$jump") }
+    ok
+}
+
+priv fn check_ridge_foot(
+    seed: u64, face: sim.Dir, x: u64, y: u64, length: u64, mut pixels: Vec<u8>, mut bare: Vec<u8>,
+) -> bool needs { GpuHost, std.sys.Stdio } {
+    let demo = DemoSession.new_game(sim.WorldSettings { seed: seed }, FtInput {})
+    let half = length.to_f32() * 0.5
+    let center = tile_to_world(x.to_f32() + (if face is .East { 1.0 } else { half }),
+                               y.to_f32() + (if face is .East { half } else { 1.0 }))
+    demo.ui.cam = Camera25D { x: center.x, y: center.y, zoom: 0.96 }
+    render_frame_readback(demo.world, demo.ui, 0.0, false, 0.0, 0.0, mut pixels) &&
+    ridge_ground(demo, mut bare) && check_ridge_strip(demo, face, x, y, length, pixels, bare)
+}
+
+priv fn check_ridge_bend(out_dir: str, mut pixels: Vec<u8>, mut bare: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    let demo = DemoSession.new(.None)
+    for _ in 0..4u64 { demo.step(FtInput { wheel_y: 1.0, mouse_x: 640.0, mouse_y: 360.0 }, 0.0) }
+    qa_pan_to(mut demo, Vec2 { x: -880.0, y: 4400.0 })
+    if !capture_play(demo, "${out_dir}/12_play_ridge.png", mut pixels) || !ridge_ground(demo, mut bare) { return false }
+    let upper = check_ridge_strip(demo, .South, 60u64, 80u64, 3u64, pixels, bare)
+    let lower = check_ridge_strip(demo, .South, 64u64, 85u64, 3u64, pixels, bare)
+    let right = check_ridge_strip(demo, .East, 70u64, 81u64, 3u64, pixels, bare)
+    upper && lower && right
+}
+
+// Take a 5x5 RGB sum around a point near the camera centre.
+priv fn corner_light(pixels: Vec<u8>, cam: Camera25D, tx: f32, ty: f32) -> u64 {
+    let point = tile_to_world(tx, ty)
+    let s = world_to_screen(point.x, point.y, cam, INIT_W.to_f32(), INIT_H.to_f32())
+    let light = 0u64
+    for dy in 0u64..5u64 {
+        for dx in 0u64..5u64 {
+            let off = ((s.y.to_u64() + dy - 2u64) * INIT_W.to_u64() + s.x.to_u64() + dx - 2u64) * 4u64
+            for c in off..(off + 3u64) { light += pixels[c].to_u64() }
+        }
+    }
+    light
+}
+
+// Follow the shared vertex where the straight strips stop. Light should
+// fall from south to east without a dark slit, then drop at the foot.
+priv fn check_ridge_corner(seed: u64, x: f32, y: f32, mut pixels: Vec<u8>, mut bare: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    let demo = DemoSession.new_game(sim.WorldSettings { seed: seed }, FtInput {})
+    let center = tile_to_world(x, y)
+    for zoom in [0.96f32, 1.65] {
+        let cam = Camera25D { x: center.x, y: center.y, zoom: zoom }
+        demo.ui.cam = cam
+        if !render_frame_readback(demo.world, demo.ui, 0.0, false, 0.0, 0.0, mut pixels) { return false }
+        let gx = x.to_u64() - 1u64
+        let gy = y.to_u64() - 1u64
+        if !ridge_ground(demo, mut bare) || !ridge_tile(demo, pixels, bare, gx, gy, true) ||
+           !ridge_tile(demo, pixels, bare, gx + 1u64, gy, false) ||
+           !ridge_tile(demo, pixels, bare, gx, gy + 1u64, false) { return false }
+        let south = corner_light(pixels, cam, x - 0.75, y - 0.55)
+        let join = corner_light(pixels, cam, x - 0.65, y - 0.65)
+        let east = corner_light(pixels, cam, x - 0.55, y - 0.75)
+        // Compare the shadow beneath the shared vertex with the rock
+        // on both sides of the join. Stones can shift the darkest patch up or down.
+        let floor = corner_light(pixels, cam, x + 0.20, y + 0.20)
+        let foot = floor
+        for offset in [-0.20f32, -0.15, -0.10, -0.05, 0.0, 0.05] {
+            foot = std.num.min(foot, corner_light(pixels, cam, x + offset, y + offset))
+        }
+        if south * 5u64 < east * 6u64 || join * 4u64 < east * 3u64 ||
+           foot * 5u64 <= floor || foot * 4u64 > std.num.min((south + join + east) / 3u64, floor) * 3u64 {
+            qa_log("ridge corner seed=$seed zoom=$zoom south/join/east=$south/$join/$east foot/floor=$foot/$floor")
             return false
         }
     }
@@ -765,10 +885,13 @@ priv fn check_play(out_dir: str, mut before: Vec<u8>, mut after: Vec<u8>) -> boo
     let defaults = sim.WorldSettings {}
     let settings = sim.WorldSettings { seed: 19u64, clearance: sim.MAX_CLEARANCE }
     let alternate = DemoSession.new_game(settings, FtInput {})
-    if !check_ridge_foot(0u64, .East, 43u64, 38u64, 4u64, mut before) ||
-       !check_ridge_foot(0u64, .South, 44u64, 34u64, 5u64, mut before) ||
-       !check_ridge_foot(1u64, .East, 40u64, 51u64, 5u64, mut before) ||
-       !check_ridge_foot(1u64, .South, 37u64, 55u64, 4u64, mut before) ||
+    if !check_ridge_bend(out_dir, mut before, mut after) ||
+       !check_ridge_foot(0u64, .East, 43u64, 38u64, 4u64, mut before, mut after) ||
+       !check_ridge_foot(0u64, .South, 44u64, 34u64, 5u64, mut before, mut after) ||
+       !check_ridge_foot(1u64, .East, 40u64, 51u64, 5u64, mut before, mut after) ||
+       !check_ridge_foot(1u64, .South, 37u64, 55u64, 4u64, mut before, mut after) ||
+       !check_ridge_corner(1u64, 41.0, 56.0, mut before, mut after) ||
+       !check_ridge_corner(12u64, 49.0, 40.0, mut before, mut after) ||
        !check_opening_iron(demo, defaults, "${out_dir}/10_launch.png", mut before, mut after) ||
        !check_quarry_corner(demo, before) ||
        !check_opening_iron(alternate, settings, "${out_dir}/12_play_seed19.png", mut before, mut after) ||

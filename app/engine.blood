@@ -108,6 +108,9 @@ pub extern service GpuHost {
 
     fn draw_ridge_face(x: i32, y: i32, length: i32, south: i32, half_w: f32, half_h: f32) = "ft_draw_ridge_face"
 
+    fn draw_ridge_corner(x: i32, y: i32, half_w: f32, half_h: f32) = "ft_draw_ridge_corner"
+    fn draw_talus(half_w: f32, half_h: f32) = "ft_draw_talus"
+
     fn draw_cliff_terrain(
         origin_x: f32, origin_y: f32, cols: i32, rows: i32, border: i32,
         half_w: f32, half_h: f32, rear_height: f32, front_height: f32,
@@ -1614,7 +1617,6 @@ priv fn cliff_or_margin(w: sim.World, x: i64, y: i64) -> bool {
 @derive(Copy)
 priv struct AlpineRoot {
     p: Vec2,
-    corner: bool = false,
 }
 
 // Within the map, foliage is rooted only in unbuildable rock.
@@ -1649,7 +1651,29 @@ priv fn alpine_root(w: sim.World, x: i64, y: i64, salt: u64) -> Option<AlpineRoo
     let foot = if raised { 0.86 } else { 0.53 }
     if east { tx = x.to_f32() + foot }
     if south { ty = y.to_f32() + foot }
-    .Some(AlpineRoot { p: surface_to_world(w, tx, ty), corner: east && south })
+    .Some(AlpineRoot { p: surface_to_world(w, tx, ty) })
+}
+
+// Keep the full root mat on a broad shelf. Rank sites in map space so a
+// nearby stand cannot appear or disappear when its neighbour pans offscreen.
+priv fn alpine_shelf(w: sim.World, terrain: [u8], x: i64, y: i64, seed: u64) -> bool {
+    let rank = hash_unit(x.to_u64(), y.to_u64(), seed)
+    for j in 0u64..5u64 {
+        for i in 0u64..5u64 {
+            let gx = x + i.to_i64() - 2
+            let gy = y + j.to_i64() - 2
+            if !sim.in_bounds(w.width, w.height, gx, gy) ||
+               !ridge_rock(terrain[sim.cell_idx(w.width, gx.to_u64(), gy.to_u64())]) {
+                // Require solid support in the inner 3x3. The outer ring
+                // only sets spacing between neighbouring stands.
+                if i > 0u64 && i < 4u64 && j > 0u64 && j < 4u64 { return false }
+                continue
+            }
+            let other = hash_unit(gx.to_u64(), gy.to_u64(), seed)
+            if other > rank || (other == rank && (gy < y || (gy == y && gx < x))) { return false }
+        }
+    }
+    true
 }
 
 // Once the rock mask has excluded the raised ledges, reuse it to keep trees
@@ -1685,6 +1709,11 @@ priv fn draw_ridge_faces(w: sim.World, mut terrain: Vec<u8>, bounds: TileBounds,
                 let y = if south { line } else { start }
                 GpuHost.draw_ridge_face(x.to_i32(), y.to_i32(), (pos - start).to_i32(),
                                         if south { 1 } else { 0 }, HALF_W, HALF_H)
+                // South runs are drawn second. Ground ahead of their last tile
+                // also ends the east run if it was marked on the first pass.
+                if south && terrain[i - along] == RIDGE_FACE {
+                    GpuHost.draw_ridge_corner(pos.to_i32(), (line + 1u64).to_i32(), HALF_W, HALF_H)
+                }
                 for k in start..pos { terrain[line * across + k * along] = RIDGE_FACE }
             }
             start = pos + 1u64
@@ -1708,20 +1737,24 @@ priv fn draw_alpine_scenery(w: sim.World, terrain: [u8], seed: u64, cam: Camera2
             let i = (x + 32768).to_u64()
             let j = (y + 32768).to_u64()
             let salt = tile_hash(i, j, seed)
-            let grove = hash_unit(i / 3u64, j / 3u64, seed)
             let outside = !sim.in_bounds(w.width, w.height, x, y)
-            if !outside && terrain[sim.cell_idx(w.width, x.to_u64(), y.to_u64())] == RIDGE_FACE { continue }
-            let density = if outside { 0.025 + 0.29 * grove * grove } else { 0.10 + 0.64 * grove * grove }
-            if outside && hash_unit(i, j, salt) > density { continue }
+            let cell = if outside { 0u8 } else { terrain[sim.cell_idx(w.width, x.to_u64(), y.to_u64())] }
+            if cell == RIDGE_FACE { continue }
+            if cell == 3u8 {
+                if !alpine_shelf(w, terrain, x, y, seed) { continue }
+            } else {
+                let grove = hash_unit(i / 3u64, j / 3u64, seed)
+                let density = if outside { 0.025 + 0.29 * grove * grove } else { 0.10 + 0.64 * grove * grove }
+                if hash_unit(i, j, salt) > density { continue }
+            }
             let .Some(site) = alpine_root(w, x, y, salt) else { continue }
-            if !site.corner && hash_unit(i, j, salt) > density { continue }
             let root = site.p
             // Keep the summit visible above the rim. Tall pines need at
             // least two clear tiles in the projected direction of the crown.
             let high = cliff_or_margin(w, x - 1, y - 1) && cliff_or_margin(w, x - 2, y - 2)
-            let pine = (site.corner || high) && hash_unit(i, j, salt ^ 4u64) < 0.76
+            let pine = high && hash_unit(i, j, salt ^ 4u64) < 0.76
             let size = hash_unit(i, j, salt ^ 5u64)
-            let span = if pine && high { 85.0 + 67.0 * size } else if pine { 68.0 + 29.0 * size } else { 54.0 + 39.0 * size }
+            let span = if pine { 85.0 + 67.0 * size } else { 54.0 + 39.0 * size }
             let light = 0.78 + 0.22 * hash_unit(i, j, salt ^ 6u64)
             let flip = (salt & 1u64).to_i32()
             draw_world_sprite(TEX_SHADOW, BLEND_ALPHA, root.x + span * 0.08, root.y + span * 0.04,
@@ -1807,6 +1840,7 @@ pub fn submit_world_25d(
         GpuHost.draw_rock_faces(terrain, w.width.to_i32(), w.height.to_i32(), HALF_W, HALF_H)
         draw_ridge_faces(w, mut terrain, bounds, .East)
         draw_ridge_faces(w, mut terrain, bounds, .South)
+        GpuHost.draw_talus(HALF_W, HALF_H)
     }
 
     // 2. Subtle Mineral Ore Patch Decals on resource tiles (so Miner placement spots read naturally!)

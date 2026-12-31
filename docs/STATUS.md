@@ -36,7 +36,15 @@ The [production test](../sim/world_tests.blood) uses the southeast corner of the
 
 **Straight south-facing ridge approved in play · 2026-12-31.** The [engine](../app/engine.blood) keeps trees off straight runs of at least three cliff tiles with rock immediately north and flat ground immediately south. The [renderer](../app/gpu25d.c) draws a sunlit face down to the first flat row. Placement rules are unchanged. On seed 0, the [five-belt run](roadmap.html#south-ridge) follows row 35 from column 44 to 48. The rock in row 34 blocks placement.
 
-Short runs, narrow spurs and other ridge orientations still use the existing [painted outcrops](../design/assets/alpine-outcrops.md). Where east and south faces meet, the renderer draws each straight run separately. Across the ford, copper and crystal use warm and cool tints of the iron artwork. The [approved quarry](visual-direction.md#generated-terrain-in-play) remains the standard for ordinary play across seeds and zoom levels.
+**Quarry ledge base approved in play · 2026-12-31.** On [seed 0 above and right of the Core](roadmap.html#ledge-base), the fixed 4×2 ledge now has fallen stones and a shadow that follows the uneven base around the rounded front corner. Belt placement is unchanged. The [GPU check](../app/main.blood) looks for a straight seam along the sunlit face.
+
+**Ridge bases approved in play · 2026-12-31.** On [seed 0 by the river](roadmap.html#river-cliff), the stepped cliff met the ground in straight dark lines. The [renderer](../app/gpu25d.c) now breaks up the edge with loose stones and shadows that follow the rock. The [engine](../app/engine.blood) limits trees to shelves wide enough for their roots. The first flat strip remains buildable.
+
+**Outside ridge corners approved in play · 2026-12-31.** Where both straight faces qualify and share an end tile, the [renderer](../app/gpu25d.c) carries the sunlit south face into the shaded east face. Placement is unchanged. The [turns above iron on seed 12 and near coal on seed 1](roadmap.html#outside-corner) take nine and ten belts respectively. Similar bands of rock repeat on large tips.
+
+Short runs, narrow spurs and other ridge orientations still use the existing [painted outcrops](../design/assets/alpine-outcrops.md). On seed 0, the [tip beside starting iron](roadmap.html#short-tip) at (43, 41) has a two-tile south face, below the three-tile minimum.
+
+Across the ford, copper and crystal use warm and cool tints of the iron artwork. The [approved quarry](visual-direction.md#generated-terrain-in-play) remains the standard for ordinary play across seeds and zoom levels.
 
 The [Core diagnostic](../README.md#optional-core-diagnostics) compares generated worlds on seeds 0 and 19 at 9×9, hides the production panels and marks the gap in the wall. The river comparisons below use the 48×32 demo and its original coordinates. In either comparison, confirming **Restart game** clears both layouts and starts ordinary play.
 
