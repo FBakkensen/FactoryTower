@@ -30,7 +30,7 @@ priv fn check_start_square(w: World, site: CoreSite, radius: u64) {
                 assert w.building_cell(x, y).build is .Core
             } else {
                 assert c.build is .Empty
-                assert w.can_place(x, y, .Smelter) && w.can_place(x, y, .RollerTrough)
+                assert w.can_place_smelter_tile(x, y) && w.can_place(x, y, .RollerTrough)
             }
         }
     }
@@ -154,7 +154,10 @@ priv fn check_flat_routes(mut w: World, site: CoreSite, deposits: StarterDeposit
         // Exercise real placement well outside each side of the old map.
         if (x == 0u64 && !west_edge) || (x == w.width - 1u64 && !east_edge) ||
            (y < START_Y && north == 0u64) || (y >= START_Y + MAP_H && south == 0u64) {
-            assert w.place(x, y, .Smelter, .East)
+            // An east-edge click removes the eastern half's owner.
+            let sx = std.num.min(x, w.width - 2)
+            if !w.can_place(sx, y, .Smelter) { continue }
+            assert w.place(sx, y, .Smelter, .East)
             assert w.remove(x, y)
             assert w.place(x, y, .RollerTrough, .East) && !w.cell(x, y).is_bridge
             assert w.remove(x, y)

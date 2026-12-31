@@ -1,0 +1,131 @@
+namespace sim
+
+test "four clear tiles place one smelter and any corner removes it" {
+    for y in 42u64..=43 {
+        for x in 55u64..=56 {
+            let w = World.generate(WorldSettings {})
+            assert w.place(x, y, .RollerTrough, .East)
+            seed_ore(mut w, x, y)
+            let loaded = w.cell(x, y)
+            assert !w.can_place(55, 42, .Smelter)
+            assert !w.place_smelter(55, 42, .South, true)
+            assert w.cell(x, y) == loaded && w.power_demand_mw == 0
+            assert w.remove(x, y)
+            assert w.place(55, 42, .Smelter, .South)
+            assert w.power_demand_mw == SMELTER_POWER_MW
+            assert w.smelter_anchor(x, y) == .Some(SmelterTile { x: 55, y: 42 })
+            assert w.building_cell(x, y).build is .Smelter
+            for kind in [BuildKind.RollerTrough, .Splitter, .Smelter, .Wall] {
+                assert !w.place(x, y, kind, .West)
+            }
+            assert w.remove(x, y)
+            assert w.power_demand_mw == 0 && w.can_place(55, 42, .Smelter)
+        }
+    }
+}
+
+test "a blocked far corner rejects the entire footprint" {
+    let w = World.generate(WorldSettings {})
+    assert !w.place(w.width - 1, 42, .Smelter, .North)
+    assert !w.place(55, w.height - 1, .Smelter, .East)
+    assert !w.place(54, 45, .Smelter, .South) // Core pad starts at (55,46).
+    for terrain in [TileKind.River, .Cliff, .Plateau] {
+        w.cells[cell_idx(w.width, 56, 43)].terrain = terrain
+        assert !w.place(55, 42, .Smelter, .East)
+        assert w.cell(55, 42).build is .Empty && w.power_demand_mw == 0
+    }
+}
+
+// Exercise each lane from an actual pair of neighboring belts. Keep the
+// unused belt loaded throughout, including after the first plate exits.
+priv fn check_lane(dir: Dir, mirrored: bool, lane: u64) {
+    let w = World.generate(WorldSettings {})
+    assert w.place_smelter(53, 42, dir, mirrored)
+    let horizontal = dir is .East || dir is .West
+    let forward = dir is .East || dir is .South
+    let back = if forward { 0u64 } else { 1u64 }
+    let input = SmelterTile { x: 53 + (if horizontal { back } else { lane }), y: 42 + (if horizontal { lane } else { back }) }
+    let output = SmelterTile { x: 53 + (if horizontal { 1 - back } else { lane }), y: 42 + (if horizontal { lane } else { 1 - back }) }
+    assert smelter_ports(53, 42, dir, mirrored) == SmelterPorts { intake: input, outlet: output }
+    for y in 42u64..=43 {
+        for x in 53u64..=54 {
+            for travel in [Dir.North, .East, .South, .West] {
+                assert w.smelter_accepts(x, y, travel) == (x == input.x && y == input.y && travel == dir)
+            }
+        }
+    }
+    let fx = (input.x.to_i64() - dir.dx()).to_u64()
+    let fy = (input.y.to_i64() - dir.dy()).to_u64()
+    let ox = (output.x.to_i64() + dir.dx()).to_u64()
+    let oy = (output.y.to_i64() + dir.dy()).to_u64()
+    let bx = if horizontal { fx } else { 53 + (1 - lane) }
+    let by = if horizontal { 42 + (1 - lane) } else { fy }
+    assert w.place(fx, fy, .RollerTrough, dir)
+    assert w.place(bx, by, .RollerTrough, dir)
+    assert w.place(ox, oy, .RollerTrough, dir)
+    seed_ore(mut w, fx, fy)
+    seed_ore(mut w, bx, by)
+    let travel = CARGO_TILE / w.balance.cargo_speed()
+    for _ in 0..(travel - 1) { w.step_tick() }
+    assert w.cell(53, 42).in_count == 0
+    w.step_tick()
+    assert w.cell(53, 42).in_count == 1 && w.cell(fx, fy).cargo_count() == 0
+    assert w.cell(bx, by).cargo(0).progress == CARGO_TILE
+    // Belt movement precedes work, so arrival is the first work tick.
+    assert w.cell(53, 42).work_ticks == 1000
+    for _ in 1..(w.balance.smelter_period() - 1) { w.step_tick() }
+    assert w.total_plates_smelted == 0
+    w.step_tick()
+    assert w.total_plates_smelted == 1 && w.cell(ox, oy).cargo(0).item is .IronPlate
+    assert w.cell(ox, oy).cargo(0).moved_tick == w.tick
+    assert w.cell(bx, by).cargo(0).item is .IronOre && w.cell(53, 42).in_count == 0
+}
+
+test "rotating and mirroring each smelter lane aligns intake and outlet" {
+    for dir in [Dir.North, .East, .South, .West] {
+        let lane = if dir is .North || dir is .East { 0u64 } else { 1u64 }
+        check_lane(dir, false, lane)
+        check_lane(dir, true, 1 - lane)
+    }
+}
+
+test "direct ore arrives on completion and starts work next tick in either update order" {
+    for dir in [Dir.East, .West] {
+        let mx = if dir is .East { 49u64 } else { 47u64 }
+        let sx = if dir is .East { 50u64 } else { 45u64 }
+        let sy = if dir is .East { 41u64 } else { 40u64 }
+        for offset in [false, true] {
+            let w = World.generate(WorldSettings {})
+            assert w.place(mx, 41, .Miner, dir)
+            assert w.place_smelter(sx, sy, dir, offset)
+            for _ in 0..w.balance.miner_period() { w.step_tick() }
+            assert w.total_ore_mined == 1 && !w.cell(sx, sy).worked
+            if offset {
+                assert w.cell(mx, 41).out_item is .IronOre
+                for _ in 0..w.balance.smelter_period() { w.step_tick() }
+                assert w.cell(sx, sy).in_count == 0 && w.total_plates_smelted == 0
+                assert w.total_ore_mined == 1 && w.cell(mx, 41).out_item is .IronOre
+            } else {
+                assert w.cell(sx, sy).in_count == 1 && w.cell(mx, 41).out_item is .None
+                w.step_tick()
+                assert w.cell(sx, sy).worked && w.cell(sx, sy).work_ticks == 1000
+                for _ in 1..w.balance.smelter_period() { w.step_tick() }
+                assert w.total_plates_smelted == 1 && w.cell(sx, sy).out_item is .IronPlate
+            }
+        }
+    }
+}
+
+test "splitter commits to the free arm when the straight arm faces the wrong smelter lane" {
+    let w = World.generate(WorldSettings {})
+    assert w.place(52, 43, .Splitter, .East)
+    assert w.place(53, 42, .Smelter, .East)
+    assert w.place(52, 44, .RollerTrough, .South)
+    seed_ore(mut w, 52, 43)
+    let travel = CARGO_TILE / w.balance.cargo_speed()
+    for _ in 0..(travel / 2) { w.step_tick() }
+    assert w.cell(52, 43).cargo(0).exit_dir == .Some(Dir.South)
+    for _ in (travel / 2)..travel { w.step_tick() }
+    assert w.cell(52, 44).cargo(0).item is .IronOre
+    assert w.cell(52, 43).cargo_count() == 0 && w.cell(53, 42).in_count == 0
+}

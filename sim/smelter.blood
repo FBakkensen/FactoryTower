@@ -1,0 +1,71 @@
+namespace sim
+
+@derive(Copy, Eq)
+pub struct SmelterTile {
+    pub x: u64,
+    pub y: u64,
+}
+
+@derive(Copy, Eq)
+pub struct SmelterPorts {
+    pub intake: SmelterTile,
+    pub outlet: SmelterTile,
+}
+
+/// Both tiles are inside the footprint. The unmirrored lane is on the
+/// left when looking in the direction of travel. Rotate around the centre.
+pub fn smelter_ports(x: u64, y: u64, dir: Dir, mirrored: bool) -> SmelterPorts {
+    let side = if mirrored { dir.right() } else { dir.left() }
+    let intake = SmelterTile {
+        x: if side.dx() > 0 || dir.dx() < 0 { x + 1 } else { x },
+        y: if side.dy() > 0 || dir.dy() < 0 { y + 1 } else { y },
+    }
+    let outlet = SmelterTile {
+        x: if side.dx() > 0 || dir.dx() > 0 { x + 1 } else { x },
+        y: if side.dy() > 0 || dir.dy() > 0 { y + 1 } else { y },
+    }
+    SmelterPorts { intake: intake, outlet: outlet }
+}
+
+/// As with the Core, only the minimum-coordinate anchor holds machine
+/// state. The terrain beneath the other tiles survives placement intact.
+pub fn World.smelter_anchor(w: World, x: u64, y: u64) -> Option<SmelterTile> {
+    if x >= w.width || y >= w.height { return .None }
+    let build = w.cell(x, y).build
+    if build is .Smelter { return .Some(SmelterTile { x: x, y: y }) }
+    if w.compact_quarry || !(build is .Empty) { return .None }
+    if x > 0 && w.cell(x - 1, y).build is .Smelter { return .Some(SmelterTile { x: x - 1, y: y }) }
+    if y > 0 && w.cell(x, y - 1).build is .Smelter { return .Some(SmelterTile { x: x, y: y - 1 }) }
+    if x > 0 && y > 0 && w.cell(x - 1, y - 1).build is .Smelter {
+        return .Some(SmelterTile { x: x - 1, y: y - 1 })
+    }
+    .None
+}
+
+pub fn World.can_place_smelter_tile(w: World, x: u64, y: u64) -> bool {
+    if x >= w.width || y >= w.height { return false }
+    let c = w.building_cell(x, y)
+    c.build is .Empty && c.cargo_count() == 0 && !(c.terrain is .River || c.terrain is .Cliff || c.terrain is .Plateau)
+}
+
+priv fn smelter_fits(w: World, x: u64, y: u64) -> bool {
+    if !w.can_place_smelter_tile(x, y) { return false }
+    w.can_place_smelter_tile(x + 1, y) && w.can_place_smelter_tile(x, y + 1) &&
+        w.can_place_smelter_tile(x + 1, y + 1)
+}
+
+pub fn World.place_smelter(mut w: World, x: u64, y: u64, dir: Dir, mirrored: bool) -> bool {
+    if !w.place(x, y, .Smelter, dir) { return false }
+    w.cells[cell_idx(w.width, x, y)].mirrored = mirrored
+    true
+}
+
+/// Check geometry independently of stock and power so stalled connections
+/// stay visible. Travel points from the sender into the receiving tile.
+pub fn World.smelter_accepts(w: World, x: u64, y: u64, travel: Dir) -> bool {
+    let .Some(anchor) = w.smelter_anchor(x, y) else { return false }
+    if w.compact_quarry { return true }
+    let c = w.cell(anchor.x, anchor.y)
+    let port = smelter_ports(anchor.x, anchor.y, c.dir, c.mirrored).intake
+    travel == c.dir && x == port.x && y == port.y
+}

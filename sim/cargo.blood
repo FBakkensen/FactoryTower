@@ -121,11 +121,19 @@ priv fn Cell.remove_first(mut c: Cell) {
     c.third = 0
 }
 
+// Resolve the actual entry tile before mapping storage to the anchor.
+// Splitter forecasts and committed transfers must agree on every edge.
+priv fn receiver_index(w: World, x: u64, y: u64, dir: Dir) -> Option<u64> {
+    let i = building_index(w, x, y)
+    if w.cells[i].build is .Smelter && !w.smelter_accepts(x, y, dir) { return .None }
+    .Some(i)
+}
+
 priv fn World.neighbor(w: World, idx: u64, dir: Dir) -> Option<u64> {
     let x = (idx % w.width).to_i64() + dir.dx()
     let y = (idx / w.width).to_i64() + dir.dy()
     if !in_bounds(w.width, w.height, x, y) { return .None }
-    .Some(building_index(w, x.to_u64(), y.to_u64()))
+    receiver_index(w, x.to_u64(), y.to_u64(), dir)
 }
 
 priv fn Cell.is_transport(c: Cell) -> bool {

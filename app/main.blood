@@ -865,6 +865,12 @@ priv fn check_ridge_corner(seed: u64, x: f32, y: f32, mut pixels: Vec<u8>, mut b
     true
 }
 
+// Aim at the intersection in the middle of the four-cell footprint.
+priv fn smelter_aim(x: u64, y: u64, cam: Camera25D, vw: f32, vh: f32) -> Vec2 {
+    let point = tile_to_world(x.to_f32() + 1.0, y.to_f32() + 1.0)
+    world_to_screen(point.x, point.y, cam, vw, vh)
+}
+
 // One ordinary seed 0 stroke from each machine. Advance the clock between
 // gestures so a press, correction or release cannot hide a reset batch.
 priv fn check_machine_drag(out_dir: str, mut pixels: Vec<u8>, mut bare: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
@@ -874,49 +880,69 @@ priv fn check_machine_drag(out_dir: str, mut pixels: Vec<u8>, mut bare: Vec<u8>)
     qa_pan_to(mut demo, tile_to_world(52.75, 43.25))
     demo.step(FtInput { wheel_y: 3.0, mouse_x: vw * 0.5, mouse_y: vh * 0.5 }, 0.0)
     let cam = demo.ui.cam
-    let source = tile_screen_center(48, 41, cam, vw, vh)
-    let side = tile_screen_center(48, 42, cam, vw, vh)
-    let corner = tile_screen_center(56, 41, cam, vw, vh)
-    let inlet = tile_screen_center(56, 42, cam, vw, vh)
+    let source = tile_screen_center(48, 40, cam, vw, vh)
+    let side = tile_screen_center(48, 41, cam, vw, vh)
+    let corner = tile_screen_center(56, 40, cam, vw, vh)
+    let inlet = tile_screen_center(56, 41, cam, vw, vh)
     let furnace = tile_screen_center(56, 43, cam, vw, vh)
     let outlet = tile_screen_center(56, 45, cam, vw, vh)
 
     demo.step(FtInput { tool_pressed: 3 }, 0.0)
     qa_click(mut demo, source)
     for _ in 0..demo.world.balance.miner_period() { demo.world.step_tick() }
-    let miner = demo.world.cell(48, 41)
+    let miner = demo.world.cell(48, 40)
     if !(miner.out_item is .IronOre) { return false }
     demo.step(FtInput { tool_pressed: 1 }, 0.0)
     demo.step(make_qa_input(source.x, source.y, 1, 1, 0), 0.0)
-    if demo.world.cell(48, 41) != miner || !qa_hover_matches(demo.ui, 48, 41) ||
+    if demo.world.cell(48, 40) != miner || !qa_hover_matches(demo.ui, 48, 40) ||
        !capture_play(demo, "${out_dir}/ux_drag_miner.png", mut pixels) { return false }
     demo.step(make_qa_input(side.x, side.y, 1, 0, 0), 0.0)
-    if demo.ui.hover_active || !(demo.world.cell(48, 42).build is .Empty) ||
+    if demo.ui.hover_active || !(demo.world.cell(48, 41).build is .Empty) ||
        !capture_play(demo, "${out_dir}/ux_drag_side.png", mut pixels) { return false }
     demo.step(make_qa_input(corner.x, corner.y, 1, 0, 0), 0.0)
     demo.step(make_qa_input(inlet.x, inlet.y, 1, 0, 0), 0.0)
     demo.step(make_qa_input(inlet.x, inlet.y, 0, 0, 1), 0.0)
-    if demo.world.cell(48, 41) != miner { return false }
+    if demo.world.cell(48, 40) != miner { return false }
 
-    // The turn left the tool pointing south. Click midway through the first batch.
+    // Ore reaches the last belt before the south-facing smelter is placed.
+    for _ in 0..(8 * sim.CARGO_TILE / demo.world.balance.cargo_speed() + 30) { demo.world.step_tick() }
+    let loaded = demo.world.cell(56, 41)
+    if !(loaded.cargo(0).item is .IronOre) { return false }
     demo.step(FtInput { tool_pressed: 4 }, 0.0)
-    qa_click(mut demo, furnace)
+    let overlap = smelter_aim(55, 41, cam, vw, vh)
+    demo.step(make_qa_input(overlap.x, overlap.y, 0, 0, 0), 0.15)
+    if demo.ui.smelter_anchor != (TilePos { x: 55, y: 41 }) || demo.world.can_place(55, 41, .Smelter) ||
+       !capture_play(demo, "${out_dir}/ux_smelter_overlap.png", mut pixels) { return false }
+    qa_click(mut demo, overlap)
+    if demo.world.cell(56, 41) != loaded || demo.world.power_demand_mw != demo.world.balance.value(.MinerPower) { return false }
+    // Both positions fit. Only the second puts the intake on column 56.
+    for x in [56u64, 55u64] {
+        let p = smelter_aim(x, 42, cam, vw, vh)
+        demo.step(make_qa_input(p.x, p.y, 0, 0, 0), 0.15)
+        let name = if x == 56 { "offset" } else { "aligned" }
+        if demo.ui.smelter_anchor != (TilePos { x: x.to_i64(), y: 42 }) || !demo.world.can_place(x, 42, .Smelter) ||
+           !capture_play(demo, "${out_dir}/ux_smelter_$name.png", mut pixels) { return false }
+    }
+    qa_click(mut demo, smelter_aim(55, 42, cam, vw, vh))
+    if !demo.world.smelter_accepts(56, 42, .South) || demo.world.smelter_accepts(55, 42, .South) { return false }
+
+    // Click the output tile midway through the first batch.
     let half = demo.world.balance.smelter_period() / 2
     for _ in 0..sim.TICKS_PER_MIN {
         demo.world.step_tick()
-        if demo.world.cell(56, 43).work_ticks == half * 1000 { break }
+        if demo.world.building_cell(56, 43).work_ticks == half * 1000 { break }
     }
-    let batch = demo.world.cell(56, 43)
+    let batch = demo.world.building_cell(56, 43)
     if !batch.worked || batch.work_ticks != half * 1000 || batch.in_count == 0 { return false }
     demo.step(FtInput { tool_pressed: 1 }, 0.0)
     qa_click(mut demo, furnace)
-    if demo.world.cell(56, 43) != batch || !(demo.world.cell(56, 44).build is .Empty) { return false }
+    if demo.world.building_cell(56, 43) != batch || !(demo.world.cell(56, 44).build is .Empty) { return false }
     demo.step(make_qa_input(furnace.x, furnace.y, 1, 1, 0), 0.0)
     if !qa_hover_matches(demo.ui, 56, 43) ||
        !capture_play(demo, "${out_dir}/ux_drag_smelter.png", mut pixels) { return false }
     demo.step(make_qa_input(outlet.x, outlet.y, 1, 0, 0), 0.0)
     demo.step(make_qa_input(outlet.x, outlet.y, 0, 0, 1), 0.0)
-    if demo.world.cell(56, 43) != batch { return false }
+    if demo.world.building_cell(56, 43) != batch { return false }
     // Keep the original local-hover and handoff checks independent of the full view.
     if !demo.ui.logistics_active() { return false }
     demo.step(FtInput { logistics_pressed: 1 }, 0.15)
@@ -936,7 +962,7 @@ priv fn check_machine_drag(out_dir: str, mut pixels: Vec<u8>, mut bare: Vec<u8>)
             demo.step(make_qa_input(furnace.x, furnace.y, 0, 0, 0), 1.0 / 60.0)
             let y = if elapsed < transfer { 44u64 } else { 45u64 }
             let plate = demo.world.cell(56, y).cargo(0)
-            if !qa_hover_matches(demo.ui, 56, 43) || demo.ui.machine_alpha(56, 43) != 1.0 ||
+            if !qa_hover_matches(demo.ui, 56, 43) || demo.ui.machine_alpha(55, 42) != 1.0 ||
                !(plate.item is .IronPlate) || plate.progress != (elapsed - half) * speed % sim.CARGO_TILE ||
                !render_frame_readback(demo.world, demo.ui, demo.world.tick.to_f32() / 60.0, true, 0.0, 0.0, mut pixels) { return false }
             least = std.num.min(least, cargo_contrast(demo, y, plate, pixels, mut bare))
@@ -967,9 +993,9 @@ priv fn cargo_contrast(demo: DemoSession, y: u64, cargo: sim.Cargo, pixels: Vec<
 }
 
 priv fn check_intake_ore(demo: DemoSession, pixels: Vec<u8>, mut bare: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
-    let ore = demo.world.cell(56, 42).cargo(1)
+    let ore = demo.world.cell(56, 41).cargo(1)
     if !(ore.item is .IronOre) { return false }
-    let changed = cargo_contrast(demo, 42, ore, pixels, mut bare)
+    let changed = cargo_contrast(demo, 41, ore, pixels, mut bare)
     qa_log("intake ore: tick=${demo.world.tick} progress=${ore.progress} visible=$changed/81")
     changed >= 24
 }
@@ -978,37 +1004,37 @@ priv fn check_intake_repair(mut demo: DemoSession, out_dir: str, mut pixels: Vec
     let vw = INIT_W.to_f32()
     let vh = INIT_H.to_f32()
     let acc = 0u64
-    let inlet = tile_screen_center(56, 42, demo.ui.cam, vw, vh)
+    let inlet = tile_screen_center(56, 41, demo.ui.cam, vw, vh)
     let hover = FtInput { mouse_x: inlet.x, mouse_y: inlet.y }
     let base = tile_screen_center(56, 43, demo.ui.cam, vw, vh)
     let prefix = "${out_dir}/ux_intake"
-    if demo.ui.settings_panel.view.global_grid || demo.ui.paused || demo.ui.machine_alpha(56, 43) != 1.0 { return false }
+    if demo.ui.settings_panel.view.global_grid || demo.ui.paused || demo.ui.machine_alpha(55, 42) != 1.0 { return false }
 
     for _ in 0..3 { demo.step_live(hover, TICK_NS, mut acc) }
-    let mid = demo.ui.machine_alpha(56, 43)
-    if !qa_hover_matches(demo.ui, 56, 42) || mid >= 1.0 ||
+    let mid = demo.ui.machine_alpha(55, 42)
+    if !qa_hover_matches(demo.ui, 56, 41) || mid >= 1.0 ||
        !capture_play(demo, "${prefix}_fading.png", mut pixels) { return false }
     for _ in 0..6 { demo.step_live(hover, TICK_NS, mut acc) }
-    let faded = demo.ui.machine_alpha(56, 43)
-    let moving = demo.world.cell(56, 42).cargo(1)
+    let faded = demo.ui.machine_alpha(55, 42)
+    let moving = demo.world.cell(56, 41).cargo(1)
     if faded >= mid || faded > 0.40 ||
        !capture_play(demo, "${prefix}_belt.png", mut pixels) || !check_intake_ore(demo, pixels, mut bare) { return false }
     for _ in 0..12 { demo.step_live(hover, TICK_NS, mut acc) }
-    let later = demo.world.cell(56, 42).cargo(1)
+    let later = demo.world.cell(56, 41).cargo(1)
     if later.moved_tick != moving.moved_tick || later.progress != moving.progress + 12 * demo.world.balance.cargo_speed() ||
        !capture_play(demo, "${prefix}_moving.png", mut pixels) || !check_intake_ore(demo, pixels, mut bare) { return false }
 
     for _ in 0..9 { demo.step_live(FtInput { mouse_x: base.x, mouse_y: base.y }, TICK_NS, mut acc) }
-    if !qa_hover_matches(demo.ui, 56, 43) || demo.ui.machine_alpha(56, 43) != 1.0 ||
+    if !qa_hover_matches(demo.ui, 56, 43) || demo.ui.machine_alpha(55, 42) != 1.0 ||
        !capture_play(demo, "${prefix}_base.png", mut pixels) || !check_intake_ore(demo, pixels, mut bare) { return false }
 
     for _ in 0..9 { demo.step_live(hover, TICK_NS, mut acc) }
     demo.step_live(FtInput { mouse_x: inlet.x, mouse_y: inlet.y, mouse_right_pressed: 1, mouse_right_down: 1 }, TICK_NS, mut acc)
     demo.step_live(hover, TICK_NS, mut acc)
-    if !(demo.world.cell(56, 42).build is .Empty) || !(demo.world.cell(56, 41).build is .RollerTrough) ||
-       !(demo.world.cell(56, 43).build is .Smelter) || !(demo.world.cell(56, 44).build is .RollerTrough) ||
-       !demo.world.can_place(56, 42, .RollerTrough) || !(demo.ui.preview_dir(demo.world) is .South) ||
-       demo.ui.machine_alpha(56, 43) > 0.40 || !capture_play(demo, "${prefix}_preview.png", mut pixels) { return false }
+    if !(demo.world.cell(56, 41).build is .Empty) || !(demo.world.cell(56, 40).build is .RollerTrough) ||
+       !(demo.world.building_cell(56, 43).build is .Smelter) || !(demo.world.cell(56, 44).build is .RollerTrough) ||
+       !demo.world.can_place(56, 41, .RollerTrough) || !(demo.ui.preview_dir(demo.world) is .South) ||
+       demo.ui.machine_alpha(55, 42) > 0.40 || !capture_play(demo, "${prefix}_preview.png", mut pixels) { return false }
     // Sample the belt ghost itself, away from the arrows and tile outline.
     if !render_frame_readback(demo.world, demo.ui, demo.world.tick.to_f32() / 60.0, false, 0.0, 0.0, mut bare) ||
        terrain_pixel_diff(pixels, bare, inlet, 10) < 24 { return false }
@@ -1019,51 +1045,84 @@ priv fn check_intake_repair(mut demo: DemoSession, out_dir: str, mut pixels: Vec
     for _ in 0..2 { demo.step_live(rotate, TICK_NS, mut acc) }
     qa_click(mut demo, inlet)
     for _ in 0..(sim.CARGO_TILE / demo.world.balance.cargo_speed()) { demo.step_live(hover, TICK_NS, mut acc) }
-    let blocked = demo.world.cell(56, 41).cargo(0)
-    if !qa_hover_matches(demo.ui, 56, 42) || !(demo.world.cell(56, 42).build is .RollerTrough) ||
-       !(demo.world.cell(56, 42).dir is .North) || !(demo.world.cell(56, 41).dir is .South) ||
+    let blocked = demo.world.cell(56, 40).cargo(0)
+    if !qa_hover_matches(demo.ui, 56, 41) || !(demo.world.cell(56, 41).build is .RollerTrough) ||
+       !(demo.world.cell(56, 41).dir is .North) || !(demo.world.cell(56, 40).dir is .South) ||
        !(blocked.item is .IronOre) || blocked.progress != sim.CARGO_TILE ||
        !capture_play(demo, "${prefix}_blocked.png", mut pixels) { return false }
-    let visible = cargo_contrast(demo, 41, blocked, pixels, mut bare)
+    let visible = cargo_contrast(demo, 40, blocked, pixels, mut bare)
     qa_log("blocked intake: visible=$visible/81")
     if visible < 24 { return false }
 
     for _ in 0..2 { demo.step_live(rotate, TICK_NS, mut acc) }
     demo.step_live(make_qa_input(inlet.x, inlet.y, 1, 1, 0), TICK_NS, mut acc)
     demo.step_live(make_qa_input(inlet.x, inlet.y, 0, 0, 1), TICK_NS, mut acc)
-    if !(demo.world.cell(56, 42).build is .RollerTrough) || demo.world.last_minute(56, 42).iron_ore != 0 { return false }
+    if !(demo.world.cell(56, 41).build is .RollerTrough) || demo.world.last_minute(56, 41).iron_ore != 0 { return false }
     // Count an exit from the replacement belt. Old plates still reach the Core during a break.
     let wait = sim.CARGO_TILE / demo.world.balance.cargo_speed() + demo.world.balance.smelter_period()
     for _ in 0..wait {
         demo.step_live(hover, TICK_NS, mut acc)
-        if demo.world.last_minute(56, 42).iron_ore > 0 {
+        if demo.world.last_minute(56, 41).iron_ore > 0 {
             return capture_play(demo, "${prefix}_repaired.png", mut pixels)
         }
     }
     false
 }
 
+priv fn port_pixels(cam: Camera25D, pixels: Vec<u8>, edge: Vec2, output: bool, radius: u64) -> u64 {
+    let p = world_to_screen(edge.x, edge.y - 6.0, cam, INIT_W.to_f32(), INIT_H.to_f32())
+    if !crossing_in_view(p, cam) { return 0 }
+    let count = 0u64
+    for dy in 0..=(2 * radius) {
+        for dx in 0..=(2 * radius) {
+            let i = ((p.y.to_u64() + dy - radius) * INIT_W.to_u64() + p.x.to_u64() + dx - radius) * 4
+            let r = pixels[i]
+            let g = pixels[i + 1]
+            let b = pixels[i + 2]
+            if (!output && r < 170 && g > 200 && b > 210) ||
+               (output && r > 210 && g > 150 && b < 150) { count += 1 }
+        }
+    }
+    count
+}
+
 // Sample the cyan intake and amber outlet on the remote smelter, well
 // outside the cursor's local grid. Both arrows should survive a live drag.
 priv fn remote_ports(cam: Camera25D, pixels: Vec<u8>) -> bool {
-    for y in [43u64, 44u64] {
-        let edge = tile_to_world(56.5, y.to_f32())
-        let p = world_to_screen(edge.x, edge.y - 6.0, cam, INIT_W.to_f32(), INIT_H.to_f32())
-        if !crossing_in_view(p, cam) { return false }
-        let count = 0u64
-        for dy in 0..9 {
-            for dx in 0..9 {
-                let i = ((p.y.to_u64() + dy - 4) * INIT_W.to_u64() + p.x.to_u64() + dx - 4) * 4
-                let r = pixels[i]
-                let g = pixels[i + 1]
-                let b = pixels[i + 2]
-                if (y == 43 && r < 170 && g > 200 && b > 210) ||
-                   (y == 44 && r > 210 && g > 150 && b < 150) { count += 1 }
-            }
-        }
-        if count < 12 { return false }
+    port_pixels(cam, pixels, tile_to_world(56.5, 42.0), false, 4) >= 12 &&
+    port_pixels(cam, pixels, tile_to_world(56.5, 44.0), true, 4) >= 12
+}
+
+// Two miners on opposite edges of one patch. Whichever machine draws
+// last, the cyan intake must stay inside the amber direct-transfer arrow.
+priv fn check_direct_ports(out_dir: str, mut pixels: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    let demo = DemoSession.new(.None)
+    let vw = INIT_W.to_f32()
+    let vh = INIT_H.to_f32()
+    qa_pan_to(mut demo, tile_to_world(48.5, 41.5))
+    demo.step(FtInput { wheel_y: 4.0, mouse_x: vw * 0.5, mouse_y: vh * 0.5 }, 0.0)
+    let cam = demo.ui.cam
+    demo.step(FtInput { tool_pressed: 3 }, 0.0)
+    qa_click(mut demo, tile_screen_center(49, 41, cam, vw, vh))
+    demo.step(FtInput { tool_pressed: 4 }, 0.0)
+    qa_click(mut demo, smelter_aim(50, 41, cam, vw, vh))
+    for _ in 0..2 { demo.step(FtInput { rotate_pressed: 1 }, 0.0) }
+    qa_click(mut demo, smelter_aim(45, 40, cam, vw, vh))
+    demo.step(FtInput { tool_pressed: 3 }, 0.0)
+    qa_click(mut demo, tile_screen_center(47, 41, cam, vw, vh))
+    for _ in 0..(demo.world.balance.miner_period() + 1) { demo.world.step_tick() }
+    demo.step(FtInput { mouse_x: 70.0, mouse_y: 30.0, logistics_pressed: 1 }, 0.15)
+    if !demo.world.cell(50, 41).worked || !demo.world.cell(45, 40).worked ||
+       !capture_play(demo, "${out_dir}/ux_smelter_direct.png", mut pixels) { return false }
+    let ok = true
+    for x in [50u64, 47u64] {
+        let edge = tile_to_world(x.to_f32(), 41.5)
+        let cyan = port_pixels(cam, pixels, edge, false, 3)
+        let amber = port_pixels(cam, pixels, edge, true, 14)
+        qa_log("direct transfer x=$x: cyan=$cyan amber=$amber")
+        if cyan < 12 || amber < 20 { ok = false }
     }
-    true
+    ok
 }
 
 priv fn check_logistics(mut demo: DemoSession, out_dir: str, mut pixels: Vec<u8>, mut bare: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
@@ -1078,7 +1137,7 @@ priv fn check_logistics(mut demo: DemoSession, out_dir: str, mut pixels: Vec<u8>
     // The local check suppressed the automatic view. L now turns it on
     // manually, so switching away from Belt must leave the line readable.
     for _ in 0..9 { demo.step_live(hover, TICK_NS, mut acc) }
-    if demo.ui.logistics_active() || demo.ui.machine_alpha(56, 43) != 1.0 ||
+    if demo.ui.logistics_active() || demo.ui.machine_alpha(55, 42) != 1.0 ||
        !capture_play(demo, "${prefix}_ordinary.png", mut pixels) || remote_ports(demo.ui.cam, pixels) { return false }
     demo.step_live(toggle, TICK_NS, mut acc)
     demo.step_live(FtInput { tool_pressed: 4 }, TICK_NS, mut acc)
@@ -1088,27 +1147,27 @@ priv fn check_logistics(mut demo: DemoSession, out_dir: str, mut pixels: Vec<u8>
        !check_intake_ore(demo, pixels, mut bare) { return false }
     qa_click(mut demo, logistics_button_center(vw, vh))
     for _ in 0..9 { demo.step_live(hover, TICK_NS, mut acc) }
-    if demo.ui.logistics_active() || !(demo.ui.tool is .Smelter) || demo.ui.machine_alpha(56, 43) != 1.0 { return false }
+    if demo.ui.logistics_active() || !(demo.ui.tool is .Smelter) || demo.ui.machine_alpha(55, 42) != 1.0 { return false }
 
     qa_click(mut demo, dock_slot_center(1, vw, vh))
     for _ in 0..9 { demo.step_live(hover, TICK_NS, mut acc) }
     if !demo.ui.logistics_active() || !(demo.ui.tool is .Splitter) ||
        !capture_play(demo, "${prefix}_splitter.png", mut pixels) || !remote_ports(demo.ui.cam, pixels) { return false }
-    let ore = demo.world.cell(56, 42).cargo(1)
+    let ore = demo.world.cell(56, 41).cargo(1)
     let tick = demo.world.tick
     demo.step_live(FtInput { tool_pressed: 1 }, TICK_NS, mut acc)
     demo.step_live(make_qa_input(start.x, start.y, 1, 1, 0), TICK_NS, mut acc)
     for _ in 0..10 { demo.step_live(make_qa_input(end.x, end.y, 1, 0, 0), TICK_NS, mut acc) }
-    let later = demo.world.cell(56, 42).cargo(1)
+    let later = demo.world.cell(56, 41).cargo(1)
     if !demo.ui.drag_has_prev || !qa_hover_matches(demo.ui, 50, 43) || !demo.ui.logistics_active() ||
-       demo.ui.machine_alpha(56, 43) > 0.55 || later.moved_tick != ore.moved_tick ||
+       demo.ui.machine_alpha(55, 42) > 0.55 || later.moved_tick != ore.moved_tick ||
        demo.world.tick != tick + 12 || later.progress != ore.progress + 12 * demo.world.balance.cargo_speed() ||
        !capture_play(demo, "${prefix}_drag.png", mut pixels) || !remote_ports(demo.ui.cam, pixels) ||
        !check_intake_ore(demo, pixels, mut bare) { return false }
     demo.step_live(make_qa_input(end.x, end.y, 0, 0, 1), TICK_NS, mut acc)
     demo.step_live(toggle, TICK_NS, mut acc)
     for _ in 0..9 { demo.step_live(hover, TICK_NS, mut acc) }
-    !demo.ui.logistics_active() && !demo.ui.drag_has_prev && demo.ui.machine_alpha(56, 43) == 1.0 &&
+    !demo.ui.logistics_active() && !demo.ui.drag_has_prev && demo.ui.machine_alpha(55, 42) == 1.0 &&
     demo.world.cell(50, 42).build is .RollerTrough && demo.world.cell(50, 43).build is .RollerTrough &&
     capture_play(demo, "${prefix}_restored.png", mut pixels) && !remote_ports(demo.ui.cam, pixels)
 }
@@ -1199,7 +1258,7 @@ priv fn check_settings(out_dir: str, mut before: Vec<u8>, mut after: Vec<u8>) ->
     let start = sim.zone1_core_site(defaults.seed)
     let cam = demo.ui.cam
     demo.step(FtInput { tool_pressed: 4 }, dt)
-    qa_click(mut demo, tile_screen_center(start.x - 3u64, start.y, cam, vw, vh))
+    qa_click(mut demo, smelter_aim(start.x - 3u64, start.y, cam, vw, vh))
     if !(demo.world.cell(start.x - 3u64, start.y).build is .Smelter) { return false }
     for _ in 0..780u64 { demo.world.step_tick() }
     let f3 = FtInput { debug_pressed: 1 }
@@ -1365,16 +1424,17 @@ priv fn build_core_route(
     let sx = site.x + 3u64
     let gap = sim.START_X + 27u64
     for y in [site.y - 3u64, site.y] {
-        let p = tile_screen_center(sx, y, cam, vw, vh)
+        let p = smelter_aim(sx, y, cam, vw, vh)
         if !crossing_in_view(p, cam) || !(demo.world.cell(sx, y).build is .Empty) { return false }
         qa_click(mut demo, p)
-        if !qa_hover_matches(demo.ui, sx, y) || !(demo.world.cell(sx, y).build is .Smelter) { return false }
+        if demo.ui.smelter_anchor != (TilePos { x: sx.to_i64(), y: y.to_i64() }) ||
+           !(demo.world.cell(sx, y).build is .Smelter) { return false }
     }
     qa_click(mut demo, dock_slot_center(0, vw, vh))
-    for x in (sx + 1u64)..=gap {
+    for x in (sx + 2u64)..=gap {
         let p = tile_screen_center(x, site.y, cam, vw, vh)
         if !crossing_in_view(p, cam) || !(demo.world.cell(x, site.y).build is .Empty) { return false }
-        demo.step(make_qa_input(p.x, p.y, 1, if x == sx + 1u64 { 1 } else { 0 }, 0), dt)
+        demo.step(make_qa_input(p.x, p.y, 1, if x == sx + 2u64 { 1 } else { 0 }, 0), dt)
         if !qa_hover_matches(demo.ui, x, site.y) { return false }
         if x == gap { demo.step(make_qa_input(p.x, p.y, 0, 0, 1), dt) }
     }
@@ -1515,7 +1575,7 @@ priv fn check_core_sites(out_dir: str, mut before: Vec<u8>, mut after: Vec<u8>) 
         let sx = site.x + 3u64
         let gap = sim.START_X + 27u64
         if !(demo.world.cell(sx, site.y - 3u64).build is .Smelter) || !(demo.world.cell(sx, site.y).build is .Smelter) { return false }
-        for x in (sx + 1u64)..=gap {
+        for x in (sx + 2u64)..=gap {
             let c = demo.world.cell(x, site.y)
             if !(c.terrain is .Ground && c.build is .RollerTrough && c.dir is .East) || c.is_bridge { return false }
         }
@@ -1697,6 +1757,9 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
     let core_ok = check_core_sites(out_dir, mut pixels, mut ref_pixels)
     qa_log("QA_CHECK core_sites -> ${if core_ok { "PASS" } else { "FAIL" }}")
     if !core_ok { all_ok = false }
+    let direct_ok = check_direct_ports(out_dir, mut pixels)
+    qa_log("QA_CHECK direct_ports -> ${if direct_ok { "PASS" } else { "FAIL" }}")
+    if !direct_ok { all_ok = false }
     let drag_ok = check_machine_drag(out_dir, mut pixels, mut ref_pixels)
     qa_log("QA_CHECK machine_drag -> ${if drag_ok { "PASS" } else { "FAIL" }}")
     if !drag_ok { all_ok = false }

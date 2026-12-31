@@ -18,6 +18,8 @@ pub struct World {
     pub plateaus: Vec<PlateauStamp>,
     pub core_site: Option<CoreSite> = .None,
     pub settings: Option<WorldSettings> = .None,
+    // Preserve the painted quarry's fixed single-tile diagnostic layout.
+    pub compact_quarry: bool = false,
     pub balance: Balance = Balance {},
     pub minute: MinuteHistory = MinuteHistory {},
 
@@ -76,6 +78,7 @@ priv fn World.new_zone1_terrain(settings: WorldSettings, generated: bool) -> Wor
         height: height,
         tick: 0u64,
         cells: move cells,
+        compact_quarry: !generated,
         plateaus: [],
         total_ore_mined: 0u64,
         total_plates_smelted: 0u64,
@@ -220,17 +223,20 @@ pub fn World.is_core_pad(world: World, x: u64, y: u64) -> bool {
 
 priv fn building_index(world: World, x: u64, y: u64) -> u64 {
     if world.core_pad_at(x, y) is .Some(site) { return cell_idx(world.width, site.x, site.y) }
+    if world.smelter_anchor(x, y) is .Some(a) { return cell_idx(world.width, a.x, a.y) }
     cell_idx(world.width, x, y)
 }
 
-/// Resolve the whole pad to one receiver. Raw cells still hold just one powered Core.
+/// Resolve a Core pad or a smelter footprint to the one powered machine.
 pub fn World.building_cell(world: World, x: u64, y: u64) -> Cell {
     world.cells[building_index(world, x, y)]
 }
 
 pub fn World.can_place(world: World, x: u64, y: u64, kind: BuildKind) -> bool {
     if x >= world.width || y >= world.height { return false }
+    if kind is .Smelter && !world.compact_quarry { return smelter_fits(world, x, y) }
     let c = world.building_cell(x, y)
+    if c.build is .Smelter && !world.compact_quarry { return kind is .Empty }
     if c.terrain is .Cliff { return false }
     if c.build is .Core { return false }
     if c.terrain is .Plateau { return kind is .RollerTrough || kind is .Empty }
@@ -248,8 +254,10 @@ pub fn World.can_place(world: World, x: u64, y: u64, kind: BuildKind) -> bool {
 
 pub fn World.place(mut world: World, x: u64, y: u64, kind: BuildKind, dir: Dir) -> bool {
     if !world.can_place(x, y, kind) { return false }
+    if kind is .Empty && world.smelter_anchor(x, y).is_some() { return world.remove(x, y) }
     let idx = cell_idx(world.width, x, y)
     let c = world.cells[idx]
+    c.mirrored = false
     c.build = kind
     c.dir = dir
     c.is_bridge = (kind is .RollerTrough) && (c.terrain is .River)
@@ -270,8 +278,9 @@ pub fn World.place(mut world: World, x: u64, y: u64, kind: BuildKind, dir: Dir) 
 
 pub fn World.remove(mut world: World, x: u64, y: u64) -> bool {
     if !world.can_place(x, y, .Empty) { return false }
-    let idx = cell_idx(world.width, x, y)
+    let idx = building_index(world, x, y)
     let c = world.cells[idx]
+    c.mirrored = false
     if c.build is .Empty { return false }
     c.build = .Empty
     c.is_bridge = false
@@ -284,7 +293,7 @@ pub fn World.remove(mut world: World, x: u64, y: u64) -> bool {
     c.work_remainder = 0u64
     c.out_item = .None
     world.cells[idx] = c
-    world.clear_minute(x, y)
+    world.clear_minute(idx % world.width, idx / world.width)
     world.recompute_power()
     true
 }
@@ -328,7 +337,7 @@ priv fn try_accept(mut world: World, src: Cell, x: u64, y: u64, dir: Dir, item: 
     let nx = x.to_i64() + dir.dx()
     let ny = y.to_i64() + dir.dy()
     if !in_bounds(world.width, world.height, nx, ny) { return false }
-    let idx = building_index(world, nx.to_u64(), ny.to_u64())
+    let .Some(idx) = receiver_index(world, nx.to_u64(), ny.to_u64(), dir) else { return false }
     let dst = world.cells[idx]
     if !same_transport_level(src, dst) || !accepts_direction(dst, dir) { return false }
     match dst.build {
@@ -360,6 +369,39 @@ priv fn try_accept(mut world: World, src: Cell, x: u64, y: u64, dir: Dir, item: 
     }
 }
 
+priv fn feeds_smelter(w: World, x: u64, y: u64, dir: Dir) -> bool {
+    let nx = x.to_i64() + dir.dx()
+    let ny = y.to_i64() + dir.dy()
+    in_bounds(w.width, w.height, nx, ny) && w.smelter_accepts(nx.to_u64(), ny.to_u64(), dir)
+}
+
+priv fn step_miner(mut world: World, idx: u64, saturation: u64) {
+    let x = idx % world.width
+    let y = idx / world.width
+    let c = world.cells[idx]
+    c.worked = false
+    // Try to output previously finished item first
+    if !(c.out_item is .None) {
+        if try_accept(mut world, c, x, y, c.dir, c.out_item) {
+            c.out_item = .None
+        }
+    }
+    if c.out_item is .None {
+        if advance_work(mut c, world.balance.miner_ticks, saturation) {
+            let produced = match c.terrain {
+                .IronOre => ItemKind.IronOre,
+                .CoalOre => ItemKind.Coal,
+                _ => ItemKind.IronOre,
+            }
+            world.total_ore_mined += 1u64
+            if !try_accept(mut world, c, x, y, c.dir, produced) {
+                c.out_item = produced
+            }
+        }
+    }
+    world.cells[idx] = c
+}
+
 /// Advance the deterministic simulation by exactly 1 fixed tick (1/60 s).
 pub fn World.step_tick(mut world: World) {
     snapshot_plate_total(mut world)
@@ -372,6 +414,7 @@ pub fn World.step_tick(mut world: World) {
 
     // 2. Step Production Machines (Miners & Blast Smelters)
     let saturation = world.power_saturation()
+    let direct: Vec<u64> = []
 
     for y in 0..h {
         for x in 0..w {
@@ -381,29 +424,17 @@ pub fn World.step_tick(mut world: World) {
             c.worked = false
 
             if c.build is .Miner {
-                // Try to output previously finished item first
-                if !(c.out_item is .None) {
-                    if try_accept(mut world, c, x, y, c.dir, c.out_item) {
-                        c.out_item = .None
-                    }
+                // A direct handoff is an end-of-tick delivery. Let the smelter
+                // finish its own batch first, whichever side the miner is on.
+                if !world.compact_quarry && feeds_smelter(world, x, y, c.dir) {
+                    direct.push(idx)
+                } else {
+                    step_miner(mut world, idx, saturation)
                 }
-                if c.out_item is .None {
-                    if advance_work(mut c, world.balance.miner_ticks, saturation) {
-                        let produced = match c.terrain {
-                            .IronOre => ItemKind.IronOre,
-                            .CoalOre => ItemKind.Coal,
-                            _ => ItemKind.IronOre,
-                        }
-                        world.total_ore_mined += 1u64
-                        if !try_accept(mut world, c, x, y, c.dir, produced) {
-                            c.out_item = produced
-                        }
-                    }
-                }
-                world.cells[idx] = c
             } else if c.build is .Smelter {
+                let port = if world.compact_quarry { SmelterTile { x: x, y: y } } else { smelter_ports(x, y, c.dir, c.mirrored).outlet }
                 if !(c.out_item is .None) {
-                    if try_accept(mut world, c, x, y, c.dir, c.out_item) {
+                    if try_accept(mut world, c, port.x, port.y, c.dir, c.out_item) {
                         c.out_item = .None
                     }
                 }
@@ -412,7 +443,7 @@ pub fn World.step_tick(mut world: World) {
                         c.in_count -= 1u64
                         if c.in_count == 0u64 { c.in_item = .None }
                         world.total_plates_smelted += 1u64
-                        if !try_accept(mut world, c, x, y, c.dir, .IronPlate) {
+                        if !try_accept(mut world, c, port.x, port.y, c.dir, .IronPlate) {
                             c.out_item = .IronPlate
                         }
                     }
@@ -422,6 +453,7 @@ pub fn World.step_tick(mut world: World) {
             }
         }
     }
+    for idx in direct { step_miner(mut world, idx, saturation) }
 }
 
 pub fn World.count_items_in_world(world: World) -> u64 {
@@ -463,6 +495,10 @@ pub fn World.state_hash(world: World) -> u64 {
             h = (h ^ c.second) * 1099511628211u64
             h = (h ^ c.third) * 1099511628211u64
             h = (h ^ (c.held.to_u64() + c.following.to_u64() * 65536)) * 1099511628211u64
+        }
+        if c.build is .Smelter && !world.compact_quarry {
+            let lane = if c.mirrored { 1u64 } else { 0u64 }
+            h = (h ^ (i * 8 + input_rank(Dir.North, c.dir) * 2 + lane)) * 1099511628211u64
         }
         let v = c.in_count * 1000u64 + c.work_ticks + c.work_remainder * 1000000u64
         if v != 0u64 {

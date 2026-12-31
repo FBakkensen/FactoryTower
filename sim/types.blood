@@ -135,6 +135,7 @@ pub struct Cell {
     priv next_input: Dir = .North,
 
     // Machine state
+    pub mirrored: bool = false,
     pub in_item: ItemKind = .None,
     pub in_count: u64 = 0u64,
     // True on every tick of actual production, including the last tick of a batch.

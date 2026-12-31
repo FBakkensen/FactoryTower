@@ -12,16 +12,20 @@
 
 ## Logistics view
 
-**[Logistics view approved in play](roadmap.html#network) · 2026-12-31.** Ordinary games start and restart empty-handed. Select a belt or splitter to see the network behind machines before and during a drag. **[L](../README.md#controls)** toggles the view independently. Miners and smelters still occupy one tile each. The smelter takes ore from any side.
+**[Logistics view approved in play](roadmap.html#network) · 2026-12-31.** Ordinary games start and restart empty-handed. Select a belt or splitter to see the network behind machines before and during a drag. **[L](../README.md#controls)** toggles the view independently.
+
+## Smelter placement
+
+**[2×2 smelter approved in play](roadmap.html#smelter) · 2026-12-31.** In ordinary play, **4** previews a 2×2 smelter centred on the nearest grid intersection. **R** turns the preview and **F** swaps lanes. The preview marks the ore intake in cyan and the opposite plate outlet in amber. Once built, the [painted chute](../design/assets/smelter-lanes.md) meets the belt in the selected lane. Turn on **L** to see both arrows again. [All four tiles](../sim/smelter.blood) share one inventory, work cycle and power draw. Removing any tile clears the whole machine. The miner still occupies one tile. The prebuilt quarry keeps its original compact fixtures.
 
 ## Starting belts on machines
 
-**[Belt starts at machine bases approved in play](roadmap.html#machine-base) · 2026-12-31.** Press **1** and point at the base of a miner or smelter. When the amber arrow appears, [drag from the machine’s tile](../README.md#controls) along the arrow. A click leaves the machine, its stored items and work in progress intact. Moving sideways or backwards first lays nothing. Keep holding and move to the output side to start the belt.
+**[Belt starts at machine bases approved in play](roadmap.html#machine-base) · 2026-12-31.** Press **1** and point at the base of a miner or smelter. When the amber arrow appears, [drag from the machine’s base](../README.md#controls) along the arrow. A click leaves the machine, its stored items and work in progress intact. Moving sideways or backwards first lays nothing. Keep holding and move to the output side to start the belt.
 
 **Seed 0 · The first plate reaches the Core**
 
-- The [input check](../app/main.blood) starts on the loaded miner at (48, 41), corrects a sideways move and turns the belt toward the smelter at (56, 43).
-- Halfway through the batch, it clicks the working smelter and drags from its tile across two output tiles. The first plate reaches the Core six seconds after completion.
+- The [input check](../app/main.blood) starts on the miner at (48, 40) and turns the ore belt south at (56, 40). A smelter centred on the intersection (56, 43) takes ore at (56, 42).
+- Halfway through the batch, it clicks the working smelter and drags from the outlet across (56, 44) and (56, 45). The first plate reaches the Core six seconds after completion.
 
 ## Reaching a belt behind a smelter
 
@@ -29,7 +33,7 @@
 
 **Seed 0 · Only the intake belt should come out**
 
-- Point at (56, 42) on the line above. Look for the belt outline and moving ore. Right-click once, then replace the belt with **1** and a left-click facing the smelter.
+- Point at (56, 41) on the line above. Look for the belt outline and moving ore. Right-click once, then replace the belt with **1** and a left-click facing the smelter.
 - Watch for ore entering the furnace again. Turn off logistics view and hover over the base at (56, 43) to see the solid smelter and its immediately connected belts.
 
 ## Two-smelter flow

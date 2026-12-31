@@ -49,12 +49,12 @@ pub fn World.clear_minute(mut w: World, x: u64, y: u64) {
         if w.tick == 0 { return }
         w.minute.meters = Vec.filled(w.cells.len(), Meter {})
     }
-    w.minute.meters[cell_idx(w.width, x, y)] = Meter { started: w.tick }
+    w.minute.meters[building_index(w, x, y)] = Meter { started: w.tick }
 }
 
 pub fn World.last_minute(w: World, x: u64, y: u64) -> MinuteStats {
     if x >= w.width || y >= w.height { return MinuteStats {} }
-    let i = cell_idx(w.width, x, y)
+    let i = building_index(w, x, y)
     let c = w.cells[i]
     if !(c.build is .RollerTrough) && !(c.build is .Splitter) && !(c.build is .Smelter) { return MinuteStats {} }
     let meter = if w.minute.meters.is_empty() { Meter {} } else { w.minute.meters[i] }

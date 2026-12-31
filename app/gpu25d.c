@@ -1350,8 +1350,13 @@ static void reflect_splitter_deck(uint8_t *rgba, uint32_t w, uint32_t h) {
    A mask cell is at most five world pixels across at the current art scale. */
 static uint64_t coverage[FT_TEX_COUNT][64];
 
+static int is_structure_sprite(int32_t tex) {
+    return (tex >= FT_TEX_CORE && tex <= FT_TEX_WALL) ||
+           tex == FT_TEX_SMELTER_INNER || tex == FT_TEX_SMELTER_OUTER;
+}
+
 int32_t ft_sprite_overlap(int32_t tex, float x, float y, float rx, float ry) {
-    if (tex < FT_TEX_CORE || tex > FT_TEX_WALL || x + rx <= 0 || x - rx >= 1 ||
+    if (!is_structure_sprite(tex) || x + rx <= 0 || x - rx >= 1 ||
         y + ry <= 0 || y - ry >= 1) return 0;
     if (!g_eng.textures) return 1; /* Input-only tests without a GPU use the quad. */
     for (int row = (int)fmaxf(0, (y - ry) * 64); row < 64 && row < (y + ry) * 64; ++row) {
@@ -1375,6 +1380,8 @@ static int load_disk_sprites(void) {
         { FT_TEX_CLIFF_JOIN, "assets/sprites/cliff_join.png", "tex_cliff_join" },
         { FT_TEX_CORE,    "assets/sprites/core.png",          "tex_core" },
         { FT_TEX_SMELTER, "assets/sprites/smelter.png",       "tex_smelter" },
+        { FT_TEX_SMELTER_INNER, "assets/sprites/smelter_inner.png", "tex_smelter_inner" },
+        { FT_TEX_SMELTER_OUTER, "assets/sprites/smelter_outer.png", "tex_smelter_outer" },
         { FT_TEX_MINER,   "assets/sprites/miner.png",         "tex_miner" },
         { FT_TEX_WALL,    "assets/sprites/wall.png",          "tex_wall" },
         { FT_TEX_BRIDGE,  "assets/sprites/bridge.png",        "tex_bridge" },
@@ -1405,7 +1412,7 @@ static int load_disk_sprites(void) {
             if (!canvas) return 0;
             rgba = canvas;
         }
-        if (list[i].id >= FT_TEX_CORE && list[i].id <= FT_TEX_WALL) {
+        if (is_structure_sprite(list[i].id)) {
             uint64_t *mask = coverage[list[i].id];
             memset(mask, 0, sizeof(coverage[0]));
             for (uint32_t y = 0; y < h; ++y)
@@ -2026,6 +2033,7 @@ int32_t ft_poll_input(FtInput *out) {
                         case SDL_SCANCODE_F3: out->debug_pressed = 1; break;
                         case SDL_SCANCODE_L: out->logistics_pressed = 1; break;
                         case SDL_SCANCODE_R: out->rotate_pressed = 1; break;
+                        case SDL_SCANCODE_F: out->mirror_pressed = 1; break;
                         case SDL_SCANCODE_X: out->remove_pressed = 1; break;
                         case SDL_SCANCODE_SPACE: out->pause_pressed = 1; break;
                         case SDL_SCANCODE_M: out->mute_pressed = 1; break;
@@ -2041,6 +2049,7 @@ int32_t ft_poll_input(FtInput *out) {
            later events queued until the next input step. */
         if (out->mouse_left_pressed || out->mouse_right_pressed || out->remove_pressed ||
             out->digit_pressed >= 0 || out->backspace_pressed || out->logistics_pressed ||
+            out->rotate_pressed || out->mirror_pressed ||
             out->debug_pressed || out->escape_pressed) {
             drained = false;
             break;

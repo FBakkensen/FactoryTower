@@ -22,7 +22,7 @@ Open `docs/roadmap.html` in a browser to see how playtesting shapes the plan. Fo
 Run `./factorytower` to start on seed 0 with a 9×9 clearing around the Core in a **128×96 world**. Two iron deposits and one coal deposit lie outside the clearing. You can reach all three by flat belt. Pan past the quarry to find more building space between the ridges.
 
 1. Look for blue-grey iron. Press **3** and point at the edge of a deposit. Use **R** to aim the [quarry miner](design/assets/quarry-crusher.md) at open ground for its first belt, then click to place it.
-2. Press **4** to place a smelter. Press **1** and [drag from the miner’s tile](#controls) to the smelter. Start a second belt on the smelter’s tile and route it to any edge of the Core pad.
+2. Press **1** to [drag an ore belt from the miner](#controls). Press **4** and aim at a grid intersection beside its last belt. Line up the smelter’s cyan intake with the belt. **R** rotates the preview and **F** moves both ports to the other lane. Click to build, then use **1** to run a belt from the amber outlet to any edge of the Core pad.
 3. Watch **IRON PLATE** for the number of plates finished in the last 60 seconds of game time. During the first minute it shows the count since the game started and the elapsed time. **Made** tracks the total for this game. At [default balance](#balance), one miner can feed two smelters through a [splitter](design/assets/quarry-junctions.md) for a total of 60 plates per minute.
 
 ### Quarry demo
@@ -68,15 +68,18 @@ In ordinary play you start and restart empty-handed with logistics view off. Pic
 | **`1`–`5`** or **Click Build Dock** | Select Belt / Splitter / Miner / Smelter / Wall |
 | **`L`** or **Logistics** at the bottom of the last dock slot | Toggle logistics view with any tool or empty hands |
 | **`R`** or the arrow above **Logistics** | Rotate placement direction |
+| **`F`** | Mirror the 2×2 smelter preview across its direction of travel |
 | **`Tab`** (Core and river tests only) | Switch seeds at the same camera position and zoom. Both keep their edits until you confirm a restart or quit. |
 | **`F3`** | Open or close [Debug settings](#debug-settings). The simulation stops while the panel is open. |
 | **`Space`** · **`M`** · **`Esc`** | Pause · Mute audio · Close settings if open, otherwise quit |
 
-**Logistics view.** Select a belt (**1**) or splitter (**2**) to see belts and moving cargo behind machines before you click and throughout a drag. Pale chevrons show belt direction and both splitter exits. Cyan arrows mark connected inputs. Amber output arrows have a dark centre when disconnected and a cyan centre for a direct handoff to another machine or the Core. The current one-tile smelter accepts ore from any side.
+**Logistics view.** Select a belt (**1**) or splitter (**2**) to see belts and moving cargo behind machines before you click and throughout a drag. Pale chevrons show belt direction and both splitter exits. Cyan arrows mark inputs and amber arrows mark outputs. A dark centre means the port is disconnected. A cyan centre on an amber arrow marks a direct handoff to another machine or the Core.
 
 Turn the view on manually to keep it on across tool changes. If you turn it off while routing, it stays off even when switching between belts and splitters. Choose a different tool and return to belts or splitters to open it automatically again.
 
-**Starting a belt on a machine.** With **1** selected, point at the base of a miner or smelter until the amber output arrow appears. Hold the left mouse button on the machine’s tile and drag straight along the arrow before turning. If you start in the wrong direction, keep holding and move into line with the arrow.
+**Placing a smelter.** All four tiles must be clear. Green marks valid tiles and red marks obstructions. A blocked tile prevents placement and leaves the existing line and cargo untouched. Only the marked intake accepts ore. Right-click any of the four tiles to remove the entire smelter, including its stock and work in progress.
+
+**Starting a belt on a machine.** With **1** selected, point at the base of a miner or smelter until the amber output arrow appears. Hold the left mouse button on the miner or any tile of the smelter and drag out through the marked outlet before turning. If you start in the wrong direction, keep holding and move into line with the arrow.
 
 **Reaching a belt behind a smelter.** With logistics view off, point at the belt’s ground tile. Structures in the way fade smoothly so you can see the outline and moving ore. Right-click to remove the outlined belt. Point at the smelter’s base to see the furnace solid again, with cyan arrows for incoming belts and amber for output.
 
@@ -121,10 +124,10 @@ The [simulation tests](sim/world_tests.blood) locate iron for each layout and bu
 <details>
 <summary>Reproduce the placement test for debugging</summary>
 
-Run `./factorytower --core-test`. Turn on **F3 → World → Global grid** to count tiles. Press **4** to place the first smelter three tiles down-right from the Core center and the second three tiles up-right from the first. Press **1** to drag a belt down-right from beside the first smelter to the gold marker at (67, 47). The belt stays empty without an ore supply.
+Run `./factorytower --core-test`. Turn on **F3 → World → Global grid** to count tiles. Press **4** and place two east-facing smelters at the grid intersections below. Press **1** to drag a belt down-right from the second outlet to the gold marker at (67, 47). The belt stays empty without an ore supply.
 
-- **Seed 0 · Eight flat belts.** The Core is at (56, 47). Place smelters at (59, 47) and (59, 44). Start the belt at (60, 47).
-- **Seed 19 · Five flat belts.** Press **Tab**. The Core moves to (59, 47). Place smelters at (62, 47) and (62, 44). Start the belt at (63, 47).
+- **Seed 0 · Seven flat belts.** The Core is at (56, 47). Aim at (60, 45) and (60, 48). Start the belt at (61, 47).
+- **Seed 19 · Four flat belts.** Press **Tab**. The Core moves to (59, 47). Aim at (63, 45) and (63, 48). Start the belt at (64, 47).
 
 Press **Tab** again to return to seed 0. Both sites keep their edits until you confirm a restart or quit.
 

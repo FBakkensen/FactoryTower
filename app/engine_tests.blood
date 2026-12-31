@@ -2084,6 +2084,36 @@ test "logistics distinguishes open chutes, reverse feeds and direct machine tran
     assert miner.cell(16, 15).in_count == 1
 }
 
+test "logistics draws a direct miner handoff once from either side while local inspection keeps the intake" {
+    for dir in [sim.Dir.East, .West] {
+        let w = sim.World.generate(sim.WorldSettings {})
+        let x = if dir == .East { 50u64 } else { 47u64 }
+        assert w.place(49, 41, .Miner, dir)
+        assert w.place_smelter(x, 41, dir, dir == .West)
+        let ports: Vec<Port> = []
+        network_ports(w, tile_pos(49, 41), w.cell(49, 41), mut ports)
+        assert ports.len() == 1 && ports[0].output && ports[0].direct && ports[0].side == dir
+        let edge = port_position(ports[0])
+        network_ports(w, tile_pos(x, 41), w.cell(x, 41), mut ports)
+        assert ports.len() == 1 && ports[0].output && !ports[0].direct
+        ports.clear()
+        connected_ports(w, tile_pos(x, 41), w.cell(x, 41), mut ports)
+        assert ports.len() == 2 && !ports[0].output && ports[0].direct
+        let intake = port_position(ports[0])
+        assert intake.x == edge.x && intake.y == edge.y
+    }
+}
+
+test "comparison gap marker hides under a nonanchor smelter tile and returns on removal" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    let x = sim.START_X + 27u64
+    let y = sim.START_Y + 15u64
+    assert comparison_gap(w, .Some(0)) == .Some(tile_pos(x, y))
+    assert w.place_smelter(x - 1, y, .East, false)
+    assert w.cell(x, y).build is .Empty && comparison_gap(w, .Some(0)).is_none()
+    assert w.remove(x, y) && comparison_gap(w, .Some(0)).is_some()
+}
+
 test "logistics dock press owns held frames until release even over a loaded smelter" {
     provide { GpuHost } {
         for tool in [1i32, 5] {
@@ -2128,5 +2158,107 @@ test "production HUD blocks a held click but accepts a new build press in the re
         assert demo.world.cell(x, site.y).build is .Empty && !demo.ui.drag_has_prev
         demo.step(qa_mouse_input(p.x, p.y, 1, 1, 1), 0.0)
         assert demo.world.cell(x, site.y).build is .RollerTrough && demo.ui.drag_has_prev
+    }
+}
+
+test "four-tile furnace snaps the preview and placement to the nearest surface crossing" {
+    provide { GpuHost } {
+        let w = sim.World.generate(sim.WorldSettings {})
+        let center = tile_to_world(56.0, 43.0)
+        let ui = UiState.new_default()
+        for zoom in [CAM_MIN_ZOOM, 1.0, CAM_MAX_ZOOM] {
+            ui.cam = Camera25D { x: center.x, y: center.y, zoom: zoom }
+            for dx in [-0.49f32, 0.49] {
+                for dy in [-0.49f32, 0.49] {
+                    let p = tile_to_world(56.0 + dx, 43.0 + dy)
+                    let s = world_to_screen(p.x, p.y, ui.cam, 1280.0, 720.0)
+                    let hover = FtInput { tool_pressed: 4, mouse_x: s.x, mouse_y: s.y }
+                    step_ui_interaction(mut w, mut ui, hover, 0.12)
+                    assert ui.smelter_anchor == tile_pos(55, 42) && preview_smelter(ui, w)
+                    step_ui_interaction(mut w, mut ui, qa_mouse_input(s.x, s.y, 1, 1, 0), 0.12)
+                    assert w.cell(55, 42).build is .Smelter && !preview_smelter(ui, w)
+                    assert w.smelter_anchor(ui.hover_gx, ui.hover_gy) == .Some(sim.SmelterTile { x: 55, y: 42 })
+                    step_ui_interaction(mut w, mut ui, FtInput { mouse_x: s.x, mouse_y: s.y, mouse_right_pressed: 1 }, 0.12)
+                    assert w.can_place(55, 42, .Smelter)
+                }
+            }
+        }
+        assert snapped_smelter(tile_to_world(56.51, 42.49)) == tile_pos(56, 41)
+        assert snapped_smelter(tile_to_world(0.10, 0.05)) == TilePos { x: -1, y: -1 }
+    }
+}
+
+test "four-tile furnace preview and hover follow the real lane in all eight orientations" {
+    provide { GpuHost } {
+        let w = sim.World.generate(sim.WorldSettings {})
+        let center = tile_to_world(56.0, 43.0)
+        let ui = UiState { cam: Camera25D { x: center.x, y: center.y, zoom: 1.0 }, tool: .Smelter }
+        let dir = sim.Dir.East
+        for mirrored in [false, true] {
+            for turn in 0..4 {
+                let lane = sim.smelter_ports(55, 42, dir, mirrored)
+                let input = TilePos { x: lane.intake.x.to_i64() - dir.dx(), y: lane.intake.y.to_i64() - dir.dy() }
+                let output = TilePos { x: lane.outlet.x.to_i64() + dir.dx(), y: lane.outlet.y.to_i64() + dir.dy() }
+                let action = FtInput { mouse_x: 640.0, mouse_y: 360.0,
+                    rotate_pressed: if turn == 0 && !mirrored { 0 } else { 1 },
+                    mirror_pressed: if turn == 0 && mirrored { 1 } else { 0 } }
+                step_ui_interaction(mut w, mut ui, action, 0.12)
+                assert ui.place_dir == dir && ui.smelter_mirrored == mirrored && ui.ports.len() == 2
+                assert ui.ports[0].belt == input && !ui.ports[0].connected && !ui.ports[0].output
+                assert ui.ports[1].belt == output && !ui.ports[1].connected && ui.ports[1].output
+                // Project the near edge at deck height back onto the 512×482
+                // painting. It must meet the channel between throat and lip.
+                let art = furnace_sprite(ui.place_dir, ui.smelter_mirrored)
+                let inner = art.tex == TEX_SMELTER_INNER
+                assert inner || art.tex == TEX_SMELTER_OUTER
+                let throat = if inner { Vec2 { x: 297.0, y: 394.0 } } else { Vec2 { x: 427.0, y: 342.0 } }
+                let lip = if inner { Vec2 { x: 333.0, y: 444.0 } } else { Vec2 { x: 465.0, y: 386.0 } }
+                let intake = port_position(ui.ports[0])
+                let outlet = port_position(ui.ports[1])
+                let near = if intake.y > outlet.y { intake } else { outlet }
+                let sign: f32 = if art.flip == 0 { 1.0 } else { -1.0 }
+                let x = 256.0 + sign * (near.x - center.x) * 512.0 / art.w
+                let y = 482.0 + (near.y - center.y - 8.0 - art.w * 0.268) * 482.0 / art.h
+                let t = (y - throat.y) / (lip.y - throat.y)
+                assert t > 0.0 && t < 1.0
+                assert abs_f32(x - (throat.x + t * (lip.x - throat.x))) < 4.0
+                let ix = input.x.to_u64()
+                let iy = input.y.to_u64()
+                let ox = output.x.to_u64()
+                let oy = output.y.to_u64()
+                assert w.place(ix, iy, .RollerTrough, dir)
+                assert w.place(ox, oy, .RollerTrough, dir.right())
+                step_ui_interaction(mut w, mut ui, qa_mouse_input(640.0, 360.0, 1, 1, 0), 0.12)
+                assert ui.ports.len() == 2 && ui.ports[0].connected && ui.ports[1].connected
+                assert w.smelter_accepts(lane.intake.x, lane.intake.y, dir)
+                assert has_feeder(w, output.x, output.y, dir)
+                let missed = sim.smelter_ports(55, 42, dir, !mirrored)
+                assert !has_feeder(w, missed.outlet.x.to_i64() + dir.dx(), missed.outlet.y.to_i64() + dir.dy(), dir)
+                assert w.remove(ix, iy) && w.remove(ox, oy) && w.remove(55, 42)
+                dir = dir.cw()
+            }
+        }
+    }
+}
+
+test "four-tile furnace starts a belt from the chosen outlet on every base tile" {
+    provide { GpuHost } {
+        for x in 55u64..=56 {
+            for y in 42u64..=43 {
+                let w = sim.World.generate(sim.WorldSettings {})
+                assert w.place_smelter(55, 42, .South, false)
+                let before = w.cell(55, 42)
+                let ui = UiState.new_default()
+                let center = tile_to_world(56.0, 43.0)
+                ui.cam = Camera25D { x: center.x, y: center.y, zoom: 1.0 }
+                let source = qa_tile_center(x, y, ui.cam, 1280.0, 720.0)
+                step_ui_interaction(mut w, mut ui, qa_mouse_input(source.x, source.y, 1, 1, 0), 0.12)
+                assert ui.drag_prev_x == 56 && ui.drag_prev_y == 43 && ui.machine_alpha(55, 42) == 1.0
+                let next = qa_tile_center(56, 44, ui.cam, 1280.0, 720.0)
+                step_ui_interaction(mut w, mut ui, qa_mouse_input(next.x, next.y, 1, 0, 0), 0.12)
+                assert w.cell(56, 44).build is .RollerTrough && w.cell(56, 44).dir == .South
+                assert w.cell(55, 44).build is .Empty && w.cell(55, 42) == before
+            }
+        }
     }
 }

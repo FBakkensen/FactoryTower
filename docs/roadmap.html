@@ -298,29 +298,29 @@
       <p class="label">Next · Logistics</p>
       <a href="#terrain">Terrain and first delivery ↓</a>
     </div>
-    <h2 id="logistics">Line up a 2×2 smelter with a working belt</h2>
-    <p>Use the <a href="#network">approved logistics view</a> to see the last ore belt. The <a href="machine-interaction.md#place-and-turn-a-machine">planned smelter</a> needs four clear tiles and a dedicated intake. The current one still takes ore from any side.</p>
+    <h2 id="logistics">Place a 2×2 miner and watch it work</h2>
+    <p>Reuse the <a href="#smelter">approved smelter</a> preview for the miner. Its four tiles determine how much ore it can produce. Its single outlet determines where the first belt goes.</p>
     <ol class="steps" role="list">
       <li class="current">
         <div>
-          <h3>Preview the footprint and both ports</h3>
-          <p>Snap the preview to a grid intersection. Show clear tiles in green and blocked tiles in red. Match the foundation to all four occupied tiles. Put the intake and outlet on opposite edges along the same lane.</p>
+          <h3>Line up the outlet before building</h3>
+          <p>Snap the miner to a grid intersection. Show the iron under each tile and the <a href="machine-interaction.md#choose-miner-coverage">expected rate</a>. Rotate or mirror the preview to put the outlet beside a belt.</p>
         </div>
-        <p class="check"><strong>Only the aligned intake takes ore</strong>Move the preview one tile sideways beside a running ore belt. Check that you can spot the missed connection. Line up the intake and build. Ore should enter there and plates should leave on the opposite edge.</p>
+        <p class="check"><strong>Two iron tiles give 30 ore/min</strong>At the default rate, cover two iron tiles and two clear ground tiles. Build and <a href="#machine-base">drag from the base</a>. At full power with a clear belt, ore should leave the painted outlet every two seconds.</p>
       </li>
       <li>
         <div>
-          <h3>Turn the machine and fit the miner</h3>
-          <p>Use the same 2×2 placement rules for the miner and its single output. Rotate with R and mirror with F. Keep the occupied tiles, stock and progress when turning a placed machine.</p>
+          <h3>Animate the working miner</h3>
+          <p>Build the animation into the final miner artwork. Drive the moving parts from simulated work so the speed follows ore coverage, power and rate changes. Stop when a full output halts mining. Test that zero power also stops the animation and that restoring power resumes the interrupted cycle.</p>
         </div>
-        <p class="check"><strong>Start at the marked outlet</strong>Rotate or mirror the miner. <a href="#machine-base">Drag a belt from its base</a> and check that the first belt meets the indicated output.</p>
+        <p class="check"><strong>Spot a stopped miner in ordinary play</strong>At normal zoom with logistics view off, watch the miner beside a working smelter. Let the belt fill, then clear it. The miner should stop and restart with production. Lower and restore the Core supply in F3. The motion should slow and recover in step with the ore coming out.</p>
       </li>
       <li>
         <div>
-          <h3>Predict ore flow before building</h3>
-          <p>Preview a quarter of the miner’s full rate per iron tile covered. Let adjacent machines pass items directly between aligned, compatible ports.</p>
+          <h3>Feed the smelter directly</h3>
+          <p>Use the miner’s marked outlet and the smelter’s intake to plan a short line without a belt.</p>
         </div>
-        <p class="check"><strong>Feed a smelter directly</strong>Compare partial and full ore coverage. Try two smelter placements, one facing the miner’s output and one offset by a tile. Only the aligned pair should transfer ore.</p>
+        <p class="check"><strong>Only aligned ports transfer ore</strong>Compare a smelter facing the miner’s outlet with one offset by a tile. Watch the aligned furnace start work as ore arrives.</p>
       </li>
       <li>
         <div>
@@ -467,6 +467,8 @@
       <h2 id="approved">The generated opening</h2>
       <p>Start with just the Core and Bastion Wall in a 128×96 world. The seed varies the painted cliffs, river, two iron deposits and one coal deposit. The opening camera keeps the clearing and both iron deposits clear of the HUD. Flat belts can reach all three deposits across 124 tested seeds and all four starting sizes.</p>
       <p>In <strong>F3 → World</strong>, choose a seed and a 9×9 to 15×15 starting area. Confirming <strong>Restart game</strong> replaces your game and clears progress. Cancel keeps it. Grid and balance changes apply immediately and survive restarts until you quit.</p>
+      <h3 id="smelter">2×2 smelter · Approved in play 31 Dec 2026</h3>
+      <p>Press 4 and aim at a grid intersection. R turns the preview and F swaps lanes. The <a href="STATUS.md#smelter-placement">painted opening</a> meets the belt where the arrow pointed. Ore enters and plates leave on the same lane. A blocked tile prevents placement and protects the existing line.</p>
       <h3 id="network">Logistics view · Approved in play 31 Dec 2026</h3>
       <p>Start empty-handed. Choose a belt (1) or splitter (2) to see inputs, outputs, belt directions and moving cargo behind machines before and during a drag. Press L or click <a href="STATUS.md#logistics-view">Logistics</a> to toggle the view with any tool.</p>
       <h3 id="hidden-belt">Hidden belt repair · Approved in play 31 Dec 2026</h3>
@@ -502,8 +504,8 @@
   </section>
 
   <aside aria-labelledby="review">
-    <h2 id="review">Why start with the smelter?</h2>
-    <p>Players can now trace a working belt behind several machines. A smelter tests whether the preview makes both ends of a larger machine clear before placement. Reuse that footprint for the miner once the intake and outlet are easy to line up.</p>
+    <h2 id="review">Why animate the miner with its new footprint?</h2>
+    <p>The approved smelter now shows where the belt connects even with the arrows hidden. The miner needs the same consistency between its preview and its finished artwork. Adding motion at the same time lets players see how quickly it works and when it stops. Turning placed machines still needs a separate check that stock and progress survive.</p>
     <p>Two saturated belts already take turns at a belt merge in the <a href="simulation-research.md#42-logistics-checks">simulation tests</a>. Use measured transfers to check fair turns at machine ports and after interruptions.</p>
   </aside>
   <footer>

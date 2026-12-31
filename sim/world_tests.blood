@@ -292,7 +292,7 @@ test "Core pad protects nine cells and leaves three clear tiles on every side" {
                     assert !w.remove(x, y)
                 } else {
                     assert c.build is .Empty
-                    assert w.can_place(x, y, .Smelter) && w.can_place(x, y, .RollerTrough)
+                    assert w.can_place_smelter_tile(x, y) && w.can_place(x, y, .RollerTrough)
                 }
             }
         }
@@ -312,7 +312,7 @@ test "Core sites fit two smelters and a straight belt to the gap with a dry appr
         }
         assert w.place(site.x + 3u64, site.y - 3u64, .Smelter, .East)
         assert w.place(site.x + 3u64, site.y, .Smelter, .East)
-        for x in (site.x + 4u64)..bank {
+        for x in (site.x + 5u64)..bank {
             assert w.place(x, site.y, .RollerTrough, .East)
         }
         // Turn south on the west bank. The shallows overlap two rows below the Core.
@@ -366,7 +366,7 @@ priv fn check_smelter_route(seed: u64, clearance: u64) needs { std.r#test.Assert
     let site = zone1_core_site(seed)
     let smelter_x = site.x + 3u64
     let split_x = smelter_x - 1u64
-    let merge_x = smelter_x + 2u64
+    let merge_x = smelter_x + 3u64
 
     let upper_y = site.y - 3u64
     let gap_x = START_X + 27u64
@@ -380,9 +380,11 @@ priv fn check_smelter_route(seed: u64, clearance: u64) needs { std.r#test.Assert
     place_factory_part(mut w, split_x, upper_y, .Splitter, .East)
     for y in (upper_y + 1u64)..site.y { place_factory_part(mut w, split_x, y, .RollerTrough, .South) }
     place_factory_part(mut w, split_x, site.y, .RollerTrough, .East)
+    // Mirror the lower lane so both furnaces fit above the return belt.
+    place_factory_part(mut w, smelter_x, upper_y, .Smelter, .East)
+    assert w.place_smelter(smelter_x, site.y - 1, .East, true)
     for y in [upper_y, site.y] {
-        place_factory_part(mut w, smelter_x, y, .Smelter, .East)
-        place_factory_part(mut w, smelter_x + 1u64, y, .RollerTrough, .East)
+        place_factory_part(mut w, smelter_x + 2u64, y, .RollerTrough, .East)
     }
 
     // Merge at the Core's latitude, then return through the second gap.
@@ -412,8 +414,8 @@ priv fn check_smelter_route(seed: u64, clearance: u64) needs { std.r#test.Assert
     let gap = 0u64
     for _ in 0..(10u64 * TICKS_PER_SEC) {
         w.step_tick()
-        if arrived(w, smelter_x + 1u64, upper_y, .IronPlate) { upper += 1u64 }
-        if arrived(w, smelter_x + 1u64, site.y, .IronPlate) { lower += 1u64 }
+        if arrived(w, smelter_x + 2u64, upper_y, .IronPlate) { upper += 1u64 }
+        if arrived(w, smelter_x + 2u64, site.y, .IronPlate) { lower += 1u64 }
         if arrived(w, gap_x, site.y, .IronPlate) { gap += 1u64 }
     }
     std.r#test.assert_eq("$layout upper smelter", upper, 5u64)

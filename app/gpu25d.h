@@ -35,7 +35,9 @@ enum {
     FT_TEX_ALPINE_GROUND = 28, /* World-unit UVs, offset once per seed */
     FT_TEX_ALPINE_DETAILS = 29,
     FT_TEX_ALPINE_OUTCROPS = 30,
-    FT_TEX_COUNT       = 31
+    FT_TEX_SMELTER_INNER = 31,
+    FT_TEX_SMELTER_OUTER = 32,
+    FT_TEX_COUNT       = 33
 };
 
 enum {
@@ -73,6 +75,7 @@ typedef struct FtInput {
     int32_t tool_pressed;        /* 0 = none, 1..5 = tool slot */
     int32_t logistics_pressed;
     int32_t rotate_pressed;
+    int32_t mirror_pressed;
     int32_t remove_pressed;
     int32_t pause_pressed;
     int32_t mute_pressed;

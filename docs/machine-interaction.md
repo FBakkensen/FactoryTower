@@ -16,11 +16,11 @@ If artwork hides any part of the target, preview footprint, drag path or relevan
 
 ## Place and turn a machine
 
-The planned miners and smelters each occupy **2×2 tiles**. Show valid tiles in green and obstructions in red. Never overwrite infrastructure or cargo.
+The [smelter](STATUS.md#smelter-placement) occupies **2×2 tiles**. The miner still occupies one tile and is planned to use the same footprint. Show valid tiles in green and obstructions in red. Never overwrite infrastructure or cargo.
 
 Each physical port occupies one tile along an edge. Its artwork and actual transfer point must coincide. A miner has one output. A smelter has one input and one output on opposite edges, aligned for a straight path through the same lane.
 
-**R** turns 90° and **F** mirrors. Apply them to the held tool first, otherwise to the hovered machine. Artwork, ports and preview must agree in all eight orientations. Turning or mirroring a placed machine keeps the same occupied tiles, stock, progress and power state. Recompute connections immediately.
+**R** turns the preview 90° and **F** mirrors the smelter preview, swapping both ports to the other lane. Turning a placed machine is planned for empty hands. Artwork, ports and preview must agree in all eight orientations. Turning or mirroring a placed machine keeps the same occupied tiles, stock, progress and power state. Recompute connections immediately.
 
 ## Choose miner coverage
 
@@ -55,7 +55,7 @@ Selecting a belt or splitter opens logistics view across the visible factory. Ke
 
 Press **L** or click **Logistics** in the dock to toggle the current view. Turning it on manually keeps it on across tool changes. Turning it off while routing suppresses automatic activation until the player leaves both transport tools and selects one again.
 
-The [current one-tile smelter](STATUS.md#logistics-view) accepts ore from any side. The dedicated intake belongs to the planned 2×2 machine.
+For a smelter, show only the dedicated intake and outlet. The other lane stays closed even if a belt faces the same edge.
 
 ## Open question · When would a warning help?
 
