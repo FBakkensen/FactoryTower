@@ -695,6 +695,7 @@ test "raised surface keeps the outer footprint fixed and picks both slopes and c
 test "generated quarry front corner accepts belts right up to both edges of the blocked face" {
     provide { GpuHost } {
         let demo = DemoSession.new_game(sim.WorldSettings { seed: 0u64 }, FtInput {})
+        demo.step(FtInput { tool_pressed: 1 }, 0.0)
         let p = surface_to_world(demo.world, 55.5, 37.5)
         for cam in [demo.ui.cam, Camera25D { x: p.x, y: p.y, zoom: CAM_MAX_ZOOM }] {
             demo.ui.cam = cam
@@ -1651,7 +1652,10 @@ test "held and repeated confirm clicks cannot build until the first fresh press"
         let x = tile.x.to_u64()
         let y = tile.y.to_u64()
         assert demo.world.can_place(x, y, .RollerTrough)
-        demo.step(qa_mouse_input(p.x, p.y, 1, 0, 0), 0.0)
+        let held = qa_mouse_input(p.x, p.y, 1, 0, 0)
+        held.tool_pressed = 1
+        demo.step(held, 0.0)
+        assert demo.ui.tool is .RollerTrough
         demo.step(qa_mouse_input(p.x, p.y, 1, 2, 1), 0.0)
         demo.step(qa_mouse_input(p.x, p.y, 1, 0, 0), 0.0)
         demo.step(qa_mouse_input(p.x, p.y, 0, 0, 1), 0.0)
@@ -1667,6 +1671,7 @@ test "a fresh build press can share a poll with the settings Close release" {
     provide { GpuHost } {
         let site = sim.zone1_core_site(0u64)
         let demo = DemoSession.new(.None)
+        demo.step(FtInput { tool_pressed: 1 }, 0.0)
         demo.step(FtInput { debug_pressed: 1 }, 0.0)
         let close = settings_control_center(.Close, 1280.0, 720.0)
         demo.step(qa_mouse_input(close.x, close.y, 1, 1, 0), 0.0)
@@ -1708,7 +1713,7 @@ test "cancel keeps progress and live changes while confirmed restart applies the
         qa_click(mut demo, confirm)
         assert demo.world.settings == .Some(sim.WorldSettings { seed: 1u64, clearance: 4u64 })
         assert demo.world.tick == 0u64 && demo.world.cell(site.x + 4u64, site.y).build is .Empty
-        assert demo.ui.paused && demo.ui.muted && demo.ui.tool is .RollerTrough
+        assert demo.ui.paused && demo.ui.muted && demo.ui.tool is .Empty
         assert demo.ui.settings_panel.view.global_grid && demo.ui.settings_panel.balance == tuned
         assert demo.world.balance == tuned && demo.world.power_supply_mw == 23u64
         demo.step(f3, 0.0)
@@ -1980,5 +1985,148 @@ test "see-through keeps stopped ore and an earlier side entry visible across a r
         assert cargo_revealed(sprites[0], w, foreground)
         w.cells[sim.cell_idx(w.width, 15, y)].terrain = .Plateau
         assert !cargo_revealed(sprites[0], w, foreground)
+    }
+}
+
+test "logistics starts empty-handed and left click and rotate preserve existing structures" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.None)
+        assert demo.ui.tool is .Empty && !demo.ui.logistics_active()
+        let site = sim.zone1_core_site(0)
+        let x = site.x + 3
+        assert demo.world.place(x, site.y, .Smelter, .West)
+        let before = demo.world.state_hash()
+        let p = qa_tile_center(x, site.y, demo.ui.cam, 1280.0, 720.0)
+        demo.step(FtInput { mouse_x: p.x, mouse_y: p.y, mouse_left_pressed: 1, rotate_pressed: 1 }, 0.1)
+        assert demo.ui.hover_gx == x && demo.ui.hover_gy == site.y && demo.ui.place_dir == .East
+        qa_click(mut demo, dock_slot_center(5, 1280.0, 720.0))
+        qa_click(mut demo, qa_tile_center(x, site.y + 1, demo.ui.cam, 1280.0, 720.0))
+        assert demo.ui.place_dir == .East && demo.world.state_hash() == before
+        demo.step(FtInput { mouse_x: p.x, mouse_y: p.y, mouse_right_pressed: 1 }, 0.1)
+        assert demo.world.cell(x, site.y).build is .Empty
+        demo.step(FtInput { logistics_pressed: 1 }, 0.1)
+        assert demo.ui.logistics_active() && demo.ui.tool is .Empty
+        demo.step(FtInput { debug_pressed: 1 }, 0.0)
+        qa_click(mut demo, settings_control_center(.Restart, 1280.0, 720.0))
+        qa_click(mut demo, settings_control_center(.Confirm, 1280.0, 720.0))
+        assert !demo.ui.logistics_active() && demo.ui.tool is .Empty && demo.ui.machine_alpha(site.x, site.y) == 1.0
+    }
+}
+
+test "logistics toggle controls the visible state across dock and keyboard selections" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.None)
+        let toggle = FtInput { logistics_pressed: 1 }
+        demo.step(FtInput { tool_pressed: 1 }, 0.03)
+        assert demo.ui.logistics_active() && demo.ui.machine_alpha(56, 47) > 0.48 && demo.ui.machine_alpha(56, 47) < 1.0
+        demo.step(toggle, 0.1)
+        qa_click(mut demo, dock_slot_center(1, 1280.0, 720.0))
+        assert !demo.ui.logistics_active() && demo.ui.tool is .Splitter
+        demo.step(FtInput { tool_pressed: 3 }, 0.1)
+        qa_click(mut demo, dock_slot_center(0, 1280.0, 720.0))
+        assert demo.ui.logistics_active() && demo.ui.tool is .RollerTrough
+        demo.step(FtInput { tool_pressed: 4 }, 0.1)
+        assert !demo.ui.logistics_active()
+        demo.step(toggle, 0.1)
+        for key in [1i32, 2, 5] {
+            demo.step(FtInput { tool_pressed: key }, 0.1)
+            assert demo.ui.logistics_active()
+        }
+        let before = demo.world.state_hash()
+        for width in [400i32, 1280] {
+            let p = logistics_button_center(width.to_f32(), 720.0)
+            let click = FtInput { win_w: width, mouse_x: p.x, mouse_y: p.y, mouse_left_pressed: 1 }
+            demo.step(click, 0.1)
+            assert !demo.ui.logistics_active() && !demo.ui.hover_active
+            demo.step(click, 0.1)
+            assert demo.ui.logistics_active() && demo.ui.tool is .Wall
+        }
+        assert demo.world.state_hash() == before
+    }
+}
+
+test "logistics keeps remote machines readable and local obstructions dimmer while routing" {
+    provide { GpuHost } {
+        let w = loaded_machine(.Smelter, .East)
+        assert w.place(21, 15, .Smelter, .East)
+        let ui = UiState.new_default()
+        ui.cam = Camera25D { x: 0.0, y: 930.0, zoom: 1.0 }
+        let start = qa_tile_center(15, 14, ui.cam, 1280.0, 720.0)
+        let end = qa_tile_center(16, 14, ui.cam, 1280.0, 720.0)
+        let press = qa_mouse_input(start.x, start.y, 1, 1, 0)
+        press.tool_pressed = 1
+        step_ui_interaction(mut w, mut ui, press, 0.12)
+        assert ui.machine_alpha(15, 15) == 0.25 && ui.machine_alpha(21, 15) == 0.48
+        let move_belt = qa_mouse_input(end.x, end.y, 1, 0, 0)
+        move_belt.logistics_pressed = 1
+        step_ui_interaction(mut w, mut ui, move_belt, 0.12)
+        assert ui.drag_has_prev && !ui.logistics_active() && ui.machine_alpha(21, 15) == 1.0
+        assert w.cell(15, 14).dir == .East && w.cell(16, 14).build is .RollerTrough
+        assert ui.cam.x == 0.0 && ui.cam.y == 930.0 && ui.cam.zoom == 1.0
+    }
+}
+
+test "logistics distinguishes open chutes, reverse feeds and direct machine transfers" {
+    let ports: Vec<Port> = []
+    let w = loaded_machine(.Smelter, .East)
+    let pos = tile_pos(15, 15)
+    network_ports(w, pos, w.cell(15, 15), mut ports)
+    assert ports.len() == 1 && ports[0].output && !ports[0].connected
+    assert w.place(16, 15, .RollerTrough, .West)
+    network_ports(w, pos, w.cell(15, 15), mut ports)
+    assert ports.len() == 2 && ports[0].shared && ports[1].shared
+    assert !ports[0].output && ports[0].connected && ports[1].output && !ports[1].connected
+    let miner = loaded_machine(.Miner, .East)
+    assert miner.place(16, 15, .Smelter, .East)
+    network_ports(miner, pos, miner.cell(15, 15), mut ports)
+    assert ports.len() == 1 && ports[0].direct && ports[0].connected
+    miner.step_tick()
+    assert miner.cell(16, 15).in_count == 1
+}
+
+test "logistics dock press owns held frames until release even over a loaded smelter" {
+    provide { GpuHost } {
+        for tool in [1i32, 5] {
+            for dock_action in [false, true] {
+                let w = loaded_machine(.Smelter, .East)
+                let ui = UiState.new_default()
+                ui.cam = Camera25D { x: 0.0, y: 930.0, zoom: 1.0 }
+                step_ui_interaction(mut w, mut ui, FtInput { tool_pressed: tool }, 0.1)
+                let before = w.state_hash()
+                let p = if dock_action { dock_slot_center(tool - 1, 1280.0, 720.0) } else { logistics_button_center(1280.0, 720.0) }
+                step_ui_interaction(mut w, mut ui, qa_mouse_input(p.x, p.y, 1, 1, 0), 0.1)
+                if !dock_action { assert ui.logistics_active() == (tool == 5) }
+                let base = qa_tile_center(15, 15, ui.cam, 1280.0, 720.0)
+                let ground = qa_tile_center(16, 15, ui.cam, 1280.0, 720.0)
+                for target in [base, ground] {
+                    step_ui_interaction(mut w, mut ui, qa_mouse_input(target.x, target.y, 1, 0, 0), 0.1)
+                    assert w.state_hash() == before && !ui.drag_has_prev
+                }
+                // A fresh press may arrive in the same poll as release.
+                if !dock_action {
+                    step_ui_interaction(mut w, mut ui, qa_mouse_input(ground.x, ground.y, 0, 0, 1), 0.1)
+                    assert w.state_hash() == before
+                }
+                let fresh = qa_mouse_input(ground.x, ground.y, 1, 1, if dock_action { 1 } else { 0 })
+                step_ui_interaction(mut w, mut ui, fresh, 0.1)
+                assert w.cell(16, 15).build == ui.tool && w.cell(15, 15).build is .Smelter
+            }
+        }
+    }
+}
+
+test "production HUD blocks a held click but accepts a new build press in the release poll" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.None)
+        let site = sim.zone1_core_site(0)
+        let x = site.x + 3
+        let p = qa_tile_center(x, site.y, demo.ui.cam, 1280.0, 720.0)
+        demo.step(FtInput { tool_pressed: 1, mouse_x: 100.0, mouse_y: 40.0, mouse_left_pressed: 1, mouse_left_down: 1 }, 0.0)
+        demo.step(qa_mouse_input(100.0, 40.0, 1, 1, 1), 0.0)
+        assert !demo.ui.hover_active && !demo.ui.drag_has_prev
+        demo.step(qa_mouse_input(p.x, p.y, 1, 0, 0), 0.0)
+        assert demo.world.cell(x, site.y).build is .Empty && !demo.ui.drag_has_prev
+        demo.step(qa_mouse_input(p.x, p.y, 1, 1, 1), 0.0)
+        assert demo.world.cell(x, site.y).build is .RollerTrough && demo.ui.drag_has_prev
     }
 }

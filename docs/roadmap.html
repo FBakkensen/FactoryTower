@@ -298,22 +298,22 @@
       <p class="label">Next · Logistics</p>
       <a href="#terrain">Terrain and first delivery ↓</a>
     </div>
-    <h2 id="logistics">See the route behind several machines</h2>
-    <p>The <a href="#hidden-belt">local fade</a> reveals one target. Extend the <a href="machine-interaction.md">logistics view</a> across the line so players can plan a route before the first click.</p>
+    <h2 id="logistics">Line up a 2×2 smelter with a working belt</h2>
+    <p>Use the <a href="#network">approved logistics view</a> to see the last ore belt. The <a href="machine-interaction.md#place-and-turn-a-machine">planned smelter</a> needs four clear tiles and a dedicated intake. The current one still takes ore from any side.</p>
     <ol class="steps" role="list">
       <li class="current">
         <div>
-          <h3>Show the network while building</h3>
-          <p>Open logistics view automatically with the belt or splitter tool. Add a manual toggle for inspecting the line with other tools. Fade machines, outline their bases and show ports, belt directions and moving cargo.</p>
+          <h3>Preview the footprint and both ports</h3>
+          <p>Snap the preview to a grid intersection. Show clear tiles in green and blocked tiles in red. Match the foundation to all four occupied tiles. Put the intake and outlet on opposite edges along the same lane.</p>
         </div>
-        <p class="check"><strong>Find both intakes before dragging</strong>Select a belt beside two smelters. Trace the existing belts behind them, then drag to the second intake. Both inputs and the other belts should stay visible throughout. Switch to a splitter and check the same route.</p>
+        <p class="check"><strong>Only the aligned intake takes ore</strong>Move the preview one tile sideways beside a running ore belt. Check that you can spot the missed connection. Line up the intake and build. Ore should enter there and plates should leave on the opposite edge.</p>
       </li>
       <li>
         <div>
-          <h3>Fit miners and smelters to four tiles each</h3>
-          <p>Match the miner and smelter artwork, placement preview and occupied ground to the same 2×2 square. Match each port to one tile on the edge. Align the smelter’s intake and output across the same lane.</p>
+          <h3>Turn the machine and fit the miner</h3>
+          <p>Use the same 2×2 placement rules for the miner and its single output. Rotate with R and mirror with F. Keep the occupied tiles, stock and progress when turning a placed machine.</p>
         </div>
-        <p class="check"><strong>Line up the output</strong>Press R to rotate 90° or F to mirror the preview. With empty hands, try both on a placed machine. <a href="#machine-base">Drag a belt from its base</a> and check where it starts.</p>
+        <p class="check"><strong>Start at the marked outlet</strong>Rotate or mirror the miner. <a href="#machine-base">Drag a belt from its base</a> and check that the first belt meets the indicated output.</p>
       </li>
       <li>
         <div>
@@ -467,8 +467,10 @@
       <h2 id="approved">The generated opening</h2>
       <p>Start with just the Core and Bastion Wall in a 128×96 world. The seed varies the painted cliffs, river, two iron deposits and one coal deposit. The opening camera keeps the clearing and both iron deposits clear of the HUD. Flat belts can reach all three deposits across 124 tested seeds and all four starting sizes.</p>
       <p>In <strong>F3 → World</strong>, choose a seed and a 9×9 to 15×15 starting area. Confirming <strong>Restart game</strong> replaces your game and clears progress. Cancel keeps it. Grid and balance changes apply immediately and survive restarts until you quit.</p>
+      <h3 id="network">Logistics view · Approved in play 31 Dec 2026</h3>
+      <p>Start empty-handed. Choose a belt (1) or splitter (2) to see inputs, outputs, belt directions and moving cargo behind machines before and during a drag. Press L or click <a href="STATUS.md#logistics-view">Logistics</a> to toggle the view with any tool.</p>
       <h3 id="hidden-belt">Hidden belt repair · Approved in play 31 Dec 2026</h3>
-      <p>Point behind a smelter to see the belt outline and moving ore as the furnace fades. <a href="STATUS.md#reaching-a-belt-behind-a-smelter">Remove and replace the belt</a> without disturbing the furnace. Hover over the base to see the solid machine and its immediate connections.</p>
+      <p>With logistics view off, point behind a smelter to see the belt outline and moving ore as the furnace fades. <a href="STATUS.md#reaching-a-belt-behind-a-smelter">Remove and replace the belt</a> without disturbing the furnace. Hover over the base to see the solid machine and its immediate connections.</p>
       <h3 id="machine-base">Belt starts at machine bases · Approved in play 31 Dec 2026</h3>
       <p>Press 1 and point at the base of a miner or smelter. <a href="STATUS.md#starting-belts-on-machines">Drag along the amber arrow</a> before turning. A sideways start lays nothing. Keep holding and move in front of the output to correct it. The machine keeps its contents and progress.</p>
       <h3 id="production-card">Iron Plate production · Approved in play 31 Dec 2026</h3>
@@ -500,8 +502,8 @@
   </section>
 
   <aside aria-labelledby="review">
-    <h2 id="review">Why move logistics view ahead of 2×2 machines?</h2>
-    <p>The local fade worked in play for repairing one hidden belt. Planning a longer route takes a wider view. Players need to see the destination and other belts at the same time, even before they start dragging. Check that first on the existing iron line.</p>
+    <h2 id="review">Why start with the smelter?</h2>
+    <p>Players can now trace a working belt behind several machines. A smelter tests whether the preview makes both ends of a larger machine clear before placement. Reuse that footprint for the miner once the intake and outlet are easy to line up.</p>
     <p>Two saturated belts already take turns at a belt merge in the <a href="simulation-research.md#42-logistics-checks">simulation tests</a>. Use measured transfers to check fair turns at machine ports and after interruptions.</p>
   </aside>
   <footer>

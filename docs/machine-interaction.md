@@ -6,7 +6,7 @@ Keep ordinary play simple. Start with what players can see on the ground, at the
 
 ## Choose a tool and aim
 
-Start empty-handed. **Q** picks up the build tool for the object under the pointer if you aren't already holding that type. Copy its orientation, mirror state, belt direction, recipe, filters and other configuration as applicable. Leave the original untouched. The copy gets no inventory or work in progress. Press **Q** over the same type or empty ground to clear your hand.
+Start and restart empty-handed. The planned **Q** shortcut picks up the build tool for the object under the pointer if you aren't already holding that type. Copy its orientation, mirror state, belt direction, recipe, filters and other configuration as applicable. Leave the original untouched. The copy gets no inventory or work in progress. Press **Q** over the same type or empty ground to clear your hand.
 
 The ground tile under the pointer and the tool in hand determine every action, including **right-click** to remove. A tall machine can never claim a tile behind its foundation. For every building, the visible foundation, occupied tiles, collision, selection and placement must agree.
 
@@ -16,7 +16,7 @@ If artwork hides any part of the target, preview footprint, drag path or relevan
 
 ## Place and turn a machine
 
-Miners and smelters each occupy **2×2 tiles**. Show valid tiles in green and obstructions in red. Never overwrite infrastructure or cargo.
+The planned miners and smelters each occupy **2×2 tiles**. Show valid tiles in green and obstructions in red. Never overwrite infrastructure or cargo.
 
 Each physical port occupies one tile along an edge. Its artwork and actual transfer point must coincide. A miner has one output. A smelter has one input and one output on opposite edges, aligned for a straight path through the same lane.
 
@@ -43,13 +43,19 @@ Adjacent compatible ports can pass items directly. Respect capacity and backpres
 
 ## Inspect without interrupting play
 
-Hover for a quick reading. With empty hands, **left-click** a machine or belt to highlight it and inspect it. Show live production, inventory, power, connections, [throughput and utilization](decisions.md#d-030--read-the-line-by-watching-it) where applicable. Let players change its configuration here. Use an industrial-style panel on the right and adjust the viewport to keep the factory in view.
+Hover for a quick reading. The inspection panel is planned. With empty hands, **left-click** a machine or belt to highlight it and inspect it. Show live production, inventory, power, connections, [throughput and utilization](decisions.md#d-030--read-the-line-by-watching-it) where applicable. Let players change its configuration here. Use an industrial-style panel on the right and adjust the viewport to keep the factory in view.
 
 Keep the selection and panel open while building. With empty hands, click another machine or belt to switch or empty ground to close. **Esc** also closes the panel.
 
 Keep the inspected machine solid by default. Draw obscured ports and immediately connected belt segments over it. Aiming at a hidden tile still fades the machine.
 
-Toggle **logistics view** to trace the whole line. Keep the same camera, simulation and interactions. Make machines transparent, outline their footprints and show all ports, belt directions and moving cargo. Make blockages and disconnected ports visible. Hover for exact numbers. Extend this view as more types of logistics become playable.
+## Logistics view
+
+Selecting a belt or splitter opens logistics view across the visible factory. Keep bases, ports, belt directions and moving cargo visible before and throughout a drag, even far from the pointer. Keep the same camera, simulation and interactions. Make blockages and disconnected ports visible. Hover for exact readings. Extend this view as more types of logistics become playable.
+
+Press **L** or click **Logistics** in the dock to toggle the current view. Turning it on manually keeps it on across tool changes. Turning it off while routing suppresses automatic activation until the player leaves both transport tools and selects one again.
+
+The [current one-tile smelter](STATUS.md#logistics-view) accepts ore from any side. The dedicated intake belongs to the planned 2×2 machine.
 
 ## Open question · When would a warning help?
 

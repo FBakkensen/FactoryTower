@@ -56,6 +56,9 @@ blood build --dev app.main -o factorytower
 ```
 
 ### Controls
+
+In ordinary play you start and restart empty-handed with logistics view off. Pick a tool with a number key or the build dock.
+
 | Input | Action |
 |---|---|
 | **Left-click / Drag** | Place building or auto-route Quarry Apron belts (auto-turns 90° corners & auto-bridges rivers) |
@@ -63,14 +66,19 @@ blood build --dev app.main -o factorytower
 | **Middle-drag** or **`WASD` / Arrows** | Pan camera |
 | **Mouse Wheel** or **`+` / `-`** | Cursor-centered zoom |
 | **`1`–`5`** or **Click Build Dock** | Select Belt / Splitter / Miner / Smelter / Wall |
-| **`R`** (or Dock `Dir` slot) | Rotate placement direction |
+| **`L`** or **Logistics** at the bottom of the last dock slot | Toggle logistics view with any tool or empty hands |
+| **`R`** or the arrow above **Logistics** | Rotate placement direction |
 | **`Tab`** (Core and river tests only) | Switch seeds at the same camera position and zoom. Both keep their edits until you confirm a restart or quit. |
 | **`F3`** | Open or close [Debug settings](#debug-settings). The simulation stops while the panel is open. |
 | **`Space`** · **`M`** · **`Esc`** | Pause · Mute audio · Close settings if open, otherwise quit |
 
+**Logistics view.** Select a belt (**1**) or splitter (**2**) to see belts and moving cargo behind machines before you click and throughout a drag. Pale chevrons show belt direction and both splitter exits. Cyan arrows mark connected inputs. Amber output arrows have a dark centre when disconnected and a cyan centre for a direct handoff to another machine or the Core. The current one-tile smelter accepts ore from any side.
+
+Turn the view on manually to keep it on across tool changes. If you turn it off while routing, it stays off even when switching between belts and splitters. Choose a different tool and return to belts or splitters to open it automatically again.
+
 **Starting a belt on a machine.** With **1** selected, point at the base of a miner or smelter until the amber output arrow appears. Hold the left mouse button on the machine’s tile and drag straight along the arrow before turning. If you start in the wrong direction, keep holding and move into line with the arrow.
 
-**Reaching a belt behind a smelter.** Point at the belt’s ground tile. Structures in the way fade smoothly so you can see the outline and moving ore. Right-click to remove the outlined belt. Point at the smelter’s base to see the furnace solid again, with cyan arrows for incoming belts and amber for output.
+**Reaching a belt behind a smelter.** With logistics view off, point at the belt’s ground tile. Structures in the way fade smoothly so you can see the outline and moving ore. Right-click to remove the outlined belt. Point at the smelter’s base to see the furnace solid again, with cyan arrows for incoming belts and amber for output.
 
 ## Debug settings
 

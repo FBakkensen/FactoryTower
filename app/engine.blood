@@ -84,6 +84,7 @@ pub struct FtInput {
     pub mouse_right_pressed: i32 = 0,
 
     pub tool_pressed: i32 = 0,
+    pub logistics_pressed: i32 = 0,
     pub rotate_pressed: i32 = 0,
     pub remove_pressed: i32 = 0,
     pub pause_pressed: i32 = 0,
@@ -561,6 +562,18 @@ pub fn dock_slot_center(slot: i32, vw: f32, vh: f32) -> Vec2 {
     Vec2 { x: p.x + DOCK_SLOT_W * 0.5, y: p.y + DOCK_SLOT_H * 0.5 }
 }
 
+priv const LOGISTICS_H: f32 = 24.0
+
+pub fn logistics_button_center(vw: f32, vh: f32) -> Vec2 {
+    let slot = dock_layout(vw, vh).slot_origin(5)
+    Vec2 { x: slot.x + DOCK_SLOT_W * 0.5, y: slot.y + DOCK_SLOT_H - LOGISTICS_H * 0.5 }
+}
+
+priv fn over_logistics(mx: f32, my: f32, vw: f32, vh: f32) -> bool {
+    let p = logistics_button_center(vw, vh)
+    std.f32.abs(mx - p.x) <= DOCK_SLOT_W * 0.5 && std.f32.abs(my - p.y) <= LOGISTICS_H * 0.5
+}
+
 pub fn is_over_dock(mx: f32, my: f32, vw: f32, vh: f32) -> bool {
     let d = dock_layout(vw, vh)
     mx >= d.x - 2.0 && mx <= d.x + d.w + 2.0 && my >= d.y - 2.0 && my <= d.y + d.h + 2.0
@@ -629,10 +642,14 @@ pub struct UiState {
     pub muted: bool = false,
     priv wait_for_release: bool = false,
     priv settings_click: bool = false,
+    priv dock_click: bool = false,
     pub drag_has_prev: bool = false,
     pub drag_prev_x: i64 = 0,
     pub drag_prev_y: i64 = 0,
     pub drag_tiles: Vec<TilePos> = [],
+    priv routing_view: bool = false,
+    priv manual_view: Option<bool> = .None,
+    priv machine_opacity: f32 = 1.0,
     priv fades: Map<TilePos, f32> = Map.new(),
     priv foreground: Set<TilePos> = Set.new(),
     priv ports: Vec<Port> = [],
@@ -784,6 +801,7 @@ pub fn DemoSession.new_game(settings: sim.WorldSettings, inp: FtInput) -> DemoSe
         world: sim.World.generate(settings),
         ui: UiState {
             cam: starting_camera(settings, inp),
+            tool: .Empty,
             settings_panel: SettingsPanel { draft: settings.normalized() },
         },
     }
@@ -927,16 +945,33 @@ pub fn step_ui_interaction(
     ui.update_visibility(world, dt)
 }
 
+pub fn UiState.logistics_active(ui: UiState) -> bool {
+    ui.manual_view ?? ui.routing_view
+}
+
+priv fn UiState.select_tool(mut ui: UiState, slot: i32) needs { GpuHost } {
+    ui.tool = match slot {
+        1 => .RollerTrough,
+        2 => .Splitter,
+        3 => .Miner,
+        4 => .Smelter,
+        5 => .Wall,
+        _ => return,
+    }
+    ui.routing_view = ui.tool is .RollerTrough || ui.tool is .Splitter
+    // Turning the overlay off lasts for this routing session. Explicitly
+    // turning it on keeps it available while switching to machine tools.
+    if !ui.routing_view && ui.manual_view == .Some(false) { ui.manual_view = .None }
+    GpuHost.audio_sfx(SFX_CLICK)
+}
+
 priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput, dt: f32) needs { GpuHost } {
     let vw = inp.win_w.to_f32()
     let vh = inp.win_h.to_f32()
 
     // Keyboard tool selection, rotate, pause, mute
-    if inp.tool_pressed == 1 { ui.tool = .RollerTrough; GpuHost.audio_sfx(SFX_CLICK) }
-    if inp.tool_pressed == 2 { ui.tool = .Splitter; GpuHost.audio_sfx(SFX_CLICK) }
-    if inp.tool_pressed == 3 { ui.tool = .Miner; GpuHost.audio_sfx(SFX_CLICK) }
-    if inp.tool_pressed == 4 { ui.tool = .Smelter; GpuHost.audio_sfx(SFX_CLICK) }
-    if inp.tool_pressed == 5 { ui.tool = .Wall; GpuHost.audio_sfx(SFX_CLICK) }
+    if inp.tool_pressed != 0 { ui.select_tool(inp.tool_pressed) }
+    let toggle = inp.logistics_pressed != 0
     let rotate = inp.rotate_pressed != 0
     if inp.pause_pressed != 0 {
         ui.paused = !ui.paused
@@ -949,19 +984,22 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
 
     // Clickable 6-slot Build Dock (blocks click-through to the world!)
     let left_pressed = !ui.settings_click && inp.mouse_left_pressed != 0
-    let left_down = !ui.settings_click && inp.mouse_left_down != 0
     let over_dock = is_over_dock(inp.mouse_x, inp.mouse_y, vw, vh)
+    // A dock press owns the whole left-button gesture. A new press can
+    // share a poll with the previous release and starts its own gesture.
+    if left_pressed || inp.mouse_left_down == 0 { ui.dock_click = left_pressed && over_dock }
+    let left_down = !ui.settings_click && !ui.dock_click && inp.mouse_left_down != 0
     if over_dock && left_pressed {
-        match dock_hit_slot(inp.mouse_x, inp.mouse_y, vw, vh) {
-            .Some(0) => { ui.tool = .RollerTrough; GpuHost.audio_sfx(SFX_CLICK) }
-            .Some(1) => { ui.tool = .Splitter; GpuHost.audio_sfx(SFX_CLICK) }
-            .Some(2) => { ui.tool = .Miner; GpuHost.audio_sfx(SFX_CLICK) }
-            .Some(3) => { ui.tool = .Smelter; GpuHost.audio_sfx(SFX_CLICK) }
-            .Some(4) => { ui.tool = .Wall; GpuHost.audio_sfx(SFX_CLICK) }
-            .Some(5) => { rotate = true }
-            _ => {}
+        if over_logistics(inp.mouse_x, inp.mouse_y, vw, vh) {
+            toggle = true
+        } else if dock_hit_slot(inp.mouse_x, inp.mouse_y, vw, vh) is .Some(slot) {
+            if slot == 5 { rotate = true } else { ui.select_tool(slot + 1) }
         }
         ui.drag_has_prev = false
+    }
+    if toggle {
+        ui.manual_view = if !ui.logistics_active() { .Some(true) } else if ui.routing_view { .Some(false) } else { .None }
+        GpuHost.audio_sfx(SFX_CLICK)
     }
 
     // Smooth camera pan & cursor-centered zoom
@@ -992,7 +1030,7 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
     ui.hover_gx = hover_ux
     ui.hover_gy = hover_uy
 
-    if rotate {
+    if rotate && !(ui.tool is .Empty) {
         ui.place_dir = ui.preview_dir(world).cw()
         ui.belt_rotated = ui.tool is .RollerTrough
         GpuHost.audio_sfx(SFX_CLICK)
@@ -1000,6 +1038,11 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
 
     // A held button alone can start a stroke. After Tab or crossing the hint,
     // keep the camera and tools live but require a release before editing.
+    // SDL can deliver the previous release and the next press together.
+    // A Tab switch in this same poll still owns the new gesture.
+    if left_pressed && inp.mouse_left_released != 0 && inp.mouse_right_down == 0 && inp.tab_pressed == 0 {
+        ui.wait_for_release = false
+    }
     if ui.wait_for_release || over_status {
         ui.wait_for_release = left_down || inp.mouse_right_down != 0
         if ui.wait_for_release { ui.hover_active = false }
@@ -1073,7 +1116,7 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
             }
         } else {
             let drag_wall = (ui.tool is .Wall) && left_down
-            if left_pressed || drag_wall {
+            if !(ui.tool is .Empty) && (left_pressed || drag_wall) {
                 let cur = world.cell(hover_ux, hover_uy)
                 let already_same = cur.build == ui.tool && cur.dir == ui.place_dir
                 if !already_same && world.place(hover_ux, hover_uy, ui.tool, ui.place_dir) {
@@ -1274,6 +1317,8 @@ priv struct Port {
     side: sim.Dir,
     output: bool,
     shared: bool,
+    connected: bool = true,
+    direct: bool = false,
 }
 
 // Separate opposing arrows along the edge shared with the splitter.
@@ -1290,7 +1335,12 @@ priv fn tile_pos(x: u64, y: u64) -> TilePos {
 }
 
 pub fn UiState.machine_alpha(ui: UiState, x: u64, y: u64) -> f32 {
-    ui.fades.lookup(tile_pos(x, y)) ?? 1.0
+    std.f32.min(ui.machine_opacity, ui.fades.lookup(tile_pos(x, y)) ?? 1.0)
+}
+
+priv fn UiState.structure_alpha(ui: UiState, c: sim.Cell, x: u64, y: u64) -> f32 {
+    if c.build is .Wall { return ui.fades.lookup(tile_pos(x, y)) ?? 1.0 }
+    ui.machine_alpha(x, y)
 }
 
 // In world space the largest sprite extends 157 sideways, 216 up and
@@ -1367,6 +1417,11 @@ priv fn UiState.update_visibility(mut ui: UiState, w: sim.World, dt: f32) needs 
     }
     // UI time keeps fades responsive while paused. Drop fully restored entries.
     let change = dt * 7.5
+    ui.machine_opacity = if ui.logistics_active() {
+        std.f32.max(0.48, ui.machine_opacity - change)
+    } else {
+        std.f32.min(1.0, ui.machine_opacity + change)
+    }
     let next: Map<TilePos, f32> = Map.new()
     for pos in covered.items_view() {
         let alpha = ui.fades.lookup(pos) ?? 1.0
@@ -1609,7 +1664,7 @@ priv fn draw_global_grid(w: sim.World, zoom: f32, bounds: TileBounds) needs { Gp
 priv fn draw_surface_grid(w: sim.World, hv: WorldHover) needs { GpuHost } {
     if !hv.active || hv.gx >= w.width || hv.gy >= w.height { return }
     let hc = w.cell(hv.gx, hv.gy)
-    if hv.show_ghost && !(hc.terrain is .Plateau && hv.tool is .RollerTrough) {
+    if hv.show_ghost && !(hv.tool is .Empty) && !(hc.terrain is .Plateau && hv.tool is .RollerTrough) {
         let hxi = hv.gx.to_i64()
         let hyi = hv.gy.to_i64()
         let dy: i64 = -2
@@ -1640,11 +1695,11 @@ priv fn draw_surface_grid(w: sim.World, hv: WorldHover) needs { GpuHost } {
 
 // Keep the pad on the ground until the pointer reaches it or an adjacent
 // tile. Then reveal all four edges, even those hidden by buildings.
-priv fn draw_core_pad(w: sim.World, hv: WorldHover, above_buildings: bool) needs { GpuHost } {
+priv fn draw_core_pad(w: sim.World, hv: WorldHover, above_buildings: bool, logistics: bool) needs { GpuHost } {
     let .Some(site) = w.core_site else { return }
     let nearby = hv.active && hv.gx + 2u64 >= site.x && hv.gx <= site.x + 2u64 &&
                  hv.gy + 2u64 >= site.y && hv.gy <= site.y + 2u64
-    if nearby != above_buildings { return }
+    if (nearby || logistics) != above_buildings { return }
     let x = site.x.to_f32() - 1.0
     let y = site.y.to_f32() - 1.0
     let blocked = nearby && w.is_core_pad(hv.gx, hv.gy)
@@ -2055,6 +2110,74 @@ priv fn draw_output_arrow(w: sim.World, hover_gx: u64, hover_gy: u64, dir: sim.D
     )
 }
 
+priv fn draw_ports(ports: Vec<Port>) -> bool needs { GpuHost } {
+    let output_connected = false
+    for port in ports {
+        let p = port_position(port)
+        let size: f32 = if port.shared { 23.0 } else { 34.0 }
+        let dir = if port.output { port.side } else { port.side.cw().cw() }
+        output_connected = output_connected || (port.output && port.connected)
+        GpuHost.draw_world_quad(TEX_ARROW, BLEND_ALPHA, p.x, p.y - 6.0, size, size,
+            0.0, 0.0, 1.0, 1.0, dir_to_iso_angle(dir), 0,
+            if port.output { 1.0 } else { 0.22 }, if port.output { 0.70 } else { 0.92 },
+            if port.output { 0.18 } else { 1.0 }, 1.0)
+        if !port.connected || port.direct {
+            // A dark center leaves the chute hollow. Direct transfers
+            // share one boundary, so put the cyan intake inside its arrow.
+            let inset = size * 0.63
+            GpuHost.draw_world_quad(TEX_ARROW, BLEND_ALPHA, p.x, p.y - 6.0, inset, inset,
+                0.0, 0.0, 1.0, 1.0, dir_to_iso_angle(dir), 0, 0.12,
+                if port.direct { 0.92 } else { 0.12 }, if port.direct { 1.0 } else { 0.10 }, 1.0)
+        }
+    }
+    output_connected
+}
+
+// A chevron sits beside the moving lane so a full belt still reads clearly.
+priv fn draw_flow(p: Vec2, dir: sim.Dir, zoom: f32) needs { GpuHost } {
+    let v = tile_to_world(dir.dx().to_f32(), dir.dy().to_f32())
+    let tip = Vec2 { x: p.x + 0.28 * v.x - 0.16 * v.y, y: p.y - 7.0 + 0.28 * v.y + 0.16 * v.x }
+    let width = clamp_f32(1.7 / zoom, 1.6, 3.2)
+    for sign in [-1.0f32, 1.0] {
+        let back = Vec2 { x: tip.x - 0.12 * v.x + sign * 0.09 * v.y, y: tip.y - 0.12 * v.y - sign * 0.09 * v.x }
+        draw_world_line(tip, back, width + 2.3, 0.04, 0.08, 0.10, 0.82)
+        draw_world_line(tip, back, width, 0.80, 0.97, 1.0, 0.94)
+    }
+}
+
+// A machine has one fixed outlet. Include it even when the neighboring
+// belt faces back at the machine or the receiving tile is still empty.
+priv fn network_ports(w: sim.World, pos: TilePos, c: sim.Cell, mut ports: Vec<Port>) {
+    ports.clear()
+    connected_ports(w, pos, c, mut ports)
+    if !belt_source(c) { return }
+    let shared = false
+    for i in 0..ports.len() {
+        if ports[i].output { return }
+        if ports[i].side == c.dir {
+            ports[i].shared = true
+            shared = true
+        }
+    }
+    let next = TilePos { x: pos.x + c.dir.dx(), y: pos.y + c.dir.dy() }
+    let direct = false
+    if sim.in_bounds(w.width, w.height, next.x, next.y) {
+        let dst = w.building_cell(next.x.to_u64(), next.y.to_u64())
+        shared = shared || (belt_source(dst) && dst.dir == c.dir.cw().cw())
+        let iron = c.build is .Miner && !(c.terrain is .CoalOre)
+        direct = sim.same_transport_level(c, dst) && (dst.build is .Core || (iron && dst.build is .Smelter))
+    }
+    ports.push(Port { belt: next, side: c.dir, output: true, shared: shared, connected: direct, direct: direct })
+}
+
+priv fn draw_network_ports(w: sim.World, machines: Vec<TilePos>) needs { GpuHost } {
+    let ports: Vec<Port> = []
+    for pos in machines {
+        network_ports(w, pos, w.cell(pos.x.to_u64(), pos.y.to_u64()), mut ports)
+        let _ = draw_ports(ports)
+    }
+}
+
 pub fn submit_world_25d(
     w: sim.World,
     time_sec: f32,
@@ -2068,7 +2191,7 @@ pub fn submit_world_25d(
     let hover_gy = hv.gy
     let tool = hv.tool
     let place_dir = hv.dir
-    let show_ghost = hv.show_ghost
+    let show_ghost = hv.show_ghost && !(tool is .Empty)
     // 1. Draw ground beneath the feathered plateau and river gorge.
     let seed = if w.settings is .Some(settings) { settings.seed } else { 0u64 }
     draw_ground(w, seed, ui.cam, vw, vh)
@@ -2166,7 +2289,7 @@ pub fn submit_world_25d(
             if w.cells[i].build is .Empty { continue }
             let c = w.cells[i]
             let p = surface_to_world(w, x.to_f32() + 0.5, y.to_f32() + 0.5)
-            let opacity = ui.machine_alpha(x, y)
+            let opacity = ui.structure_alpha(c, x, y)
             match c.build {
                 .Core => {
                     draw_world_sprite(TEX_SHADOW, BLEND_ALPHA, p.x + 18.0, p.y + 20.0, 390.0, 214.0, 0, 1.0, 1.0, 1.0, 0.36 * opacity)
@@ -2200,7 +2323,7 @@ pub fn submit_world_25d(
             let i = sim.cell_idx(w.width, x, y)
             if w.cells[i].build is .Empty { continue }
             let c = w.cells[i]
-            let opacity = ui.machine_alpha(x, y)
+            let opacity = ui.structure_alpha(c, x, y)
             let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
             if c.build is .Smelter {
                 if c.worked {
@@ -2219,7 +2342,8 @@ pub fn submit_world_25d(
         }
     }
 
-    draw_core_pad(w, hv, false)
+    let logistics = ui.logistics_active()
+    draw_core_pad(w, hv, false, logistics)
 
     // 6. Back-to-Front Painter's Order (depth = tx + ty):
     //    Pass A draws Belts/Splitters at `depth`;
@@ -2230,6 +2354,7 @@ pub fn submit_world_25d(
     let max_depth = bounds.x1 + bounds.y1
     let sprites: Vec<CargoSprite> = []
     let foreground: Vec<TilePos> = []
+    let machines: Vec<TilePos> = []
     let revealed_cargo: Vec<CargoSprite> = []
     let previous: Vec<u64> = []
     let current: Vec<u64> = []
@@ -2246,7 +2371,8 @@ pub fn submit_world_25d(
             // Defer only revealed transport, preserving normal painter order
             // and drawing every belt and cargo piece exactly once.
             current.push(x)
-            if ui.foreground.contains(tile_pos(x, y)) {
+            let transport = w.cells[i].build is .RollerTrough || w.cells[i].build is .Splitter
+            if transport && (logistics || ui.foreground.contains(tile_pos(x, y))) {
                 foreground.push(tile_pos(x, y))
             } else {
                 draw_transport(w, x, y, w.cells[i])
@@ -2259,7 +2385,7 @@ pub fn submit_world_25d(
             if c.cargo_count() == 0u64 { continue }
             cargo_sprites(w, x, y, c, mut sprites)
             for sprite in sprites {
-                if cargo_revealed(sprite, w, ui.foreground) {
+                if logistics || cargo_revealed(sprite, w, ui.foreground) {
                     revealed_cargo.push(sprite)
                 } else {
                     draw_item(w, sprite)
@@ -2270,7 +2396,8 @@ pub fn submit_world_25d(
             let y = depth - x
             let c = w.cell(x, y)
             if c.build is .Core || c.build is .Smelter || c.build is .Miner || c.build is .Wall {
-                let opacity = ui.machine_alpha(x, y)
+                let opacity = ui.structure_alpha(c, x, y)
+                if (logistics && !(c.build is .Wall)) || opacity < 1.0 { machines.push(tile_pos(x, y)) }
                 let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
                 draw_building_sprite(c.build, c.dir, false, false, p.x, p.y, 1.0, 1.0, 1.0, opacity)
                 // Local additive glow accents directly over firebox grate & Core reactor!
@@ -2295,7 +2422,7 @@ pub fn submit_world_25d(
             let i = sim.cell_idx(w.width, x, y)
             if w.cells[i].build is .Empty { continue }
             let c = w.cells[i]
-            let opacity = ui.machine_alpha(x, y)
+            let opacity = ui.structure_alpha(c, x, y)
             let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
             if c.build is .Smelter {
                 if c.worked {
@@ -2316,21 +2443,36 @@ pub fn submit_world_25d(
         let y = pos.y.to_u64()
         draw_transport(w, x, y, w.cell(x, y))
     }
+    if logistics {
+        for pos in foreground {
+            let c = w.cell(pos.x.to_u64(), pos.y.to_u64())
+            let p = surface_to_world(w, pos.x.to_f32() + 0.5, pos.y.to_f32() + 0.5)
+            draw_flow(p, c.dir, ui.cam.zoom)
+            if c.build is .Splitter { draw_flow(p, c.dir.right(), ui.cam.zoom) }
+        }
+    }
     sort_cargo(mut revealed_cargo)
     for sprite in revealed_cargo { draw_item(w, sprite) }
-    for pos in ui.fades.keys_view() {
+    for pos in machines {
         let x = pos.x.to_u64()
         let y = pos.y.to_u64()
-        if w.is_core_pad(x, y) || structure_sprite(w.cell(x, y).build, w.cell(x, y).dir).is_none() { continue }
+        if w.is_core_pad(x, y) { continue }
+        let c = w.cell(x, y)
         let p = tile_to_world(pos.x.to_f32() + 0.5, pos.y.to_f32() + 0.5)
-        draw_tile_frame(p, 0.66, 0.93, 1.0, 0.95 * (1.0 - ui.machine_alpha(x, y)))
+        let a = if logistics { 0.82 } else { 0.95 * (1.0 - ui.structure_alpha(c, x, y)) }
+        if logistics && c.build is .Miner {
+            draw_tile_frame(p, 1.0, 0.76, 0.34, a)
+        } else {
+            draw_tile_frame(p, 0.66, 0.93, 1.0, a)
+        }
     }
 
     // Keep the last free tile readable even behind a row of conveyors.
     for stamp in w.plateaus {
         if show_plateau_grid(hv, stamp) { draw_plateau_grid(w, stamp) }
     }
-    draw_core_pad(w, hv, true)
+    draw_core_pad(w, hv, true, logistics)
+    if logistics { draw_network_ports(w, machines) }
     let gap_x = sim.START_X + 27u64
     let gap_y = sim.START_Y + 15u64
     if core_comparison(w, ui.comparison_seed) && w.cell(gap_x, gap_y).build is .Empty {
@@ -2343,22 +2485,17 @@ pub fn submit_world_25d(
         let hp = surface_to_world(w, hover_gx.to_f32() + 0.5, hover_gy.to_f32() + 0.5)
         let inspecting = !(hc.build is .Empty)
 
+        if !inspecting && tool is .Empty {
+            draw_tile_frame(hp, 0.94, 0.96, 1.0, 0.54)
+        }
         if inspecting && !w.is_core_pad(hover_gx, hover_gy) {
             draw_tile_frame(hp, 1.0, 0.77, 0.32, 0.96)
         }
-        let output_connected = false
-        for port in ui.ports {
-            let p = port_position(port)
-            let size: f32 = if port.shared { 23.0 } else { 34.0 }
-            let dir = if port.output { port.side } else { port.side.cw().cw() }
-            output_connected = output_connected || port.output
-            GpuHost.draw_world_quad(TEX_ARROW, BLEND_ALPHA, p.x, p.y - 6.0, size, size,
-                0.0, 0.0, 1.0, 1.0, dir_to_iso_angle(dir), 0,
-                if port.output { 1.0 } else { 0.22 }, if port.output { 0.70 } else { 0.92 },
-                if port.output { 0.18 } else { 1.0 }, 1.0)
-        }
-        if !output_connected && show_ghost && tool is .RollerTrough && belt_source(hc) {
-            draw_output_arrow(w, hover_gx, hover_gy, hc.dir, 0.98)
+        if !logistics && inspecting {
+            let connected = draw_ports(ui.ports)
+            if !connected && show_ghost && tool is .RollerTrough && belt_source(hc) {
+                draw_output_arrow(w, hover_gx, hover_gy, hc.dir, 0.98)
+            }
         }
         if !inspecting && show_ghost {
             if hc.terrain is .Cliff {
@@ -2376,7 +2513,7 @@ pub fn submit_world_25d(
             draw_building_sprite(tool, place_dir, is_br, corner, hp.x, hp.y, gr, gg, gb, 0.62)
 
             // Crisp Glowing Cyan Input & Warm-Amber Output Chevrons!
-            let has_in = tool is .RollerTrough || tool is .Splitter || tool is .Smelter
+            let has_in = tool is .RollerTrough || tool is .Splitter || (tool is .Smelter && !logistics)
             let has_out = tool is .RollerTrough || tool is .Splitter || tool is .Smelter || tool is .Miner
             let span: f32 = if tool is .Smelter || tool is .Miner { 0.98 } else { 0.54 }
 
@@ -2420,6 +2557,7 @@ pub fn submit_world_25d(
 pub struct HudState {
     pub vw: f32,
     pub vh: f32,
+    pub logistics: bool = false,
     pub comparison_seed: Option<u64> = .None,
     pub cam: Camera25D,
     pub tool: sim.BuildKind,
@@ -3167,15 +3305,27 @@ pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
         hs.tool is .Wall, hov_slot == .Some(4),
     )
 
-    // Slot 5: [R] Dir (clickable rotate button showing live isometric direction chevron)
-    let rotate = dock.slot_origin(5)
-    let r_hov = hov_slot == .Some(5)
-    let dir_name = "Dir ${dir_short(hs.place_dir)}"
-    draw_dock_slot(rotate, "R", dir_name, -1, 0.0, 0.0, false, r_hov)
-    GpuHost.hud_sprite(
-        TEX_ARROW, BLEND_ALPHA,
-        rotate.x + (DOCK_SLOT_W - 26.0) * 0.5, rotate.y + 13.0, 26.0, 26.0,
-        dir_to_iso_angle(hs.place_dir), 0,
-        0.95, 0.72, 0.22, 0.96,
-    )
+    // Two short actions share the last slot even in the wrapped layout.
+    let action = dock.slot_origin(5)
+    let button = logistics_button_center(vw, vh)
+    let pointing = over_logistics(hs.mouse_x, hs.mouse_y, vw, vh)
+    let active = hs.logistics
+    let x = action.x
+    let y = button.y - LOGISTICS_H * 0.5
+    let top = DOCK_SLOT_H - LOGISTICS_H - 3.0
+    GpuHost.hud_rect(x, action.y, DOCK_SLOT_W, top, 0.10, 0.12, 0.14, 0.68)
+    if hs.tool is .Empty {
+        submit_hud_text(x + 9.0, action.y + 13.0, 11.0, 0.74, 0.80, 0.86, 0.95, "No tool")
+    } else {
+        let over = hov_slot == .Some(5) && !pointing
+        draw_hairline_box(x, action.y, DOCK_SLOT_W, top, 1.0, 0.72, 0.80, 0.88, if over { 0.62 } else { 0.17 })
+        submit_hud_text(x + 6.0, action.y + 5.0, 10.0, 0.65, 0.71, 0.77, 0.95, "R")
+        submit_hud_text(x + 9.0, action.y + 20.0, 11.5, 0.89, 0.92, 0.96, 1.0, dir_short(hs.place_dir))
+        GpuHost.hud_sprite(TEX_ARROW, BLEND_ALPHA, x + 37.0, action.y + 5.0, 28.0, 28.0,
+            dir_to_iso_angle(hs.place_dir), 0, 0.95, 0.72, 0.22, 0.96)
+    }
+    GpuHost.hud_rect(x, y, DOCK_SLOT_W, LOGISTICS_H, 0.06, if active { 0.27 } else { 0.10 }, if active { 0.31 } else { 0.13 }, 0.94)
+    draw_hairline_box(x, y, DOCK_SLOT_W, LOGISTICS_H, 1.0, 0.37, 0.92, 1.0, if active || pointing { 0.95 } else { 0.24 })
+    submit_hud_text(x + 5.0, y + 6.0, 11.0, 0.42, 0.93, 1.0, 1.0, "L")
+    submit_hud_text(x + 17.0, y + 6.0, 10.5, if active { 0.60 } else { 0.78 }, 0.93, 0.98, 1.0, "Logistics")
 }

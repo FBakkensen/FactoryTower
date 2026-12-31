@@ -100,6 +100,7 @@ priv fn submit_scene(
                 comparison_seed: ui.comparison_seed,
                 cam: ui.cam,
                 tool: ui.tool,
+                logistics: ui.logistics_active(),
                 place_dir: preview_dir,
                 paused: ui.paused,
                 muted: ui.muted,
@@ -599,6 +600,7 @@ priv fn check_quarry_grid(mut before: Vec<u8>, mut after: Vec<u8>) -> bool needs
 }
 
 priv fn qa_fresh_game(demo: DemoSession, settings: sim.WorldSettings) -> bool {
+    if !(demo.ui.tool is .Empty) || demo.ui.logistics_active() { return false }
     let site = sim.zone1_core_site(settings.seed)
     let w = demo.world
     if demo.ui.comparison_seed.is_some() || demo.ui.settings_panel.open || w.tick != 0u64 ||
@@ -659,6 +661,10 @@ priv fn check_distant_build(mut demo: DemoSession, mut before: Vec<u8>, mut afte
             if !crossing_in_view(p, demo.ui.cam) ||
                !render_frame_readback(demo.world, demo.ui, 0.0, true, 70.0, 30.0, mut before) ||
                !check_terrain_void("distant build ($x,$y)", before, INIT_W, INIT_H) { return false }
+            // A fresh game starts empty-handed, even over buildable ground.
+            qa_click(mut demo, p)
+            if !(demo.world.cell(x, y).build is .Empty) { return false }
+            demo.step(FtInput { tool_pressed: 1 }, 0.0)
             qa_click(mut demo, p)
             if !qa_hover_matches(demo.ui, x, y) || !(demo.world.cell(x, y).build is .RollerTrough) { return false }
             demo.step(make_qa_input(70.0, 30.0, 0, 0, 0), 0.0)
@@ -911,6 +917,10 @@ priv fn check_machine_drag(out_dir: str, mut pixels: Vec<u8>, mut bare: Vec<u8>)
     demo.step(make_qa_input(outlet.x, outlet.y, 1, 0, 0), 0.0)
     demo.step(make_qa_input(outlet.x, outlet.y, 0, 0, 1), 0.0)
     if demo.world.cell(56, 43) != batch { return false }
+    // Keep the original local-hover and handoff checks independent of the full view.
+    if !demo.ui.logistics_active() { return false }
+    demo.step(FtInput { logistics_pressed: 1 }, 0.15)
+    if demo.ui.logistics_active() { return false }
     demo.step(make_qa_input(70.0, 30.0, 0, 0, 0), 0.0)
     let speed = demo.world.balance.cargo_speed()
     let travel = sim.CARGO_TILE / speed
@@ -938,7 +948,10 @@ priv fn check_machine_drag(out_dir: str, mut pixels: Vec<u8>, mut bare: Vec<u8>)
     if demo.world.total_items_delivered != 1 || !capture_play(demo, "${out_dir}/ux_drag_line.png", mut pixels) { return false }
     let repaired = check_intake_repair(mut demo, out_dir, mut pixels, mut bare)
     qa_log("QA_CHECK intake_repair -> ${if repaired { "PASS" } else { "FAIL" }}")
-    repaired
+    if !repaired { return false }
+    let remote = check_logistics(mut demo, out_dir, mut pixels, mut bare)
+    qa_log("QA_CHECK logistics -> ${if remote { "PASS" } else { "FAIL" }}")
+    remote
 }
 
 // Compare identical live views with and without cargo. The ordinary quarry
@@ -1028,6 +1041,76 @@ priv fn check_intake_repair(mut demo: DemoSession, out_dir: str, mut pixels: Vec
         }
     }
     false
+}
+
+// Sample the cyan intake and amber outlet on the remote smelter, well
+// outside the cursor's local grid. Both arrows should survive a live drag.
+priv fn remote_ports(cam: Camera25D, pixels: Vec<u8>) -> bool {
+    for y in [43u64, 44u64] {
+        let edge = tile_to_world(56.5, y.to_f32())
+        let p = world_to_screen(edge.x, edge.y - 6.0, cam, INIT_W.to_f32(), INIT_H.to_f32())
+        if !crossing_in_view(p, cam) { return false }
+        let count = 0u64
+        for dy in 0..9 {
+            for dx in 0..9 {
+                let i = ((p.y.to_u64() + dy - 4) * INIT_W.to_u64() + p.x.to_u64() + dx - 4) * 4
+                let r = pixels[i]
+                let g = pixels[i + 1]
+                let b = pixels[i + 2]
+                if (y == 43 && r < 170 && g > 200 && b > 210) ||
+                   (y == 44 && r > 210 && g > 150 && b < 150) { count += 1 }
+            }
+        }
+        if count < 12 { return false }
+    }
+    true
+}
+
+priv fn check_logistics(mut demo: DemoSession, out_dir: str, mut pixels: Vec<u8>, mut bare: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    let vw = INIT_W.to_f32()
+    let vh = INIT_H.to_f32()
+    let start = tile_screen_center(50, 42, demo.ui.cam, vw, vh)
+    let end = tile_screen_center(50, 43, demo.ui.cam, vw, vh)
+    let hover = make_qa_input(start.x, start.y, 0, 0, 0)
+    let toggle = FtInput { mouse_x: start.x, mouse_y: start.y, logistics_pressed: 1 }
+    let acc = 0u64
+    let prefix = "${out_dir}/ux_logistics"
+    // The local check suppressed the automatic view. L now turns it on
+    // manually, so switching away from Belt must leave the line readable.
+    for _ in 0..9 { demo.step_live(hover, TICK_NS, mut acc) }
+    if demo.ui.logistics_active() || demo.ui.machine_alpha(56, 43) != 1.0 ||
+       !capture_play(demo, "${prefix}_ordinary.png", mut pixels) || remote_ports(demo.ui.cam, pixels) { return false }
+    demo.step_live(toggle, TICK_NS, mut acc)
+    demo.step_live(FtInput { tool_pressed: 4 }, TICK_NS, mut acc)
+    for _ in 0..9 { demo.step_live(hover, TICK_NS, mut acc) }
+    if !demo.ui.logistics_active() || !(demo.ui.tool is .Smelter) || !qa_hover_matches(demo.ui, 50, 42) ||
+       !capture_play(demo, "${prefix}_manual.png", mut pixels) || !remote_ports(demo.ui.cam, pixels) ||
+       !check_intake_ore(demo, pixels, mut bare) { return false }
+    qa_click(mut demo, logistics_button_center(vw, vh))
+    for _ in 0..9 { demo.step_live(hover, TICK_NS, mut acc) }
+    if demo.ui.logistics_active() || !(demo.ui.tool is .Smelter) || demo.ui.machine_alpha(56, 43) != 1.0 { return false }
+
+    qa_click(mut demo, dock_slot_center(1, vw, vh))
+    for _ in 0..9 { demo.step_live(hover, TICK_NS, mut acc) }
+    if !demo.ui.logistics_active() || !(demo.ui.tool is .Splitter) ||
+       !capture_play(demo, "${prefix}_splitter.png", mut pixels) || !remote_ports(demo.ui.cam, pixels) { return false }
+    let ore = demo.world.cell(56, 42).cargo(1)
+    let tick = demo.world.tick
+    demo.step_live(FtInput { tool_pressed: 1 }, TICK_NS, mut acc)
+    demo.step_live(make_qa_input(start.x, start.y, 1, 1, 0), TICK_NS, mut acc)
+    for _ in 0..10 { demo.step_live(make_qa_input(end.x, end.y, 1, 0, 0), TICK_NS, mut acc) }
+    let later = demo.world.cell(56, 42).cargo(1)
+    if !demo.ui.drag_has_prev || !qa_hover_matches(demo.ui, 50, 43) || !demo.ui.logistics_active() ||
+       demo.ui.machine_alpha(56, 43) > 0.55 || later.moved_tick != ore.moved_tick ||
+       demo.world.tick != tick + 12 || later.progress != ore.progress + 12 * demo.world.balance.cargo_speed() ||
+       !capture_play(demo, "${prefix}_drag.png", mut pixels) || !remote_ports(demo.ui.cam, pixels) ||
+       !check_intake_ore(demo, pixels, mut bare) { return false }
+    demo.step_live(make_qa_input(end.x, end.y, 0, 0, 1), TICK_NS, mut acc)
+    demo.step_live(toggle, TICK_NS, mut acc)
+    for _ in 0..9 { demo.step_live(hover, TICK_NS, mut acc) }
+    !demo.ui.logistics_active() && !demo.ui.drag_has_prev && demo.ui.machine_alpha(56, 43) == 1.0 &&
+    demo.world.cell(50, 42).build is .RollerTrough && demo.world.cell(50, 43).build is .RollerTrough &&
+    capture_play(demo, "${prefix}_restored.png", mut pixels) && !remote_ports(demo.ui.cam, pixels)
 }
 
 priv fn check_play(out_dir: str, mut before: Vec<u8>, mut after: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
@@ -1151,7 +1234,7 @@ priv fn check_settings(out_dir: str, mut before: Vec<u8>, mut after: Vec<u8>) ->
     qa_click(mut demo, confirm)
     demo.step(FtInput { tab_pressed: 1, mouse_x: 70.0, mouse_y: 30.0 }, dt)
     if !qa_fresh_game(demo, settings) || !demo.ui.settings_panel.view.global_grid || demo.ui.hover_active ||
-       !(demo.ui.tool is .RollerTrough) || !(demo.world.cell(start.x - 3u64, start.y).build is .Empty) { return false }
+       !(demo.world.cell(start.x - 3u64, start.y).build is .Empty) { return false }
     if !capture_shot(demo.world, demo.ui, 0.0, true, 70.0, 30.0, "${out_dir}/10_restarted_grid.png", mut after) { return false }
     demo.step(f3, dt)
     if demo.ui.settings_panel.draft != settings { return false }
@@ -1226,6 +1309,7 @@ priv fn check_balance(out_dir: str, mut pixels: Vec<u8>) -> bool needs { GpuHost
     if !qa_fresh_game(demo, sim.WorldSettings {}) || demo.world.balance != tuned || demo.world.power_supply_mw != 23u64 { return false }
 
     let start = sim.zone1_core_site(0u64)
+    demo.step(FtInput { tool_pressed: 1 }, 0.0)
     qa_click(mut demo, tile_screen_center(start.x - 3u64, start.y, demo.ui.cam, vw, vh))
     demo.step_live(FtInput {}, TICK_NS, mut acc)
     demo.step(f3, 0.0)

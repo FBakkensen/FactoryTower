@@ -10,6 +10,10 @@
 
 [F3 → World](../README.md#world-and-grid) lets you edit the seed and starting area. **Restart game** asks for confirmation. **Discard progress and restart** replaces the current game with a fresh Core and wall. **Cancel** keeps all progress. Close the panel to discard the draft and restore the previous pause state.
 
+## Logistics view
+
+**[Logistics view approved in play](roadmap.html#network) · 2026-12-31.** Ordinary games start and restart empty-handed. Select a belt or splitter to see the network behind machines before and during a drag. **[L](../README.md#controls)** toggles the view independently. Miners and smelters still occupy one tile each. The smelter takes ore from any side.
+
 ## Starting belts on machines
 
 **[Belt starts at machine bases approved in play](roadmap.html#machine-base) · 2026-12-31.** Press **1** and point at the base of a miner or smelter. When the amber arrow appears, [drag from the machine’s tile](../README.md#controls) along the arrow. A click leaves the machine, its stored items and work in progress intact. Moving sideways or backwards first lays nothing. Keep holding and move to the output side to start the belt.
@@ -21,12 +25,12 @@
 
 ## Reaching a belt behind a smelter
 
-**[Hidden belt repair approved in play](roadmap.html#hidden-belt) · 2026-12-31.** Structures covering the target fade automatically. The miner and smelter still occupy one tile each and the [controls](../README.md#controls) are unchanged.
+**[Hidden belt repair approved in play](roadmap.html#hidden-belt) · 2026-12-31.** With logistics view off, structures covering the target fade automatically.
 
 **Seed 0 · Only the intake belt should come out**
 
 - Point at (56, 42) on the line above. Look for the belt outline and moving ore. Right-click once, then replace the belt with **1** and a left-click facing the smelter.
-- Watch for ore entering the furnace again. Hover over the base at (56, 43) to see the solid smelter and its immediately connected belts.
+- Watch for ore entering the furnace again. Turn off logistics view and hover over the base at (56, 43) to see the solid smelter and its immediately connected belts.
 
 ## Two-smelter flow
 

@@ -363,6 +363,8 @@ typedef struct Engine25D {
     int rt_is_srgb;
 
     SDL_Window *window;
+    float mouse_x, mouse_y;
+    SDL_MouseButtonFlags mouse_buttons;
     WGPUInstance instance;
     WGPUSurface surface;
     WGPUAdapter adapter;
@@ -1773,6 +1775,7 @@ int32_t ft_init(uint32_t width, uint32_t height, int32_t headless) {
             SDL_Quit();
             return 0;
         }
+        SDL_GetMouseState(&g_eng.mouse_x, &g_eng.mouse_y);
         int pw = 0, ph = 0;
         SDL_GetWindowSizeInPixels(g_eng.window, &pw, &ph);
         if (pw > 16 && ph > 16) {
@@ -1958,9 +1961,11 @@ int32_t ft_poll_input(FtInput *out) {
     if (lw > 0 && pw > 0) scale_x = (float)pw / (float)lw;
     if (lh > 0 && ph > 0) scale_y = (float)ph / (float)lh;
 
-    /* Keep a later pointer move in the same event batch from retargeting a press. */
-    float mx, my;
-    SDL_GetMouseState(&mx, &my);
+    /* SDL's device snapshot can already include the entire queued batch.
+       Start at the last consumed event, including any drag already in progress. */
+    float mx = g_eng.mouse_x, my = g_eng.mouse_y;
+    SDL_MouseButtonFlags mb = g_eng.mouse_buttons;
+    bool drained = true;
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
         switch (ev.type) {
@@ -1979,20 +1984,27 @@ int32_t ft_poll_input(FtInput *out) {
             case SDL_EVENT_MOUSE_WHEEL:
                 out->wheel_y += ev.wheel.y;
                 break;
-            case SDL_EVENT_MOUSE_BUTTON_DOWN:
-                if (ev.button.button == SDL_BUTTON_LEFT) out->mouse_left_pressed = ev.button.clicks ? ev.button.clicks : 1;
-                else if (ev.button.button == SDL_BUTTON_RIGHT) out->mouse_right_pressed = 1;
-                else break;
-                out->mouse_x = ev.button.x * scale_x;
-                out->mouse_y = ev.button.y * scale_y;
+            case SDL_EVENT_WINDOW_FOCUS_LOST:
+                mb = 0;
                 break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
             case SDL_EVENT_MOUSE_BUTTON_UP:
-                if (ev.button.button == SDL_BUTTON_LEFT) out->mouse_left_released = 1;
+                mx = ev.button.x;
+                my = ev.button.y;
+                if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                    mb |= SDL_BUTTON_MASK(ev.button.button);
+                    if (ev.button.button == SDL_BUTTON_LEFT) out->mouse_left_pressed = ev.button.clicks ? ev.button.clicks : 1;
+                    if (ev.button.button == SDL_BUTTON_RIGHT) out->mouse_right_pressed = 1;
+                } else {
+                    mb &= ~SDL_BUTTON_MASK(ev.button.button);
+                    if (ev.button.button == SDL_BUTTON_LEFT) out->mouse_left_released = 1;
+                }
                 break;
             case SDL_EVENT_MOUSE_MOTION:
                 mx = ev.motion.x;
                 my = ev.motion.y;
-                if (ev.motion.state & SDL_BUTTON_MMASK) {
+                mb &= ev.motion.state;
+                if (mb & SDL_BUTTON_MMASK) {
                     out->pan_dx += ev.motion.xrel * scale_x;
                     out->pan_dy += ev.motion.yrel * scale_y;
                 }
@@ -2012,12 +2024,9 @@ int32_t ft_poll_input(FtInput *out) {
                     switch (ev.key.scancode) {
                         case SDL_SCANCODE_ESCAPE: out->escape_pressed = 1; break;
                         case SDL_SCANCODE_F3: out->debug_pressed = 1; break;
+                        case SDL_SCANCODE_L: out->logistics_pressed = 1; break;
                         case SDL_SCANCODE_R: out->rotate_pressed = 1; break;
-                        case SDL_SCANCODE_X:
-                            out->remove_pressed = 1;
-                            out->mouse_x = mx * scale_x;
-                            out->mouse_y = my * scale_y;
-                            break;
+                        case SDL_SCANCODE_X: out->remove_pressed = 1; break;
                         case SDL_SCANCODE_SPACE: out->pause_pressed = 1; break;
                         case SDL_SCANCODE_M: out->mute_pressed = 1; break;
                         case SDL_SCANCODE_TAB: out->tab_pressed = 1; break;
@@ -2030,8 +2039,12 @@ int32_t ft_poll_input(FtInput *out) {
         }
         /* Preserve the order of rapid edits and panel transitions. SDL keeps
            later events queued until the next input step. */
-        if (out->mouse_left_pressed || out->digit_pressed >= 0 || out->backspace_pressed ||
-            out->debug_pressed || out->escape_pressed) break;
+        if (out->mouse_left_pressed || out->mouse_right_pressed || out->remove_pressed ||
+            out->digit_pressed >= 0 || out->backspace_pressed || out->logistics_pressed ||
+            out->debug_pressed || out->escape_pressed) {
+            drained = false;
+            break;
+        }
     }
 
     const bool *keys = SDL_GetKeyboardState(NULL);
@@ -2044,11 +2057,13 @@ int32_t ft_poll_input(FtInput *out) {
         out->key_zoom_out = (keys[SDL_SCANCODE_MINUS]  || keys[SDL_SCANCODE_KP_MINUS]) ? 1 : 0;
     }
 
-    SDL_MouseButtonFlags mb = SDL_GetMouseState(&mx, &my);
-    if (!out->mouse_left_pressed && !out->mouse_right_pressed && !out->remove_pressed) {
-        out->mouse_x = mx * scale_x;
-        out->mouse_y = my * scale_y;
-    }
+    /* Reconcile missed releases, but never start a gesture without its press. */
+    if (drained) mb &= SDL_GetMouseState(&mx, &my);
+    g_eng.mouse_x = mx;
+    g_eng.mouse_y = my;
+    g_eng.mouse_buttons = mb;
+    out->mouse_x = mx * scale_x;
+    out->mouse_y = my * scale_y;
     out->mouse_left_down  = (mb & SDL_BUTTON_LMASK) ? 1 : 0;
     out->mouse_right_down = (mb & SDL_BUTTON_RMASK) ? 1 : 0;
     out->mouse_mid_down   = (mb & SDL_BUTTON_MMASK) ? 1 : 0;

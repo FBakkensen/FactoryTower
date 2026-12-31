@@ -71,6 +71,7 @@ typedef struct FtInput {
     int32_t mouse_right_pressed;
 
     int32_t tool_pressed;        /* 0 = none, 1..5 = tool slot */
+    int32_t logistics_pressed;
     int32_t rotate_pressed;
     int32_t remove_pressed;
     int32_t pause_pressed;
