@@ -34,7 +34,9 @@ The [production test](../sim/world_tests.blood) uses the southeast corner of the
 
 **Straight east-facing ridge approved in play · 2026-12-31.** The [renderer](../app/gpu25d.c) draws a continuous face along runs of at least three cliff tiles with rock immediately west and flat ground immediately east. Placement rules are unchanged. On seed 0, [four belts fit beside the ridge](roadmap.html#east-ridge) in column 44 from row 38 to 41. The rock in column 43 blocks placement. One pale slab looks stretched at maximum zoom.
 
-Short runs, narrow spurs, joins and other ridge orientations still use the existing [painted outcrops](../design/assets/alpine-outcrops.md). Across the ford, copper and crystal use warm and cool tints of the iron artwork. The [approved quarry](visual-direction.md#generated-terrain-in-play) remains the standard for ordinary play across seeds and zoom levels.
+**Straight south-facing ridge approved in play · 2026-12-31.** The [engine](../app/engine.blood) keeps trees off straight runs of at least three cliff tiles with rock immediately north and flat ground immediately south. The [renderer](../app/gpu25d.c) draws a sunlit face down to the first flat row. Placement rules are unchanged. On seed 0, the [five-belt run](roadmap.html#south-ridge) follows row 35 from column 44 to 48. The rock in row 34 blocks placement.
+
+Short runs, narrow spurs and other ridge orientations still use the existing [painted outcrops](../design/assets/alpine-outcrops.md). Where east and south faces meet, the renderer draws each straight run separately. Across the ford, copper and crystal use warm and cool tints of the iron artwork. The [approved quarry](visual-direction.md#generated-terrain-in-play) remains the standard for ordinary play across seeds and zoom levels.
 
 The [Core diagnostic](../README.md#optional-core-diagnostics) compares generated worlds on seeds 0 and 19 at 9×9, hides the production panels and marks the gap in the wall. The river comparisons below use the 48×32 demo and its original coordinates. In either comparison, confirming **Restart game** clears both layouts and starts ordinary play.
 

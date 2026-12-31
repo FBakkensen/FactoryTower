@@ -723,18 +723,24 @@ priv fn check_quarry_corner(demo: DemoSession, pixels: Vec<u8>) -> bool needs { 
 
 // Sample parallel strips on the unmarked face, its contact shadow and the
 // first usable tile. A centre-only check misses a false strip of flat ground.
-priv fn check_ridge_foot(seed: u64, x: u64, start: u64, length: u64, mut pixels: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+priv fn check_ridge_foot(seed: u64, face: sim.Dir, x: u64, y: u64, length: u64, mut pixels: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
     let demo = DemoSession.new_game(sim.WorldSettings { seed: seed }, FtInput {})
-    let foot = (x + 1u64).to_f32()
-    let center = tile_to_world(foot, start.to_f32() + length.to_f32() * 0.5)
+    let dx = if face is .East { 1u64 } else { 0u64 }
+    let dy = 1u64 - dx
+    let half = length.to_f32() * 0.5
+    let center = tile_to_world((x + dx).to_f32() + dy.to_f32() * half, (y + dy).to_f32() + dx.to_f32() * half)
     demo.ui.cam = Camera25D { x: center.x, y: center.y, zoom: 0.96 }
     if !render_frame_readback(demo.world, demo.ui, 0.0, false, 0.0, 0.0, mut pixels) { return false }
-    for y in start..(start + length) {
+    for tile in 0..length {
+        let gx = x + tile * dy
+        let gy = y + tile * dx
         let light: Vec<u64> = []
-        for tx in [foot - 0.35, foot - 0.06, foot + 0.08] {
+        for across in [0.65f32, 0.94, 1.08] {
             let brightness = 0u64
             for i in 4u64..36u64 {
-                let p = tile_to_world(tx, y.to_f32() + i.to_f32() / 40.0)
+                let along = i.to_f32() / 40.0
+                let p = tile_to_world(gx.to_f32() + (if face is .East { across } else { along }),
+                                      gy.to_f32() + (if face is .East { along } else { across }))
                 let s = world_to_screen(p.x, p.y, demo.ui.cam, INIT_W.to_f32(), INIT_H.to_f32())
                 if !tile_center_on_screen(s, INIT_W.to_f32(), INIT_H.to_f32()) { return false }
                 let offset = (s.y.to_u64() * INIT_W.to_u64() + s.x.to_u64()) * 4u64
@@ -743,9 +749,9 @@ priv fn check_ridge_foot(seed: u64, x: u64, start: u64, length: u64, mut pixels:
             light.push(brightness)
         }
         // Require a shadow at least 25% darker than both sides on every tile.
-        if demo.world.can_place(x, y, .RollerTrough) || !demo.world.can_place(x + 1u64, y, .RollerTrough) ||
+        if demo.world.can_place(gx, gy, .RollerTrough) || !demo.world.can_place(gx + dx, gy + dy, .RollerTrough) ||
            light[1u64] * 4u64 > std.num.min(light[0u64], light[2u64]) * 3u64 {
-            qa_log("ridge seed=$seed ($x,$y): face/foot/floor light=${light[0u64]}/${light[1u64]}/${light[2u64]}")
+            qa_log("ridge seed=$seed $face ($gx,$gy): face/foot/floor light=${light[0u64]}/${light[1u64]}/${light[2u64]}")
             return false
         }
     }
@@ -759,8 +765,10 @@ priv fn check_play(out_dir: str, mut before: Vec<u8>, mut after: Vec<u8>) -> boo
     let defaults = sim.WorldSettings {}
     let settings = sim.WorldSettings { seed: 19u64, clearance: sim.MAX_CLEARANCE }
     let alternate = DemoSession.new_game(settings, FtInput {})
-    if !check_ridge_foot(0u64, 43u64, 38u64, 4u64, mut before) ||
-       !check_ridge_foot(1u64, 40u64, 51u64, 5u64, mut before) ||
+    if !check_ridge_foot(0u64, .East, 43u64, 38u64, 4u64, mut before) ||
+       !check_ridge_foot(0u64, .South, 44u64, 34u64, 5u64, mut before) ||
+       !check_ridge_foot(1u64, .East, 40u64, 51u64, 5u64, mut before) ||
+       !check_ridge_foot(1u64, .South, 37u64, 55u64, 4u64, mut before) ||
        !check_opening_iron(demo, defaults, "${out_dir}/10_launch.png", mut before, mut after) ||
        !check_quarry_corner(demo, before) ||
        !check_opening_iron(alternate, settings, "${out_dir}/12_play_seed19.png", mut before, mut after) ||

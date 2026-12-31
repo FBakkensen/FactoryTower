@@ -95,7 +95,7 @@ void     ft_draw_river(const uint8_t *terrain, int32_t cols, int32_t rows, float
 void     ft_draw_rock_faces(const uint8_t *terrain, int32_t cols, int32_t rows, float half_w, float half_h);
 
 /* Draw after ft_draw_rock_faces has bound the matching terrain mask. */
-void     ft_draw_east_face(int32_t x, int32_t y, int32_t length, float half_w, float half_h);
+void     ft_draw_ridge_face(int32_t x, int32_t y, int32_t length, int32_t south, float half_w, float half_h);
 
 /* Ground origin and projected rim heights from the same surface used for picking. */
 void     ft_draw_cliff_terrain(float origin_x, float origin_y, int32_t cols, int32_t rows, int32_t border,

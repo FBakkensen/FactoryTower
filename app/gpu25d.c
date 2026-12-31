@@ -216,13 +216,16 @@ static const char *WGSL_QUAD =
 "    } else if (in.col.w < -2.5) {\n"
 "        // Both flanks of the quarry paintings slope up by 0.53 per\n"
 "        // pixel. Keep fissures vertical and vary the crown, never the foot.\n"
-"        let h = q.y;\n"
+"        let south = q.y < 0.0;\n"
+"        let h = abs(q.y);\n"
 "        let n = noise(p * 2.8) + chips;\n"
 "        let crop = abs(in.col.z);\n"
 "        let sunlit = in.col.z < 0.0;\n"
 "        let crest = noise(vec2f(p.y - p.x, crop * 41.0));\n"
 "        let crown = 1.28 + 0.35 * (crop - 0.5) + 0.28 * crest;\n"
-"        let flank = 104.0 * crop * crop + (211.0 - 64.0 * crop) * (1.0 - q.x) + 7.0 * n;\n"
+"        let origin = 104.0 * crop * crop;\n"
+"        let span = select(211.0 - 64.0 * crop, 242.0 - 0.82 * origin, south);\n"
+"        let flank = origin + span * (1.0 - q.x) + 7.0 * n;\n"
 "        let sx = select(302.0 + flank, 281.0 - 0.93 * flank, sunlit);\n"
 "        uv = vec2f(sx, 467.0 - 0.53 * flank - 229.0 * h / crown + 8.0 * n) / vec2f(600,520);\n"
 "        let side = min(q.x, 1.0 - q.x) + 0.12 * n;\n"
@@ -232,8 +235,9 @@ static const char *WGSL_QUAD =
 "        alpha = smoothstep(0.0, 0.095, coverage) * smoothstep(0.0, 0.056, h + 0.058 * n)\n"
 "              * smoothstep(0.0, 0.09, side) * smoothstep(0.0, 0.48, end + 0.12 * n)\n"
 "              * (1.0 - smoothstep(crown - 0.26, crown + 0.08, h + 0.23 * n));\n"
-"        // Bring the brighter flank into the shade of this east face.\n"
+"        // Match both painted flanks to the sun on the south and shade on the east.\n"
 "        light = select(1.17, 0.48, sunlit) + 0.27 * crop;\n"
+"        if (south) { light *= 1.0 + select(0.40, 0.76, sunlit) * smoothstep(0.10, 0.38, h); }\n"
 "        shade = 0.125 + 0.875 * smoothstep(0.055, 0.28, h + 0.17 * n);\n"
 "    } else {\n"
 "        uv = vec2f(0.54, 0.66) + q * vec2f(0.42, 0.22);\n"
@@ -2308,35 +2312,39 @@ static int rock_mask(const uint8_t *cells, int cols, int rows) {
 }
 
 // Nonnegative IDs select one of the four painted outcrops.
-enum { ROCK_EAST = -3, ROCK_RUBBLE = -2, ROCK_WALL = -1 };
+enum { ROCK_RIDGE = -3, ROCK_RUBBLE = -2, ROCK_WALL = -1 };
 
-// Project a continuous wall up from the exposed x + 1 tile boundary.
+// Project a continuous wall up from the exposed x + 1 or y + 1 boundary.
 // Cycle through both flanks of both paintings before reusing a silhouette.
-// The crop sign selects the brighter flank, and the distance along the
-// run travels with ROCK_EAST so the shader can clip the far end.
-void ft_draw_east_face(int32_t x, int32_t y, int32_t length, float half_w, float half_h) {
+// The signs of the crop and height select the painted flank and facing.
+// Distance along the run travels with ROCK_RIDGE to clip the far end.
+void ft_draw_ridge_face(int32_t x, int32_t y, int32_t length, int32_t south, float half_w, float half_h) {
     if (g_eng.frame_failed || length < 3) return;
-    int pieces = (length + 1) / 2;
-    int first = 3 + (int)(hash2d(x, y, 55) * 3.999f);
+    // In direct light use shorter sections with less overlap to keep the
+    // painted sunlit shelves in proportion to the height of the face.
+    int pieces = south ? (length * 2 + 2) / 3 : (length + 1) / 2;
+    int first = 3 + (int)(hash2d(x, y, south ? 67 : 55) * 3.999f);
     float start = 0;
     for (int j = 0; j < pieces; ++j) {
+        int sx = south ? x + j : x, sy = south ? y : y + j;
         float end = j + 1 == pieces ? length :
-            length * (j + 1.0f) / pieces + 0.65f * (hash2d(x, y + j, 74) - 0.5f);
+            length * (j + 1.0f) / pieces + (south ? 0.30f : 0.65f) * (hash2d(sx, sy, 74) - 0.5f);
         int flank = (first - j) & 3;
-        float crop = fmaxf(0.001f, hash2d(x, y + j, 62)) * (flank < 2 ? 1 : -1);
+        float crop = fmaxf(0.001f, hash2d(sx, sy, 62)) * (flank < 2 ? 1 : -1);
         QuadVertex v[4];
         for (int i = 0; i < 4; ++i) {
             float u = i == 1 || i == 2;
             float h = i >= 2 ? 1.8f : 0;
             float along = u ? end : start;
             // Raising a point by 2 * half_h is one tile back on both axes.
-            float tx = x + 1 - h, ty = y + along - h;
+            float tx = x + (south ? along : 1) - h;
+            float ty = y + (south ? 1 : along) - h;
             float nx = ((tx - ty) * half_w - g_eng.cam_x) * g_eng.cam_zoom * 2 / g_eng.width;
             float ny = (g_eng.cam_y - (tx + ty) * half_h) * g_eng.cam_zoom * 2 / g_eng.height;
-            v[i] = (QuadVertex){ {nx, ny}, {u, h}, {tx, ty, crop, ROCK_EAST - along} };
+            v[i] = (QuadVertex){ {nx, ny}, {u, south ? -h : h}, {tx, ty, crop, ROCK_RIDGE - along} };
         }
         push_quad(FT_TEX_CLIFF + (flank & 1), FT_BLEND_ROCK, v[0], v[1], v[2], v[3]);
-        start = end - 0.42f;
+        start = end - (south ? 0.28f : 0.42f);
     }
 }
 
