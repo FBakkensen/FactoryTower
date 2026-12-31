@@ -14,6 +14,10 @@
 
 **[Logistics view approved in play](roadmap.html#network) · 2026-12-31.** Ordinary games start and restart empty-handed. Select a belt or splitter to see the network behind machines before and during a drag. **[L](../README.md#controls)** toggles the view independently.
 
+## Direct iron transfer
+
+**[Direct connection preview approved in play](roadmap.html#direct-iron) · 2026-12-31.** Aim the smelter’s intake at an adjacent iron miner. At the shared edge, two hollow arrows mark different lanes. Press **F** to line them up. One amber arrow with a cyan centre means ore can pass directly into the smelter. The preview works with **L** on or off.
+
 ## Miner placement
 
 **[2×2 miner approved in play](roadmap.html#miner) · 2026-12-31.** Press **3** and aim at a grid intersection. The preview shows the resource, [coverage and exact rate](machine-interaction.md#choose-miner-coverage). Cover one to four tiles of iron or coal and leave the rest on clear ground. **R** turns the single outlet and **F** moves it to the other lane. The [visible chute](../design/assets/miner-lanes.md) meets the belt on the lane marked by the amber arrow. The crusher teeth move with mining progress, slowing under reduced power and stopping when the output fills.

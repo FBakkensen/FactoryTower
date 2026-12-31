@@ -79,6 +79,8 @@ Turn the view on manually to keep it on across tool changes. If you turn it off 
 
 **Placing a miner or smelter.** Both 2×2 previews snap to the nearest grid intersection. A blocked tile prevents placement and leaves the existing line and cargo untouched. A smelter needs four clear tiles and accepts ore only at its cyan intake. Right-click any foundation tile to remove the whole machine, including its stock and work in progress.
 
+**Feeding a smelter without a belt.** Aim the cyan intake at an iron miner’s amber outlet on the shared edge. If you see two hollow arrows, press **F**. Place the smelter when you see [one amber arrow with a cyan centre](docs/STATUS.md#direct-iron-transfer).
+
 **Choosing a mining site.** Cover one to four tiles of iron or coal, with clear ground under the rest. Mixing resources blocks placement. Each matching tile adds [a quarter of the configured output](docs/machine-interaction.md#choose-miner-coverage). The power rating stays the same. Watch the crusher teeth to see when mining slows or stops.
 
 **Starting a belt on a machine.** Press **1** and point at any foundation tile of a miner or smelter. Hold the left mouse button and drag out through the amber outlet before turning. If you start in the wrong direction, keep holding and move into line with the arrow.

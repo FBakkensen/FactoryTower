@@ -163,3 +163,45 @@ test "the edge of a starter patch mines two tiles and feeds a passing belt from 
     assert belt.cargo(0).item is .IronOre && belt.cargo(0).entry_dir == .Some(.East)
     assert w.total_ore_mined == 1 && w.count_items_in_world() == 1
 }
+
+test "a half-covered miner feeds either matching lane directly on every edge" {
+    for dir in [Dir.North, .East, .South, .West] {
+        let x = (2 + 2 * dir.dx()).to_u64()
+        let y = (2 + 2 * dir.dy()).to_u64()
+        for mirror in [false, true] {
+            let w = miner_patch(2, .IronOre)
+            assert w.place_miner(2, 2, dir, mirror)
+            assert w.place_smelter(x, y, dir, !mirror)
+            for _ in 0..240 { w.step_tick() }
+            let blocked = w.cell(2, 2)
+            assert !blocked.worked && blocked.out_item is .IronOre && w.total_ore_mined == 1
+            assert w.cell(x, y).in_count == 0 && w.total_plates_smelted == 0
+
+            // Rebuild only the furnace. Its corrected inlet must receive
+            // the waiting ore before the miner finishes another batch.
+            assert w.remove(x, y) && w.place_smelter(x, y, dir, mirror)
+            w.step_tick()
+            assert w.cell(2, 2).out_item is .None && w.cell(2, 2).worked
+            assert w.cell(x, y).in_count == 1 && !w.cell(x, y).worked
+            for _ in 1..120 { w.step_tick() }
+            assert w.total_ore_mined == 2 && w.cell(x, y).in_count == 2
+            assert w.cell(x, y).work_ticks == 119000 && w.total_plates_smelted == 0
+            w.step_tick()
+            assert w.total_plates_smelted == 1 && w.cell(x, y).out_item is .IronPlate
+            assert w.cell(x, y).in_count == 1 && w.count_items_in_world() == 2
+        }
+    }
+}
+
+test "a direct furnace rejects coal at its intake and iron at its outlet" {
+    for ore in [TileKind.CoalOre, .IronOre] {
+        let w = miner_patch(2, ore)
+        assert w.place_miner(2, 2, .East, false)
+        let reverse = ore is .IronOre
+        assert w.place_smelter(4, 2, if reverse { .West } else { .East }, reverse)
+        for _ in 0..240 { w.step_tick() }
+        assert w.cell(4, 2).in_count == 0 && w.total_plates_smelted == 0
+        assert w.cell(2, 2).out_item == (if reverse { ItemKind.IronOre } else { ItemKind.Coal })
+        assert !w.cell(2, 2).worked && w.total_ore_mined == 1
+    }
+}

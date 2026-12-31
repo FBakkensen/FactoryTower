@@ -1395,6 +1395,7 @@ priv struct Port {
     output: bool,
     shared: bool,
     facing_machine: bool = false,
+    preview_pair: bool = false,
     connected: bool = true,
     direct: bool = false,
 }
@@ -1517,6 +1518,59 @@ priv fn preview_machine(ui: UiState, w: sim.World) -> bool {
     true
 }
 
+// Compare the two real sockets before placement. The first preview port is
+// the miner's outlet or the smelter's intake. Check both cells along that
+// edge, including a neighbor whose footprint is shifted by one tile.
+priv fn preview_ports(w: sim.World, base: TilePos, kind: sim.BuildKind, dir: sim.Dir, mirrored: bool, mut ports: Vec<Port>) {
+    let miner = kind is .Miner
+    let valid = sim.in_bounds(w.width, w.height, base.x, base.y) &&
+        w.can_place(base.x.to_u64(), base.y.to_u64(), kind)
+    let iron = miner && valid && w.miner_site(base.x.to_u64(), base.y.to_u64()).resource is .IronOre
+    machine_ports(w, base, dir, mirrored, miner, iron, mut ports)
+    if !valid {
+        for i in 0..ports.len() {
+            if ports[i].direct {
+                ports[i].direct = false
+                ports[i].connected = false
+            }
+        }
+    }
+    let socket = ports[0]
+    if socket.connected && !socket.direct { return }
+    let previous: Option<sim.SmelterTile> = .None
+    let neighbors: Vec<Port> = []
+    for lane in 0i64..2 {
+        let x = if dir.dx() == 0 { base.x + lane } else { socket.belt.x }
+        let y = if dir.dy() == 0 { base.y + lane } else { socket.belt.y }
+        if !sim.in_bounds(w.width, w.height, x, y) { continue }
+        let .Some(anchor) = w.machine_anchor(x.to_u64(), y.to_u64()) else { continue }
+        if previous == .Some(anchor) { continue }
+        previous = .Some(anchor)
+        let c = w.cell(anchor.x, anchor.y)
+        if c.build == kind || c.dir != dir { continue }
+        network_ports(w, tile_pos(anchor.x, anchor.y), c, mut neighbors)
+        for i in 0..neighbors.len() {
+            let peer = neighbors[i]
+            if peer.output == miner || peer.connected || peer.facing_machine { continue }
+            // An overlapping footprint can reach a machine whose actual
+            // edge is a row further in. Only compare touching faces.
+            if dir.dx() != 0 && peer.belt.x + socket.side.dx() != socket.belt.x { continue }
+            if dir.dy() != 0 && peer.belt.y + socket.side.dy() != socket.belt.y { continue }
+            ports[0].preview_pair = true
+            // A real handoff uses the existing two-colour arrow. Keep two
+            // hollow arrows for coincident but incompatible sockets.
+            if peer.belt.x + socket.side.dx() == socket.belt.x &&
+               peer.belt.y + socket.side.dy() == socket.belt.y {
+                if socket.direct { continue }
+                ports[0].facing_machine = true
+                peer.facing_machine = true
+            }
+            peer.preview_pair = true
+            ports.push(peer)
+        }
+    }
+}
+
 priv fn reveal_tile(w: sim.World, pos: TilePos, mut covered: Set<TilePos>, mut foreground: Set<TilePos>) needs { GpuHost } {
     if !sim.in_bounds(w.width, w.height, pos.x, pos.y) { return }
     let c = w.cell(pos.x.to_u64(), pos.y.to_u64())
@@ -1537,10 +1591,7 @@ priv fn UiState.update_visibility(mut ui: UiState, w: sim.World, dt: f32) needs 
         let preview = preview_machine(ui, w)
         if preview {
             base = ui.machine_anchor
-            let miner = ui.tool is .Miner
-            let iron = miner && sim.in_bounds(w.width, w.height, base.x, base.y) &&
-                w.miner_site(base.x.to_u64(), base.y.to_u64()).resource is .IronOre
-            machine_ports(w, base, ui.place_dir, ui.machine_mirrored, miner, iron, mut ui.ports)
+            preview_ports(w, base, ui.tool, ui.place_dir, ui.machine_mirrored, mut ui.ports)
         } else {
             if w.machine_anchor(ui.hover_gx, ui.hover_gy) is .Some(anchor) { base = tile_pos(anchor.x, anchor.y) }
             connected_ports(w, base, c, mut ui.ports)
@@ -2381,7 +2432,7 @@ priv fn draw_ports(ports: Vec<Port>) -> bool needs { GpuHost } {
     let output_connected = false
     for port in ports {
         let p = port_position(port)
-        let size: f32 = if port.shared || port.facing_machine { 23.0 } else { 34.0 }
+        let size: f32 = if port.shared || port.facing_machine { 23.0 } else if port.preview_pair { 44.0 } else { 34.0 }
         let dir = if port.output { port.side } else { port.side.cw().cw() }
         let amber = port.output || port.direct
         output_connected = output_connected || (port.output && port.connected)
@@ -2456,10 +2507,22 @@ priv fn network_ports(w: sim.World, pos: TilePos, c: sim.Cell, mut ports: Vec<Po
     ports.push(Port { belt: next, side: c.dir, output: true, shared: shared, connected: direct, direct: direct })
 }
 
-priv fn draw_network_ports(w: sim.World, machines: Vec<TilePos>) needs { GpuHost } {
+// A paired preview redraws this one installed socket over the ghost.
+priv fn preview_replaces(p: Port, preview: Vec<Port>) -> bool {
+    for cue in preview {
+        if !cue.preview_pair { continue }
+        if cue.side == p.side && cue.belt == p.belt { return true }
+        if cue.direct && cue.side == p.side.cw().cw() &&
+           p.belt.x + cue.side.dx() == cue.belt.x && p.belt.y + cue.side.dy() == cue.belt.y { return true }
+    }
+    false
+}
+
+priv fn draw_network_ports(w: sim.World, machines: Vec<TilePos>, previewing: bool, preview: Vec<Port>) needs { GpuHost } {
     let ports: Vec<Port> = []
     for pos in machines {
         network_ports(w, pos, w.cell(pos.x.to_u64(), pos.y.to_u64()), mut ports)
+        if previewing { ports.retain { p => !preview_replaces(p, preview) } }
         let _ = draw_ports(ports)
     }
 }
@@ -2778,7 +2841,8 @@ pub fn submit_world_25d(
         if show_plateau_grid(hv, stamp) { draw_plateau_grid(w, stamp) }
     }
     draw_core_pad(w, hv, true, logistics)
-    if logistics { draw_network_ports(w, machines) }
+    let previewing = hover_active && show_ghost && preview_machine(ui, w)
+    if logistics { draw_network_ports(w, machines, previewing, ui.ports) }
     if comparison_gap(w, ui.comparison_seed) is .Some(gap) {
         draw_tile_frame(tile_to_world(gap.x.to_f32() + 0.5, gap.y.to_f32() + 0.5), 1.0, 0.80, 0.22, 1.0)
     }
@@ -2789,7 +2853,7 @@ pub fn submit_world_25d(
         let hp = surface_to_world(w, hover_gx.to_f32() + 0.5, hover_gy.to_f32() + 0.5)
         let inspecting = !(hc.build is .Empty)
 
-        if show_ghost && preview_machine(ui, w) {
+        if previewing {
             draw_machine_preview(w, ui, vw, vh)
             return
         }

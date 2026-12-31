@@ -298,22 +298,29 @@
       <p class="label">Next · Logistics</p>
       <a href="#terrain">Terrain and first delivery ↓</a>
     </div>
-    <h2 id="logistics">Feed a smelter directly from a miner</h2>
-    <p>The <a href="#miner">miner</a> and <a href="#smelter">smelter</a> can already pass ore across a shared edge. Can you tell which lane connects before you build?</p>
+    <h2 id="logistics">Copy a working machine with Q</h2>
+    <p>Use the <a href="#direct-iron">approved connection preview</a> to check that the <a href="machine-interaction.md#choose-a-tool-and-aim">planned Q shortcut</a> picks up the right tool, direction and lane.</p>
     <ol class="steps" role="list">
       <li class="current">
         <div>
-          <h3>Line up the amber and cyan arrows</h3>
-          <p>On seed 0 at default settings, press 3 and place a miner showing <strong>Iron · 2/4 · 30/min</strong> with its outlet facing clear ground. Turn on logistics view with L. Press 4 and aim beside the miner, leaving no gap. Use F to compare the two lanes.</p>
+          <h3>Reuse the smelter’s intake lane</h3>
+          <p>Build a mirrored smelter beside an iron miner. Once it starts, select a belt with 1. Point at any tile of the smelter’s base, press Q and move to open ground.</p>
         </div>
-        <p class="check"><strong>Only the aligned furnace starts</strong>Build with the cyan intake one lane off. The furnace should stay idle. Replace it with the intake facing the amber outlet on the same lane. The furnace should start as ore arrives, without a belt between the machines.</p>
+        <p class="check"><strong>The preview should match the running smelter</strong>Compare both arrows with the original in logistics view. Place the copy. It should start empty while the original finishes its batch.</p>
       </li>
       <li>
         <div>
-          <h3>Later · Inspect and copy a working line</h3>
-          <p>Click a machine or belt empty-handed to open a live panel that stays visible while building. Press Q to copy a different type with its settings and direction, leaving the original working.</p>
+          <h3>Clear your hand or switch tools</h3>
+          <p>Press Q over the same type or empty ground to put the tool away. Try a belt or splitter next.</p>
         </div>
-        <p class="check"><strong>Check the copy</strong>Compare the preview with the running machine. Press Q over the same type or empty ground to clear your hand. Watch the panel update as cargo passes.</p>
+        <p class="check"><strong>Keep cargo moving</strong>The tool should match the selected direction and leave the line intact.</p>
+      </li>
+      <li>
+        <div>
+          <h3>Later · Inspect a working line</h3>
+          <p>Click a machine or belt empty-handed to open a <a href="machine-interaction.md#inspect-without-interrupting-play">live panel</a> that stays visible while building.</p>
+        </div>
+        <p class="check"><strong>Follow the flow</strong>Watch the panel update as cargo passes while you extend the line.</p>
       </li>
       <li>
         <div>
@@ -453,6 +460,8 @@
       <h2 id="approved">The generated opening</h2>
       <p>Start with just the Core and Bastion Wall in a 128×96 world. The seed varies the painted cliffs, river, two iron deposits and one coal deposit. The opening camera keeps the clearing and both iron deposits clear of the HUD. Flat belts can reach all three deposits across 124 tested seeds and all four starting sizes.</p>
       <p>In <strong>F3 → World</strong>, choose a seed and a 9×9 to 15×15 starting area. Confirming <strong>Restart game</strong> replaces your game and clears progress. Cancel keeps it. Grid and balance changes apply immediately and survive restarts until you quit.</p>
+      <h3 id="direct-iron">Direct iron transfer · Approved in play 31 Dec 2026</h3>
+      <p>At the <a href="STATUS.md#direct-iron-transfer">shared edge</a> of a miner and smelter, two hollow arrows show a missed lane. Press F before building. One amber arrow with a cyan centre means iron can pass straight into the furnace. The preview works with logistics view on or off.</p>
       <h3 id="miner">2×2 miner · Approved in play 31 Dec 2026</h3>
       <p>Press 3 to preview the <a href="STATUS.md#miner-placement">resource, coverage and exact rate</a>. Each iron or coal tile adds a quarter of the configured rate. R turns the outlet and F swaps lanes. The visible chute meets the belt where the arrow pointed. The crusher teeth follow mining progress, stop when the outlet fills and turn again when ore can leave.</p>
       <h3 id="smelter">2×2 smelter · Approved in play 31 Dec 2026</h3>
@@ -492,8 +501,8 @@
   </section>
 
   <aside aria-labelledby="review">
-    <h2 id="review">Why try a direct connection next?</h2>
-    <p>Players have approved both machines with belts. Removing the belt also removes a visible stretch of moving ore. Check whether the arrows and working machinery alone make a one-lane mismatch clear before adding inspection tools.</p>
+    <h2 id="review">Why copy a working machine next?</h2>
+    <p>Players can now see both ports before placing either machine and correct a missed lane with F. Q comes next so they can reuse that alignment on a second line and clear their hands for inspection.</p>
     <p>Turning placed machines still needs a separate check that stock and progress survive.</p>
     <p>Two saturated belts already take turns at a belt merge in the <a href="simulation-research.md#42-logistics-checks">simulation tests</a>. Use measured transfers to check fair turns at machine ports and after interruptions.</p>
   </aside>

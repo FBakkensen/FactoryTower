@@ -1201,6 +1201,41 @@ priv fn check_play_miner(
     capture_play(demo, "${out_dir}/ux_miner_behind.png", mut pixels)
 }
 
+// Compare the same two footprints before clicking. F moves only the
+// preview's port, so the existing machine must keep its own arrow.
+priv fn check_direct_preview(
+    mut demo: DemoSession, aim: Vec2, miner: bool, out_dir: str, mut pixels: Vec<u8>,
+) -> bool needs { GpuHost, std.sys.Stdio } {
+    let cam = demo.ui.cam
+    let x = if miner { 46.0 } else { 51.0 }
+    let join = tile_to_world(x, 41.5)
+    let other = tile_to_world(x, if miner { 40.5 } else { 42.5 })
+    let name = if miner { "miner" } else { "smelter" }
+    for logistics in [false, true] {
+        let view = if logistics { "logistics" } else { "ordinary" }
+        demo.step(FtInput { mouse_x: aim.x, mouse_y: aim.y, mirror_pressed: 1 }, 0.15)
+        if demo.ui.logistics_active() != logistics ||
+           !capture_play(demo, "${out_dir}/ux_direct_${name}_${view}_offset.png", mut pixels) { return false }
+        let amber = if miner { other } else { join }
+        let cyan = if miner { join } else { other }
+        let rim_out = port_pixels(cam, pixels, amber, true, 12)
+        let rim_in = port_pixels(cam, pixels, cyan, false, 12)
+        let mid_out = port_pixels(cam, pixels, amber, true, 2) + port_pixels(cam, pixels, amber, false, 2)
+        let mid_in = port_pixels(cam, pixels, cyan, false, 2) + port_pixels(cam, pixels, cyan, true, 2)
+        qa_log("offset $name $view amber=$rim_out center=$mid_out cyan=$rim_in center=$mid_in")
+        if rim_out < 16 || rim_in < 16 || mid_out > 4 || mid_in > 4 { return false }
+
+        demo.step(FtInput { mouse_x: aim.x, mouse_y: aim.y, mirror_pressed: 1 }, 0.15)
+        if !capture_play(demo, "${out_dir}/ux_direct_${name}_${view}_aligned.png", mut pixels) { return false }
+        let outer = port_pixels(cam, pixels, join, true, 12)
+        let center = port_pixels(cam, pixels, join, false, 3)
+        qa_log("aligned $name $view amber=$outer cyan=$center")
+        if outer < 20 || center < 12 { return false }
+        demo.step(FtInput { mouse_x: aim.x, mouse_y: aim.y, logistics_pressed: 1 }, 0.15)
+    }
+    true
+}
+
 // Two miners on opposite edges of one patch. Whichever machine draws
 // last, the cyan intake must stay inside the amber direct-transfer arrow.
 priv fn check_direct_ports(out_dir: str, mut pixels: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
@@ -1213,11 +1248,15 @@ priv fn check_direct_ports(out_dir: str, mut pixels: Vec<u8>) -> bool needs { Gp
     demo.step(FtInput { tool_pressed: 3 }, 0.0)
     qa_click(mut demo, machine_aim(49, 41, cam, vw, vh))
     demo.step(FtInput { tool_pressed: 4 }, 0.0)
-    qa_click(mut demo, machine_aim(51, 41, cam, vw, vh))
+    let smelter = machine_aim(51, 41, cam, vw, vh)
+    if !check_direct_preview(mut demo, smelter, false, out_dir, mut pixels) { return false }
+    qa_click(mut demo, smelter)
     for _ in 0..2 { demo.step(FtInput { rotate_pressed: 1 }, 0.0) }
     qa_click(mut demo, machine_aim(44, 40, cam, vw, vh))
     demo.step(FtInput { tool_pressed: 3 }, 0.0)
-    qa_click(mut demo, machine_aim(46, 40, cam, vw, vh))
+    let miner = machine_aim(46, 40, cam, vw, vh)
+    if !check_direct_preview(mut demo, miner, true, out_dir, mut pixels) { return false }
+    qa_click(mut demo, miner)
     // Each footprint overlaps one column of iron. Both send ore on tick 120.
     for _ in 0..(demo.world.balance.miner_cycle(2) + 1) { demo.world.step_tick() }
     demo.step(FtInput { mouse_x: 70.0, mouse_y: 30.0, logistics_pressed: 1 }, 0.15)

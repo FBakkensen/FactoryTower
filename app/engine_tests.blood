@@ -2437,3 +2437,110 @@ test "miner cycle percent uses exact millitick boundaries through completion" {
     c.work_ticks = 59999
     assert cycle_percent(w.balance, c) == 99
 }
+
+test "direct placement pairs real ports in both build orders at every rotation and mirror" {
+    provide { GpuHost } {
+        for dir in [sim.Dir.East, .South, .West, .North] {
+            for mirrored in [false, true] {
+                for miner_first in [false, true] {
+                    let w = sim.World.generate(sim.WorldSettings {})
+                    let miner = tile_pos(48, 41)
+                    let furnace = TilePos { x: miner.x + 2 * dir.dx(), y: miner.y + 2 * dir.dy() }
+                    let fixed = if miner_first { miner } else { furnace }
+                    let ghost = if miner_first { furnace } else { miner }
+                    if miner_first { assert w.place_miner(48, 41, dir, mirrored) }
+                    else { assert w.place_smelter(furnace.x.to_u64(), furnace.y.to_u64(), dir, mirrored) }
+                    let installed: Vec<Port> = []
+                    network_ports(w, fixed, w.cell(fixed.x.to_u64(), fixed.y.to_u64()), mut installed)
+                    let anchor = port_position(installed[0])
+                    let center = tile_to_world(ghost.x.to_f32() + 1.0, ghost.y.to_f32() + 1.0)
+                    let ui = UiState {
+                        cam: Camera25D { x: center.x, y: center.y, zoom: 1.0 },
+                        tool: if miner_first { .Smelter } else { .Miner },
+                        place_dir: dir, machine_mirrored: mirrored,
+                    }
+                    for logistics in [false, true] {
+                        for miss in [false, true] {
+                            let input = FtInput { mouse_x: 640.0, mouse_y: 360.0,
+                                mirror_pressed: if ui.machine_mirrored == mirrored && !miss { 0 } else { 1 },
+                                logistics_pressed: if logistics && !miss { 1 } else { 0 } }
+                            step_ui_interaction(mut w, mut ui, input, 0.1)
+                            assert ui.logistics_active() == logistics && ui.machine_anchor == ghost
+                            let proposed = ui.ports[0]
+                            assert proposed.preview_pair && proposed.direct == !miss && proposed.connected == !miss
+                            assert preview_replaces(installed[0], ui.ports)
+                            if !miner_first { assert !preview_replaces(installed[1], ui.ports) }
+                            let p = port_position(proposed)
+                            let original: u64 = if miner_first { 2 } else { 1 }
+                            if miss {
+                                assert ui.ports.len() == original + 1 && p.x != anchor.x
+                                let peer = ui.ports[original]
+                                assert peer.preview_pair && peer.output != proposed.output && !peer.connected
+                                let q = port_position(peer)
+                                assert q.x == anchor.x && q.y == anchor.y
+                            } else {
+                                assert ui.ports.len() == original && p.x == anchor.x && p.y == anchor.y
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "a shifted edge reveals the actual chute even when the preview points at empty ground" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    assert w.place_miner(49, 41, .East, false)
+    let ports: Vec<Port> = []
+    preview_ports(w, tile_pos(51, 40), .Smelter, .East, false, mut ports)
+    assert ports.len() == 3 && !ports[0].connected && !ports[2].connected
+    assert ports[0].belt == tile_pos(50, 40) && ports[2].belt == tile_pos(51, 41)
+    ports.clear()
+    preview_ports(w, tile_pos(51, 40), .Smelter, .East, true, mut ports)
+    assert ports.len() == 2 && ports[0].direct && ports[0].preview_pair
+    ports.clear()
+    preview_ports(w, tile_pos(51, 39), .Smelter, .East, false, mut ports)
+    assert ports.len() == 2 && !ports[0].preview_pair
+    // The outlet is outside the shared span. Its true position still
+    // explains the miss unless it is already feeding a different route.
+    ports.clear()
+    preview_ports(w, tile_pos(51, 42), .Smelter, .East, false, mut ports)
+    assert ports.len() == 3 && ports[2].belt == tile_pos(51, 41)
+    assert w.place(51, 41, .RollerTrough, .East)
+    ports.clear()
+    preview_ports(w, tile_pos(51, 42), .Smelter, .East, false, mut ports)
+    assert ports.len() == 2 && !ports[0].preview_pair
+    let installed: Vec<Port> = []
+    network_ports(w, tile_pos(49, 41), w.cell(49, 41), mut installed)
+    assert installed[0].connected && !preview_replaces(installed[0], ports)
+    assert w.remove(51, 41) && w.place(50, 40, .RollerTrough, .East)
+    ports.clear()
+    preview_ports(w, tile_pos(51, 40), .Smelter, .East, false, mut ports)
+    assert ports.len() == 2 && ports[0].connected && !ports[0].preview_pair
+}
+
+test "a blocked footprint or coal seam cannot light a direct iron connection" {
+    for coal in [false, true] {
+        for miner_first in [false, true] {
+            let w = sim.World.generate(sim.WorldSettings {})
+            if coal {
+                for x in 48u64..=49 {
+                    for y in 41u64..=42 { w.cells[sim.cell_idx(w.width, x, y)].terrain = .CoalOre }
+                }
+            }
+            if miner_first { assert w.place_miner(48, 41, .East, false) }
+            else { assert w.place_smelter(50, 41, .East, false) }
+            let x = if miner_first { 50u64 } else { 48u64 }
+            let kind: sim.BuildKind = if miner_first { .Smelter } else { .Miner }
+            if !coal { assert w.place(x + 1, 42, .Wall, .East) }
+            let ports: Vec<Port> = []
+            preview_ports(w, tile_pos(x, 41), kind, .East, false, mut ports)
+            let a = ports[0]
+            let b = ports[ports.len() - 1]
+            assert a.preview_pair && b.preview_pair && a.output != b.output
+            assert !a.direct && !b.direct && !a.connected && !b.connected
+            assert port_position(a).x != port_position(b).x
+        }
+    }
+}
