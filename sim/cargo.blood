@@ -488,6 +488,7 @@ priv fn advance_cargo(mut w: World) {
                 transfers.push(Transfer { target: target, cargo: incoming })
             }
         }
+        record_event(mut w, i, c.cargo(0).item)
         c.remove_first()
         w.cells[i] = c
     }
@@ -536,6 +537,7 @@ priv fn World.advance_arm(mut w: World, i: u64, speed: u64, ready: bool) {
     }
     head.progress = std.num.min(limit, head.progress + speed)
     if ready && head.progress == CARGO_TILE && try_accept(mut w, c, i % w.width, i / w.width, dir, head.item) {
+        record_event(mut w, i, head.item)
         c.held = c.following
         c.following = 0
         // Resume the shared lane as soon as the parked tail fits ahead

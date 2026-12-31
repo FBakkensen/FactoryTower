@@ -19,6 +19,7 @@ pub struct World {
     pub core_site: Option<CoreSite> = .None,
     pub settings: Option<WorldSettings> = .None,
     pub balance: Balance = Balance {},
+    pub minute: MinuteHistory = MinuteHistory {},
 
     // Telemetry & verification counters
     pub total_ore_mined: u64,
@@ -262,6 +263,7 @@ pub fn World.place(mut world: World, x: u64, y: u64, kind: BuildKind, dir: Dir) 
     c.out_item = .None
     c.split_toggle = false
     world.cells[idx] = c
+    world.clear_minute(x, y)
     world.recompute_power()
     true
 }
@@ -282,6 +284,7 @@ pub fn World.remove(mut world: World, x: u64, y: u64) -> bool {
     c.work_remainder = 0u64
     c.out_item = .None
     world.cells[idx] = c
+    world.clear_minute(x, y)
     world.recompute_power()
     true
 }
@@ -360,6 +363,7 @@ priv fn try_accept(mut world: World, src: Cell, x: u64, y: u64, dir: Dir, item: 
 /// Advance the deterministic simulation by exactly 1 fixed tick (1/60 s).
 pub fn World.step_tick(mut world: World) {
     world.tick += 1u64
+    expire_events(mut world)
     let w = world.width
     let h = world.height
 
@@ -412,6 +416,7 @@ pub fn World.step_tick(mut world: World) {
                         }
                     }
                 }
+                if c.worked { record_event(mut world, idx, .None) }
                 world.cells[idx] = c
             }
         }

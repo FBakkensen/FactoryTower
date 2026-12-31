@@ -472,6 +472,7 @@ priv fn place_belt(mut w: sim.World, x: u64, y: u64, dir: sim.Dir) -> bool {
     }
     c.dir = dir
     w.cells[sim.cell_idx(w.width, x, y)] = c
+    w.clear_minute(x, y)
     true
 }
 
@@ -2251,8 +2252,8 @@ priv fn building_spec(w: sim.World, c: sim.Cell) -> str {
             let rate = if sat == sim.POWER_SCALE { "${rated}/m Ore → ${rated}/m Plate" } else { "${estimated_rate(rated, sat)} of ${rated}/m" }
             "$rate · ${b.value(.SmelterPower)} MW · Ore ${c.in_count}/${b.value(.SmelterBuffer)}"
         }
-        .RollerTrough => if c.is_bridge { "${belt}/m max · Bridge · 0 MW" } else { "${belt}/m max · Auto-Bridge · 0 MW" },
-        .Splitter => "${belt}/m max · ${belt / 2u64}/m + ${belt / 2u64}/m balanced · 0 MW",
+        .RollerTrough => if c.is_bridge { "Capacity ${belt}/min · Bridge · 0 MW" } else { "Capacity ${belt}/min · Auto-Bridge · 0 MW" },
+        .Splitter => "Capacity ${belt}/min · ${belt / 2u64}/m + ${belt / 2u64}/m balanced · 0 MW",
         .Wall => "Ferro-Steel Choke Armor · 0 MW",
         .Empty => "",
     }
@@ -2618,7 +2619,9 @@ priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
         let hc = w.building_cell(hs.hover_gx, hs.hover_gy)
         if !(hc.build is .Empty) {
             let pw: f32 = 356.0
-            let ph: f32 = 94.0
+            let transport = hc.build is .RollerTrough || hc.build is .Splitter
+            let measured = transport || hc.build is .Smelter
+            let ph: f32 = if measured { 124.0 } else { 94.0 }
             let px = vw - pw - 20.0
             let py = if px < ix + iw + 10.0 { gy + gh + 10.0 } else { gy }
 
@@ -2694,7 +2697,9 @@ priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
             submit_hud_text(px + 16.0, py + 12.0, 15.5, 0.96, 0.97, 0.99, 1.0, title)
 
             // Right-aligned glowing circular status light + label
-            let st_lbl = if st_mode == 3 {
+            let st_lbl = if transport {
+                if st_mode == 1 { "LOADED" } else { "EMPTY" }
+            } else if st_mode == 3 {
                 "BLOCKED"
             } else if st_mode == 2 {
                 if hc.build is .Core { "OVERLOAD" } else if saturation == 0u64 { "NO PWR" } else { "LOW PWR" }
@@ -2755,8 +2760,57 @@ priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
                 }
                 submit_hud_text(px + 16.0, py + 66.5, 12.0, 0.46, 0.86, 0.92, 0.95, status)
             }
+            if measured {
+                let stats = w.last_minute(hs.hover_gx, hs.hover_gy)
+                let label = history_label(hc.build, stats.elapsed_ticks)
+                let value = history_value(hc.build, stats)
+                let size: f32 = if measure_hud_text(value, 14.0) + measure_hud_text(label, 11.0) > pw - 44.0 { 12.0 } else { 14.0 }
+                GpuHost.hud_rect(px + 16.0, py + 88.0, pw - 30.0, 1.0, 0.60, 0.72, 0.80, 0.32)
+                submit_hud_text(px + 16.0, py + 101.0, 11.0, 0.74, 0.81, 0.86, 1.0, label)
+                submit_hud_text(px + pw - 14.0 - measure_hud_text(value, size), py + 112.0 - size, size, 0.54, 0.94, 1.0, 1.0, value)
+            }
         }
     }
+}
+
+priv fn history_label(build: sim.BuildKind, ticks: u64) -> str {
+    let metric = match build {
+        .Smelter => "WORKING",
+        .Splitter => "BOTH EXITS",
+        _ => "EXIT",
+    }
+    if ticks == 0 { return metric }
+    if ticks == sim.TICKS_PER_MIN { return "$metric · LAST 60 s" }
+    let hundredths = (ticks * 100 + sim.TICKS_PER_SEC / 2) / sim.TICKS_PER_SEC
+    "$metric · FIRST ${fmt_hundredths(hundredths)} s"
+}
+
+priv fn history_value(build: sim.BuildKind, stats: sim.MinuteStats) -> str {
+    let ticks = stats.elapsed_ticks
+    if ticks == 0 { return "Waiting for first tick" }
+    if build is .Smelter {
+        // Even a single tick in a full minute is visible at this precision.
+        let bp = (stats.worked_ticks * 10000 + ticks / 2) / ticks
+        return if bp % 100 == 0 { "${bp / 100}%" } else { fmt_pct_x100(bp) }
+    }
+    let value = ""
+    if stats.iron_plate > 0 {
+        value.push(if stats.iron_plate == 1 { "1 plate" } else { "${stats.iron_plate} plates" })
+    }
+    if stats.iron_ore > 0 {
+        if !value.is_empty() { value.push(" · ") }
+        value.push("${stats.iron_ore} ore")
+    }
+    if stats.coal > 0 {
+        if !value.is_empty() { value.push(" · ") }
+        value.push("${stats.coal} coal")
+    }
+    if value.is_empty() { value.push("0 items") }
+    // For mixed cargo the window in the label applies to all counts.
+    let mixed = (stats.iron_plate > 0 && stats.iron_ore > 0) ||
+                (stats.coal > 0 && (stats.iron_plate > 0 || stats.iron_ore > 0))
+    if ticks == sim.TICKS_PER_MIN && !mixed { value.push("/min") }
+    value
 }
 
 priv fn cargo_status(c: sim.Cell) -> str {

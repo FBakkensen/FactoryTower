@@ -294,6 +294,7 @@ test "two pieces already past the fork keep their arm and order when disconnecte
         assert east == 2
     }
     assert w.total_items_delivered - before == 10
+    assert w.last_minute(11, 9).coal == 0
     assert w.place(12, 9, .RollerTrough, .East)
     for _ in 0..120 {
         w.step_tick()
@@ -301,6 +302,7 @@ test "two pieces already past the fork keep their arm and order when disconnecte
     }
     let out = w.cell(12, 9)
     assert out.cargo(0).item is .IronOre && out.cargo(1).item is .Coal
+    assert w.last_minute(11, 9).coal == 1 && w.last_minute(12, 9).coal == 0
     assert out.cargo(0).progress >= out.cargo(1).progress + CARGO_PITCH
     assert w.total_ore_mined + 2 == w.total_items_delivered + w.count_items_in_world()
 }

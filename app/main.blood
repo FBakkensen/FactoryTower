@@ -51,12 +51,16 @@ priv fn pad3(n: u64) -> str {
 }
 
 priv fn fmt_pct_x100(bp: u64) -> str {
+    "${fmt_hundredths(bp)}%"
+}
+
+priv fn fmt_hundredths(bp: u64) -> str {
     let whole = bp / 100u64
     let frac = bp % 100u64
     if frac < 10u64 {
-        "${whole}.0${frac}%"
+        "${whole}.0${frac}"
     } else {
-        "${whole}.${frac}%"
+        "${whole}.${frac}"
     }
 }
 
@@ -1046,6 +1050,8 @@ priv fn check_balance(out_dir: str, mut pixels: Vec<u8>) -> bool needs { GpuHost
     let p = tile_screen_center(16u64, 9u64, demo.ui.cam, vw, vh)
     demo.step_live(make_qa_input(p.x, p.y, 0, 0, 0), TICK_NS, mut acc)
     if !demo.ui.paused || !qa_hover_matches(demo.ui, 16u64, 9u64) || demo.world.tick != baseline.tick ||
+       demo.world.last_minute(16, 9) != baseline.last_minute(16, 9) ||
+       demo.world.last_minute(11, 9) != baseline.last_minute(11, 9) ||
        cycle_percent(tuned, demo.world.cell(16u64, 9u64)) != 50u64 ||
        !capture_shot(demo.world, demo.ui, 0.0, true, p.x, p.y, "${out_dir}/11_balance_rates.png", mut pixels) { return false }
 

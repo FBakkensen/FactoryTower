@@ -12,6 +12,15 @@
 
 ## Two-smelter flow
 
+**[Hover readings approved in play](roadmap.html#hover-readings) · 2026-12-31.** Hover over a belt for **EXIT**, the count of items that crossed its exit, grouped by material (iron ore, plates or coal). **BOTH EXITS** combines the two splitter arms. **WORKING** shows the percentage of game time a smelter spent working.
+
+The [simulation](../sim/minute.blood) starts each reading at placement. Turning a belt starts a fresh reading for that tile. During the first minute, the panel shows elapsed time and actual counts without projecting a rate. Then it shows the latest 60 seconds (3,600 ticks). Pausing freezes the readings. F3 balance changes preserve their history.
+
+**Seed 0 · Half the production at the same belt capacity**
+
+- In the [two-smelter test](../sim/flow_tests.blood), lower the miner from 60 to 30 ore/min. Once flow settles, the merged belt passes 30 plates in 60 seconds. Its capacity stays at 60/min. Each smelter works for 1,800 ticks (50%).
+- Between batches both smelters can be idle. The top **IRON PLATE** estimate then reads **0/m** even while the belt shows **30 plates/min** over the last minute.
+
 **[Approved routing and furnace activity](roadmap.html#logistics) · 2026-12-31.** Plates enter the merge from the belt that delivered them. Furnace glow tracks work through the tick that finishes each plate. The splitter sends ore to the correct branch.
 
 **Steady splitter motion approved in play · 2026-12-31.** Ore travels at belt speed through an open, belt-fed splitter, straight ahead or around the turn. When neither exit can accept it, the ore waits at the centre until space opens.

@@ -1,0 +1,96 @@
+namespace sim
+
+/// Counts from completed simulation ticks only. A new outlet or smelter
+/// has a partial minute and never inherits events from its predecessor.
+@derive(Copy, Eq)
+pub struct MinuteStats {
+    pub iron_ore: u64 = 0,
+    pub iron_plate: u64 = 0,
+    pub coal: u64 = 0,
+    pub worked_ticks: u64 = 0,
+    pub elapsed_ticks: u64 = 0,
+}
+
+@derive(Copy)
+priv struct Meter {
+    priv started: u64 = 0,
+    priv counts: MinuteStats = MinuteStats {},
+}
+
+// One bucket per tick, shared across the map. A bucket contains only
+// completed exits and worked ticks. Reuse its capacity on the next lap.
+pub struct MinuteHistory {
+    priv meters: Vec<Meter> = [],
+    priv buckets: Vec<Vec<u16>> = [],
+}
+
+pub fn World.clear_minute(mut w: World, x: u64, y: u64) {
+    if x >= w.width || y >= w.height { return }
+    if w.minute.meters.is_empty() {
+        if w.tick == 0 { return }
+        w.minute.meters = Vec.filled(w.cells.len(), Meter {})
+    }
+    w.minute.meters[cell_idx(w.width, x, y)] = Meter { started: w.tick }
+}
+
+pub fn World.last_minute(w: World, x: u64, y: u64) -> MinuteStats {
+    if x >= w.width || y >= w.height { return MinuteStats {} }
+    let i = cell_idx(w.width, x, y)
+    let c = w.cells[i]
+    if !(c.build is .RollerTrough) && !(c.build is .Splitter) && !(c.build is .Smelter) { return MinuteStats {} }
+    let meter = if w.minute.meters.is_empty() { Meter {} } else { w.minute.meters[i] }
+    let result = meter.counts
+    result.elapsed_ticks = std.num.min(TICKS_PER_MIN, w.tick - meter.started)
+    result
+}
+
+// The 128 x 96 map fits in 14 bits, leaving two bits for the event.
+// A splitter releasing both arms appends two independent exits.
+priv fn record_event(mut w: World, i: u64, item: ItemKind) {
+    if w.minute.meters.is_empty() { w.minute.meters = Vec.filled(w.cells.len(), Meter {}) }
+    if w.minute.buckets.is_empty() {
+        assert w.cells.len() <= 16384 // 14-bit tile index
+        w.minute.buckets = Vec.filled(TICKS_PER_MIN, [])
+    }
+    let counts = w.minute.meters[i].counts
+    let kind: u64 = match item {
+        .None => {
+            counts.worked_ticks += 1
+            0u64
+        }
+        .IronOre => {
+            counts.iron_ore += 1
+            1u64
+        }
+        .IronPlate => {
+            counts.iron_plate += 1
+            2u64
+        }
+        .Coal => {
+            counts.coal += 1
+            3u64
+        }
+    }
+    w.minute.meters[i].counts = counts
+    w.minute.buckets[w.tick % TICKS_PER_MIN].push((i * 4 + kind).to_u16())
+}
+
+// step_tick increments before recording, so completed tick t covers
+// [t-1,t). Expire t-3600 before accepting events for the new tick.
+priv fn expire_events(mut w: World) {
+    if w.tick <= TICKS_PER_MIN || w.minute.buckets.is_empty() { return }
+    let slot = w.tick % TICKS_PER_MIN
+    for event in w.minute.buckets[slot] {
+        let i = event.to_u64() / 4
+        let meter = w.minute.meters[i]
+        if meter.started >= w.tick - TICKS_PER_MIN { continue }
+        match event.to_u64() % 4 {
+            0 => meter.counts.worked_ticks -= 1,
+            1 => meter.counts.iron_ore -= 1,
+            2 => meter.counts.iron_plate -= 1,
+            _ => meter.counts.coal -= 1,
+        }
+        w.minute.meters[i] = meter
+    }
+    w.minute.buckets[slot].clear()
+}

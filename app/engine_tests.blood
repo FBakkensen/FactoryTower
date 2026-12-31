@@ -1654,9 +1654,9 @@ test "inspector shows current production, buffer, transport limits and cycle und
     sm.worked = false
     sm.out_item = .IronPlate
     assert building_spec(w, sm).starts_with("0/m of 60/m")
-    assert building_spec(w, w.cell(11u64, 9u64)).starts_with("180/m max")
-    assert building_spec(w, w.cell(33u64, 11u64)).starts_with("180/m max · Bridge")
-    assert building_spec(w, w.cell(13u64, 9u64)).starts_with("180/m max · 90/m + 90/m balanced")
+    assert building_spec(w, w.cell(11u64, 9u64)).starts_with("Capacity 180/min")
+    assert building_spec(w, w.cell(33u64, 11u64)).starts_with("Capacity 180/min · Bridge")
+    assert building_spec(w, w.cell(13u64, 9u64)).starts_with("Capacity 180/min · 90/m + 90/m balanced")
     assert world_without_belt_items(w).balance == b
     assert estimated_rate(15u64, 10u64) == "<1/m"
 }
@@ -1673,4 +1673,40 @@ test "hover counts each kind on the tile, including mixed cargo and edge transfe
     w.step_tick()
     assert cargo_status(w.cell(14, 15)) == "Cargo: 1× Iron Plate · 1× Coal"
     assert cargo_status(w.cell(15, 15)) == "Cargo: 1× Iron Ore"
+    assert history_value(.RollerTrough, w.last_minute(14, 15)) == "1 ore"
+    assert history_value(.RollerTrough, w.last_minute(15, 15)) == "0 items"
+    assert !place_belt(mut w, 14, 15, .East)
+    assert w.last_minute(14, 15).iron_ore == 1
+    assert place_belt(mut w, 14, 15, .West)
+    assert w.last_minute(14, 15) == sim.MinuteStats {}
+}
+
+test "hover reports observed exits and working time without projecting a partial minute" {
+    let stats = sim.MinuteStats {}
+    assert history_value(.RollerTrough, stats) == "Waiting for first tick"
+    assert history_value(.Smelter, stats) == "Waiting for first tick"
+    stats.elapsed_ticks = 1
+    assert history_label(.RollerTrough, stats.elapsed_ticks) == "EXIT · FIRST 0.02 s"
+    stats.elapsed_ticks = sim.TICKS_PER_MIN - 1
+    stats.iron_plate = 30
+    assert history_label(.Splitter, stats.elapsed_ticks) == "BOTH EXITS · FIRST 59.98 s"
+    assert history_value(.Splitter, stats) == "30 plates"
+    stats.elapsed_ticks = sim.TICKS_PER_MIN
+    assert history_label(.RollerTrough, stats.elapsed_ticks) == "EXIT · LAST 60 s"
+    assert history_value(.RollerTrough, stats) == "30 plates/min"
+    stats.iron_ore = 5
+    stats.coal = 1
+    assert history_value(.Splitter, stats) == "30 plates · 5 ore · 1 coal"
+
+    let work = sim.MinuteStats { elapsed_ticks: sim.TICKS_PER_MIN }
+    assert history_label(.Smelter, work.elapsed_ticks) == "WORKING · LAST 60 s"
+    assert history_value(.Smelter, work) == "0%"
+    work.worked_ticks = 1
+    assert history_value(.Smelter, work) == "0.03%"
+    work.worked_ticks = sim.TICKS_PER_MIN / 2
+    assert history_value(.Smelter, work) == "50%"
+    work.worked_ticks = sim.TICKS_PER_MIN - 1
+    assert history_value(.Smelter, work) == "99.97%"
+    work.worked_ticks = sim.TICKS_PER_MIN
+    assert history_value(.Smelter, work) == "100%"
 }

@@ -142,6 +142,94 @@ test "seed 0 late upper branch keeps both smelters working and delivers every se
     check_player_line(true)
 }
 
+priv fn check_measured_minute(mut w: World, plates: u64, busy: u64) {
+    let before = w.total_items_delivered
+    let upper = 0u64
+    let lower = 0u64
+    for _ in 0..TICKS_PER_MIN {
+        w.step_tick()
+        if w.cell(53, 41).worked { upper += 1 }
+        if w.cell(53, 44).worked { lower += 1 }
+    }
+    assert w.total_items_delivered - before == plates
+    assert upper == busy && lower == busy
+    assert w.balance.value(.BeltRate) == 60
+    assert w.last_minute(50, 41).iron_ore == plates
+    assert w.last_minute(50, 44).iron_ore == plates / 2
+    for y in [41u64, 44u64] {
+        assert w.last_minute(52, y).iron_ore == plates / 2
+        assert w.last_minute(53, y) == MinuteStats { elapsed_ticks: TICKS_PER_MIN, worked_ticks: busy }
+        assert w.last_minute(55, y).iron_plate == plates / 2
+    }
+    for y in [44u64, 45u64] {
+        assert w.last_minute(56, y) == MinuteStats { elapsed_ticks: TICKS_PER_MIN, iron_plate: plates }
+    }
+}
+
+test "seed 0 measured flow and work follow the miner through a rate change, blockage and release" {
+    let w = player_line(false)
+    for _ in 0..TICKS_PER_MIN { w.step_tick() }
+    check_measured_minute(mut w, 60, 3600)
+    w.set_balance(w.balance.stepped(.MinerRate, false))
+    assert w.balance.value(.MinerRate) == 30
+    assert w.last_minute(56, 45).iron_plate == 60
+    for _ in 0..TICKS_PER_MIN { w.step_tick() }
+    check_measured_minute(mut w, 30, 1800)
+
+    // Disconnect the final span. Keep watching the merge, even when packed.
+    assert w.remove(56, 45)
+    assert w.last_minute(56, 45) == MinuteStats {}
+    assert w.last_minute(56, 44).iron_plate == 30
+    for _ in 0..TICKS_PER_MIN { w.step_tick() }
+    assert w.cell(56, 44).cargo_count() == 3
+    assert w.last_minute(56, 44).iron_plate == 0
+    assert w.place(56, 45, .RollerTrough, .South)
+    w.step_tick()
+    assert w.last_minute(56, 44).iron_plate == 1
+    assert w.last_minute(56, 45) == MinuteStats { elapsed_ticks: 1 }
+}
+
+test "the first transfer and first work tick expire exactly 3600 ticks later" {
+    let w = World.new_zone1_empty()
+    assert w.place(11, 9, .RollerTrough, .East)
+    assert w.place(12, 9, .Smelter, .East)
+    assert w.place(13, 9, .RollerTrough, .East)
+    seed_ore(mut w, 11, 9)
+    for _ in 0..179 { w.step_tick() }
+    assert w.last_minute(11, 9) == MinuteStats { elapsed_ticks: 179 }
+    w.step_tick()
+    assert w.last_minute(11, 9) == MinuteStats { elapsed_ticks: 180, iron_ore: 1 }
+    assert w.last_minute(12, 9) == MinuteStats { elapsed_ticks: 180, worked_ticks: 1 }
+    for _ in 1..TICKS_PER_MIN { w.step_tick() }
+    assert w.cell(13, 9).cargo(0).item is .IronPlate
+    assert w.last_minute(13, 9).iron_plate == 0
+    assert w.last_minute(11, 9).iron_ore == 1
+    assert w.last_minute(12, 9).worked_ticks == 120
+    w.step_tick()
+    assert w.last_minute(11, 9).iron_ore == 0
+    assert w.last_minute(12, 9).worked_ticks == 119
+}
+
+test "mixed belt exits survive capacity changes but not replacing the belt" {
+    let w = World.new_zone1_empty()
+    assert w.place(11, 9, .RollerTrough, .East)
+    assert w.place(12, 9, .Core, .East)
+    let i = cell_idx(w.width, 11, 9)
+    for item in [ItemKind.Coal, .IronPlate, .IronOre] {
+        w.cells[i].seed_cargo(Cargo { item: item })
+        for _ in 0..60 { w.step_tick() }
+    }
+    assert w.last_minute(11, 9) == MinuteStats { elapsed_ticks: 180, coal: 1 }
+    w.set_balance(w.balance.stepped(.BeltRate, true))
+    assert w.balance.value(.BeltRate) == 120
+    for _ in 0..60 { w.step_tick() }
+    assert w.last_minute(11, 9) == MinuteStats { elapsed_ticks: 240, coal: 1, iron_plate: 1, iron_ore: 1 }
+    assert w.place(11, 9, .RollerTrough, .South)
+    assert w.last_minute(11, 9) == MinuteStats {}
+    for _ in 0..TICKS_PER_MIN { w.step_tick() }
+    assert w.last_minute(11, 9) == MinuteStats { elapsed_ticks: TICKS_PER_MIN }
+}
+
 priv fn check_single_ore_buffer(pair: bool) {
     let w = World.new_zone1_empty()
     w.set_balance(w.balance.stepped(.SmelterBuffer, false))
