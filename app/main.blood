@@ -69,7 +69,7 @@ priv fn abs_diff_u8(a: u8, b: u8) -> u64 {
 }
 
 priv fn submit_scene(
-    world: sim.World, ui: UiState, time_sec: f32, show_ghost: bool,
+    world: sim.World, ui: UiState, time_sec: f32, show_ghost: bool, show_cargo: bool,
     mouse_x: f32, mouse_y: f32, vw: f32, vh: f32,
 ) needs { GpuHost } {
     let preview_dir = ui.preview_dir(world)
@@ -85,6 +85,7 @@ priv fn submit_scene(
             dir: preview_dir,
             show_ghost: show_ghost,
         },
+        show_cargo,
         ui,
         vw,
         vh,
@@ -124,7 +125,7 @@ priv fn render_frame_readback(
     mouse_y: f32,
     mut pixels: Vec<u8>,
 ) -> bool needs { GpuHost } {
-    submit_scene(world, ui, time_sec, show_ghost, mouse_x, mouse_y, INIT_W.to_f32(), INIT_H.to_f32())
+    submit_scene(world, ui, time_sec, show_ghost, true, mouse_x, mouse_y, INIT_W.to_f32(), INIT_H.to_f32())
     read_frame(mut pixels)
 }
 
@@ -202,30 +203,6 @@ priv fn check_terrain_void(name: str, pixels: Vec<u8>, w: u32, h: u32) -> bool n
     ok
 }
 
-priv fn world_without_belt_items(w: sim.World) -> sim.World {
-    let cells: Vec<sim.Cell> = Vec.with_capacity(w.cells.len())
-    for i in 0..w.cells.len() {
-        let c = w.cells[i]
-        c.clear_cargo()
-        cells.push(c)
-    }
-    sim.World {
-        width: w.width,
-        height: w.height,
-        tick: w.tick,
-        cells: move cells,
-        plateaus: w.plateaus.slice(0u64, w.plateaus.len()),
-        core_site: w.core_site,
-        settings: w.settings,
-        balance: w.balance,
-        total_ore_mined: w.total_ore_mined,
-        total_plates_smelted: w.total_plates_smelted,
-        total_items_delivered: w.total_items_delivered,
-        power_supply_mw: w.power_supply_mw,
-        power_demand_mw: w.power_demand_mw,
-    }
-}
-
 priv fn check_belt_visibility(
     label: str,
     world: sim.World,
@@ -234,8 +211,9 @@ priv fn check_belt_visibility(
     pixels: Vec<u8>,
     mut ref_pixels: Vec<u8>,
 ) -> bool needs { GpuHost, std.sys.Stdio } {
-    let empty_w = world_without_belt_items(world)
-    if !render_frame_readback(empty_w, ui, time_sec, false, 0.0, 0.0, mut ref_pixels) {
+    // Suppress only the cargo sprites. Keep the same world history and HUD.
+    submit_scene(world, ui, time_sec, false, false, 0.0, 0.0, INIT_W.to_f32(), INIT_H.to_f32())
+    if !read_frame(mut ref_pixels) {
         std.sys.Stdio.eprintln("error: failed to render empty-belt reference for $label")
         return false
     }
@@ -1050,6 +1028,7 @@ priv fn check_balance(out_dir: str, mut pixels: Vec<u8>) -> bool needs { GpuHost
     let p = tile_screen_center(16u64, 9u64, demo.ui.cam, vw, vh)
     demo.step_live(make_qa_input(p.x, p.y, 0, 0, 0), TICK_NS, mut acc)
     if !demo.ui.paused || !qa_hover_matches(demo.ui, 16u64, 9u64) || demo.world.tick != baseline.tick ||
+       plate_output(demo.world) != plate_output(baseline) ||
        demo.world.last_minute(16, 9) != baseline.last_minute(16, 9) ||
        demo.world.last_minute(11, 9) != baseline.last_minute(11, 9) ||
        cycle_percent(tuned, demo.world.cell(16u64, 9u64)) != 50u64 ||
@@ -1060,7 +1039,8 @@ priv fn check_balance(out_dir: str, mut pixels: Vec<u8>) -> bool needs { GpuHost
         demo.step_live(if i == 0u64 { pause } else { FtInput {} }, TICK_NS, mut acc)
         baseline.step_tick()
     }
-    if demo.world.tick != baseline.tick || demo.world.total_plates_smelted <= baseline.total_plates_smelted ||
+    if demo.world.tick != baseline.tick || plate_output(demo.world) == plate_output(baseline) ||
+       demo.world.total_plates_smelted <= baseline.total_plates_smelted ||
        demo.world.total_ore_mined <= baseline.total_ore_mined { return false }
 
     // Both diagnostic views receive live changes. Restart retires both views.
@@ -1188,7 +1168,7 @@ priv fn check_core_hint(out_dir: str) -> bool needs { GpuHost } {
         demo.step(input, dt)
         input.mouse_left_pressed = 0
         if demo.ui.hover_active || demo.ui.drag_has_prev { return false }
-        submit_scene(demo.world, demo.ui, 0.0, true, input.mouse_x, input.mouse_y, width.to_f32(), height.to_f32())
+        submit_scene(demo.world, demo.ui, 0.0, true, true, input.mouse_x, input.mouse_y, width.to_f32(), height.to_f32())
         let state = if paused { "paused" } else { "running" }
         if !read_frame(mut pixels) || !save_png_fast("${out_dir}/09_core_narrow_$state.png", pixels, width, height) { return false }
     }
@@ -1213,7 +1193,7 @@ priv fn check_core_hint(out_dir: str) -> bool needs { GpuHost } {
     demo.step(input, dt)
     if !qa_fresh_game(demo, sim.WorldSettings { seed: 19u64 }) || !demo.ui.paused || demo.world.power_supply_mw != 23u64 ||
        !qa_hover_matches(demo.ui, site.x, site.y) { return false }
-    submit_scene(demo.world, demo.ui, 0.0, true, input.mouse_x, input.mouse_y, vw, vh)
+    submit_scene(demo.world, demo.ui, 0.0, true, true, input.mouse_x, input.mouse_y, vw, vh)
     read_frame(mut pixels) && save_png_fast("${out_dir}/11_balance_narrow.png", pixels, width, height)
 }
 
@@ -1829,7 +1809,7 @@ priv fn run_live(move demo: DemoSession) -> u8 needs { GpuHost, std.sys.Stdio } 
         let time_sec = (now_ns - start_ns).to_f32() / 1_000_000_000.0
         demo.step_live(inp, dt_ns, mut acc_ns)
 
-        submit_scene(demo.world, demo.ui, time_sec, true, inp.mouse_x, inp.mouse_y, inp.win_w.to_f32(), inp.win_h.to_f32())
+        submit_scene(demo.world, demo.ui, time_sec, true, true, inp.mouse_x, inp.mouse_y, inp.win_w.to_f32(), inp.win_h.to_f32())
         let _ = GpuHost.render_frame()
     }
 

@@ -1657,7 +1657,6 @@ test "inspector shows current production, buffer, transport limits and cycle und
     assert building_spec(w, w.cell(11u64, 9u64)).starts_with("Capacity 180/min")
     assert building_spec(w, w.cell(33u64, 11u64)).starts_with("Capacity 180/min · Bridge")
     assert building_spec(w, w.cell(13u64, 9u64)).starts_with("Capacity 180/min · 90/m + 90/m balanced")
-    assert world_without_belt_items(w).balance == b
     assert estimated_rate(15u64, 10u64) == "<1/m"
 }
 
@@ -1709,4 +1708,24 @@ test "hover reports observed exits and working time without projecting a partial
     assert history_value(.Smelter, work) == "99.97%"
     work.worked_ticks = sim.TICKS_PER_MIN
     assert history_value(.Smelter, work) == "100%"
+}
+
+test "plate card counts completions in elapsed game time independent of the current balance" {
+    let w = sim.World.new_zone1_demo()
+    assert plate_output(w) == "Waiting for first tick" && plate_interval(w.tick) == ""
+    w.step_tick()
+    assert plate_output(w) == "0" && plate_interval(w.tick) == "in 0.02 s"
+    for _ in 1..(sim.TICKS_PER_MIN - 1) { w.step_tick() }
+    assert w.total_plates_smelted > 0
+    assert plate_output(w) == "${w.total_plates_smelted}" && plate_interval(w.tick) == "in 59.98 s"
+    w.step_tick()
+    assert plate_output(w) == "${w.total_plates_smelted}/min" && plate_interval(w.tick) == "last 60 s"
+    let before = w.total_plates_smelted
+    let output = plate_output(w)
+    w.set_balance(w.balance.stepped(.SmelterRate, false))
+    assert plate_output(w) == output
+    assert w.remove(16, 9) && w.remove(16, 12)
+    assert compute_smelter_stats(w).total == 0 && plate_output(w) == output
+    for _ in 0..sim.TICKS_PER_MIN { w.step_tick() }
+    assert w.total_plates_smelted == before && plate_output(w) == "0/min"
 }

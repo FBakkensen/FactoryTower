@@ -12,6 +12,10 @@
 
 ## Two-smelter flow
 
+**[Production card approved in play](roadmap.html#production-card) · 2026-12-31.** The top-left **IRON PLATE** card counts plates as smelters finish them, even if they wait at the outlet. During the first minute it shows the count and elapsed time since the game started. After that it shows completions in the last 60 seconds of game time (3,600 ticks). The live status shows what the smelters are doing now. **Made** tracks the total for this game.
+
+Pausing freezes the [production history](../sim/minute.blood). Removing a smelter or changing F3 balance settings leaves its completed plates in the count until each is 60 seconds old.
+
 **[Hover readings approved in play](roadmap.html#hover-readings) · 2026-12-31.** Hover over a belt for **EXIT**, the count of items that crossed its exit, grouped by material (iron ore, plates or coal). **BOTH EXITS** combines the two splitter arms. **WORKING** shows the percentage of game time a smelter spent working.
 
 The [simulation](../sim/minute.blood) starts each reading at placement. Turning a belt starts a fresh reading for that tile. During the first minute, the panel shows elapsed time and actual counts without projecting a rate. Then it shows the latest 60 seconds (3,600 ticks). Pausing freezes the readings. F3 balance changes preserve their history.
@@ -19,7 +23,7 @@ The [simulation](../sim/minute.blood) starts each reading at placement. Turning 
 **Seed 0 · Half the production at the same belt capacity**
 
 - In the [two-smelter test](../sim/flow_tests.blood), lower the miner from 60 to 30 ore/min. Once flow settles, the merged belt passes 30 plates in 60 seconds. Its capacity stays at 60/min. Each smelter works for 1,800 ticks (50%).
-- Between batches both smelters can be idle. The top **IRON PLATE** estimate then reads **0/m** even while the belt shows **30 plates/min** over the last minute.
+- The card holds at **30/min** even when both smelters briefly show idle between batches.
 
 **[Approved routing and furnace activity](roadmap.html#logistics) · 2026-12-31.** Plates enter the merge from the belt that delivered them. Furnace glow tracks work through the tick that finishes each plate. The splitter sends ore to the correct branch.
 
@@ -108,7 +112,7 @@ After seeing the [opening view](../design/renders/quarry.png) at 1280×720, the 
 
 ### Reading the prebuilt demo
 
-- **Production rate.** The IRON PLATE card estimates output from the running smelters and available power. At full power the two furnaces can make 60 plates/min by default. The estimate falls when output backs up and work stops. The **made** count tracks completed plates.
+- **Production rate.** At default rates the two furnaces can make 60 plates/min. When their outlets fill, the live status shows the blockage. The [production card](#two-smelter-flow) reaches zero after a full minute without a new plate.
 - **Open output belt.** The line ends at (25, 12) without a consumer. When the belt fills, both smelters eventually stop. Route plates back to the Core to clear the backlog.
 - **Zone 1 ledge.** The eight tiles on top (`x=12..15`, `y=3..4`) accept belts only. A one-tile cliff border blocks all 16 perimeter tiles of the 6×4 rectangle (`x=11..16`, `y=2..5`), including the corners. The ground at `y=6` is usable. Items cannot move between levels.
 - **Terrain.** The river, gravel banks and ford follow the same tiles that determine bridge placement. Most ground and distant cliffs come from a [painted backdrop](../assets/sprites/terrain_zone1.jpg). Check the placement preview near painted cliffs.

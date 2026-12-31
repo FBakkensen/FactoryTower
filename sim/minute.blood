@@ -22,6 +22,25 @@ priv struct Meter {
 pub struct MinuteHistory {
     priv meters: Vec<Meter> = [],
     priv buckets: Vec<Vec<u16>> = [],
+    priv plate_totals: Vec<u64> = [],
+}
+
+// Save the lifetime total at the start of [tick, tick + 1). After the
+// step, the next slot holds the total exactly one minute ago, or zero
+// during warmup. No storage is needed before the first plate.
+priv fn snapshot_plate_total(mut w: World) {
+    if w.total_plates_smelted == 0 { return }
+    if w.minute.plate_totals.is_empty() {
+        w.minute.plate_totals = Vec.filled(TICKS_PER_MIN, 0u64)
+    }
+    w.minute.plate_totals[w.tick % TICKS_PER_MIN] = w.total_plates_smelted
+}
+
+/// All plates completed in the last minute, even if held at the outlet
+/// or the smelter has since been removed.
+pub fn World.plates_last_minute(w: World) -> u64 {
+    if w.minute.plate_totals.is_empty() { return w.total_plates_smelted }
+    w.total_plates_smelted - w.minute.plate_totals[w.tick % TICKS_PER_MIN]
 }
 
 pub fn World.clear_minute(mut w: World, x: u64, y: u64) {

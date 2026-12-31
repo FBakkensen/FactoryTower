@@ -23,7 +23,7 @@ Run `./factorytower` to start on seed 0 with a 9×9 clearing around the Core in 
 
 1. Look for blue-grey iron. Press **3** and point at the edge of a deposit. Use **R** to aim the [quarry miner](design/assets/quarry-crusher.md) at open ground for its first belt, then click to place it.
 2. Press **4** to place a smelter. Press **1** and drag a belt from the miner’s output to the smelter. Route the smelter’s output belt to any edge of the Core pad to keep plates moving.
-3. Check the **made** count for completed plates. The **IRON PLATE** rate estimates output from the running furnaces and available power. At [default balance](#balance), one miner can feed two smelters through a [splitter](design/assets/quarry-junctions.md) for a total of 60 plates per minute.
+3. Watch **IRON PLATE** for the number of plates finished in the last 60 seconds of game time. During the first minute it shows the count since the game started and the elapsed time. **Made** tracks the total for this game. At [default balance](#balance), one miner can feed two smelters through a [splitter](design/assets/quarry-junctions.md) for a total of 60 plates per minute.
 
 ### Quarry demo
 

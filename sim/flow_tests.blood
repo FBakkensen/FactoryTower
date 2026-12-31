@@ -164,6 +164,14 @@ priv fn check_measured_minute(mut w: World, plates: u64, busy: u64) {
     for y in [44u64, 45u64] {
         assert w.last_minute(56, y) == MinuteStats { elapsed_ticks: TICKS_PER_MIN, iron_plate: plates }
     }
+    // Sample all phases of both batches, including idle ticks at half feed.
+    let made = w.total_plates_smelted
+    for _ in 0..240 {
+        assert w.plates_last_minute() == plates
+        w.step_tick()
+    }
+    assert w.total_plates_smelted - made == plates * 240 / TICKS_PER_MIN
+    assert w.plates_last_minute() == plates
 }
 
 test "seed 0 measured flow and work follow the miner through a rate change, blockage and release" {
@@ -172,6 +180,7 @@ test "seed 0 measured flow and work follow the miner through a rate change, bloc
     check_measured_minute(mut w, 60, 3600)
     w.set_balance(w.balance.stepped(.MinerRate, false))
     assert w.balance.value(.MinerRate) == 30
+    assert w.plates_last_minute() == 60
     assert w.last_minute(56, 45).iron_plate == 60
     for _ in 0..TICKS_PER_MIN { w.step_tick() }
     check_measured_minute(mut w, 30, 1800)
@@ -183,10 +192,49 @@ test "seed 0 measured flow and work follow the miner through a rate change, bloc
     for _ in 0..TICKS_PER_MIN { w.step_tick() }
     assert w.cell(56, 44).cargo_count() == 3
     assert w.last_minute(56, 44).iron_plate == 0
+    // The smelters kept making plates until their own outlets filled.
+    assert w.plates_last_minute() > 0
+    for y in [41u64, 44u64] { assert w.cell(53, y).out_item is .IronPlate }
+    let stopped = w.total_plates_smelted
+    for _ in 0..TICKS_PER_MIN { w.step_tick() }
+    assert w.plates_last_minute() == 0 && w.total_plates_smelted == stopped
     assert w.place(56, 45, .RollerTrough, .South)
     w.step_tick()
     assert w.last_minute(56, 44).iron_plate == 1
     assert w.last_minute(56, 45) == MinuteStats { elapsed_ticks: 1 }
+    assert w.plates_last_minute() == 0
+    for _ in 0..TICKS_PER_MIN {
+        w.step_tick()
+        if w.total_plates_smelted > stopped { break }
+        assert w.plates_last_minute() == 0
+    }
+    assert w.total_plates_smelted > stopped && w.plates_last_minute() == w.total_plates_smelted - stopped
+}
+
+test "simultaneous held plates count on completion and expire together after removal" {
+    let w = World.new_zone1_empty()
+    for x in 11u64..=13u64 {
+        assert w.place(x, 9, .Smelter, .South)
+        let i = cell_idx(w.width, x, 9)
+        w.cells[i].in_item = .IronOre
+        w.cells[i].in_count = 1
+        w.cells[i].work_ticks = if x == 13 { 118000u64 } else { 119000u64 }
+    }
+    assert w.plates_last_minute() == 0
+    w.step_tick()
+    assert w.plates_last_minute() == 2 && w.total_items_delivered == 0
+    assert w.cell(11, 9).out_item is .IronPlate && w.cell(12, 9).out_item is .IronPlate
+    assert w.remove(11, 9)
+    assert w.place(12, 10, .Core, .East)
+    w.step_tick()
+    assert w.plates_last_minute() == 3 && w.total_items_delivered == 1
+    w.set_balance(w.balance.stepped(.SmelterRate, true))
+    for _ in 2..TICKS_PER_MIN { w.step_tick() }
+    assert w.plates_last_minute() == 3
+    w.step_tick()
+    assert w.plates_last_minute() == 1
+    w.step_tick()
+    assert w.plates_last_minute() == 0
 }
 
 test "the first transfer and first work tick expire exactly 3600 ticks later" {

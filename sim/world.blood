@@ -362,6 +362,7 @@ priv fn try_accept(mut world: World, src: Cell, x: u64, y: u64, dir: Dir, item: 
 
 /// Advance the deterministic simulation by exactly 1 fixed tick (1/60 s).
 pub fn World.step_tick(mut world: World) {
+    snapshot_plate_total(mut world)
     world.tick += 1u64
     expire_events(mut world)
     let w = world.width

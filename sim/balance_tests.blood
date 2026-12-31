@@ -151,8 +151,10 @@ test "one MW across 42 machines advances both cycles and hashes fractional work"
     w.cells[smelter].work_ticks += 119000u64
     for _ in 1u64..1007u64 { w.step_tick() }
     assert w.total_ore_mined == 0u64 && w.total_plates_smelted == 0u64
+    assert w.plates_last_minute() == 0
     w.step_tick()
     assert w.total_ore_mined == 1u64 && w.total_plates_smelted == 1u64
+    assert w.plates_last_minute() == 1
     assert w.cells[miner].work_ticks == 0u64 && w.cells[smelter].work_ticks == 0u64
 }
 
