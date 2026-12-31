@@ -94,8 +94,9 @@ enum { FT_DRY, FT_RIVER, FT_FORD, FT_CLIFF, FT_PLATEAU, FT_DRY_BED };
 void     ft_draw_river(const uint8_t *terrain, int32_t cols, int32_t rows, float half_w, float half_h);
 void     ft_draw_rock_faces(const uint8_t *terrain, int32_t cols, int32_t rows, float half_w, float half_h);
 
-/* Rear vertex of the playable tile rectangle, with a blocked rim on every side. */
-void     ft_draw_cliff_terrain(float origin_x, float origin_y, int32_t cols, int32_t rows, int32_t border, float lift);
+/* Ground origin and projected rim heights from the same surface used for picking. */
+void     ft_draw_cliff_terrain(float origin_x, float origin_y, int32_t cols, int32_t rows, int32_t border,
+                               float half_w, float half_h, float rear_height, float front_height);
 
 /* World-space sprite quad centered at (wx, wy), size (w, h), optional rotation & horizontal flip */
 void     ft_draw_world_quad(

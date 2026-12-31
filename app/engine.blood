@@ -106,7 +106,10 @@ pub extern service GpuHost {
     fn draw_river(@ptr terrain: [u8], cols: i32, rows: i32, half_w: f32, half_h: f32) = "ft_draw_river"
     fn draw_rock_faces(@ptr terrain: [u8], cols: i32, rows: i32, half_w: f32, half_h: f32) = "ft_draw_rock_faces"
 
-    fn draw_cliff_terrain(origin_x: f32, origin_y: f32, cols: i32, rows: i32, border: i32, lift: f32) = "ft_draw_cliff_terrain"
+    fn draw_cliff_terrain(
+        origin_x: f32, origin_y: f32, cols: i32, rows: i32, border: i32,
+        half_w: f32, half_h: f32, rear_height: f32, front_height: f32,
+    ) = "ft_draw_cliff_terrain"
 
     fn draw_world_quad(
         tex_id: i32,
@@ -193,19 +196,30 @@ pub fn tile_to_world(tx: f32, ty: f32) -> Vec2 {
     }
 }
 
-/// At fixed world X, one tile of travel along both axes spans 2 * HALF_H.
-/// The two ramps start at the unchanged outline. In projected space their
-/// runs shrink at the back and grow at the front. Taking the lower ramp
-/// also handles the side tips where the ramps meet below the top.
+@derive(Copy)
+priv struct PlateauRamps {
+    rear: f32,
+    front: f32,
+}
+
+// At fixed world X, the rim spans two half-heights per tile. The picker
+// and the painted face share the projected runs from the lip to the floor.
+priv fn plateau_ramps(border: f32, projected: bool) -> PlateauRamps {
+    let reach = border * 2.0 * HALF_H
+    let lift = if projected { PLATEAU_LIFT } else { 0.0 }
+    PlateauRamps { rear: reach - lift, front: reach + lift }
+}
+
 priv fn surface_lift(w: sim.World, tx: f32, ty: f32, projected: bool) -> f32 {
-    let rise = if projected { PLATEAU_LIFT / (2.0 * HALF_H) } else { 0.0 }
     for stamp in w.plateaus {
         let border = stamp.border.to_f32()
         let back = std.f32.max(stamp.x.to_f32() - tx, stamp.y.to_f32() - ty)
         let front = std.f32.max(tx - (stamp.x + stamp.width).to_f32(), ty - (stamp.y + stamp.height).to_f32())
         if back >= border || front >= border { continue }
-        let rear_ramp = (border - back) / (border - rise)
-        let front_ramp = (border - front) / (border + rise)
+        // Take the lower ramp where the side tips meet below the top.
+        let ramps = plateau_ramps(border, projected)
+        let rear_ramp = (border - back) * 2.0 * HALF_H / ramps.rear
+        let front_ramp = (border - front) * 2.0 * HALF_H / ramps.front
         return PLATEAU_LIFT * std.f32.min(1.0, std.f32.min(rear_ramp, front_ramp))
     }
     0.0
@@ -1626,8 +1640,11 @@ priv fn alpine_root(w: sim.World, x: i64, y: i64, salt: u64) -> Option<AlpineRoo
            hash_unit(gx, gy, salt ^ 23u64) > 0.33 { return .None }
         return .Some(AlpineRoot { p: tile_to_world(tx, ty) })
     }
-    // The lifted ledge has a deeper front slope than the flat rock mesh.
-    let foot = if surface_lift(w, tx, ty, false) > 0.0 { 0.86 } else { 0.53 }
+    // At a raised corner a whole cluster hides the crease and spills onto
+    // both adjacent floor tiles. Keep the two faces visible down to the toe.
+    let raised = surface_lift(w, tx, ty, false) > 0.0
+    if raised && east && south { return .None }
+    let foot = if raised { 0.86 } else { 0.53 }
     if east { tx = x.to_f32() + foot }
     if south { ty = y.to_f32() + foot }
     .Some(AlpineRoot { p: surface_to_world(w, tx, ty), corner: east && south })
@@ -1792,7 +1809,9 @@ pub fn submit_world_25d(
     // 3. The rock, placement grid, shadows and belts all share one projection.
     for stamp in w.plateaus {
         let origin = tile_to_world(stamp.x.to_f32(), stamp.y.to_f32())
-        GpuHost.draw_cliff_terrain(origin.x, origin.y, stamp.width.to_i32(), stamp.height.to_i32(), stamp.border.to_i32(), PLATEAU_LIFT)
+        let ramps = plateau_ramps(stamp.border.to_f32(), true)
+        GpuHost.draw_cliff_terrain(origin.x, origin.y, stamp.width.to_i32(), stamp.height.to_i32(), stamp.border.to_i32(),
+                                   HALF_W, HALF_H, ramps.rear, ramps.front)
     }
     if w.core_site.is_some() { draw_alpine_scenery(w, seed, ui.cam, vw, vh) }
     if ui.settings_panel.view.global_grid { draw_global_grid(w, ui.cam.zoom, bounds) }

@@ -448,7 +448,9 @@ test "alpine clusters root at cliff feet and on some shelves, clear of summits, 
             let east = x + 1u64 < w.width && w.cell(x + 1u64, y).terrain is .Ground
             let south = y + 1u64 < w.height && w.cell(x, y + 1u64).terrain is .Ground
             let cliff = w.cell(x, y).terrain is .Cliff
-            if cliff && (east || south) {
+            if cliff && east && south && surface_lift(w, x.to_f32() + 0.5, y.to_f32() + 0.5, false) > 0.0 {
+                assert root.is_none()
+            } else if cliff && (east || south) {
                 assert root.is_some()
                 feet += 1u64
             } else if cliff {
@@ -548,6 +550,20 @@ test "raised surface keeps the outer footprint fixed and picks both slopes and c
                         assert(hit.x == gx.to_i64() && hit.y == gy.to_i64())
                     }
                 }
+            }
+        }
+    }
+}
+
+test "generated quarry front corner accepts belts right up to both edges of the blocked face" {
+    provide { GpuHost } {
+        let demo = DemoSession.new_game(sim.WorldSettings { seed: 0u64 }, FtInput {})
+        let p = surface_to_world(demo.world, 55.5, 37.5)
+        for cam in [demo.ui.cam, Camera25D { x: p.x, y: p.y, zoom: CAM_MAX_ZOOM }] {
+            demo.ui.cam = cam
+            for y in [36.5f32, 36.96, 37.04, 37.5, 37.96, 38.04, 38.5] {
+                let row = y.to_u64()
+                check_belt_pick(mut demo.world, mut demo.ui, 55.5, y, 55u64, row, row != 37u64)
             }
         }
     }

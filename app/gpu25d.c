@@ -55,7 +55,7 @@ typedef struct GpuSpriteTex {
     uint32_t w;
     uint32_t h;
     int32_t cols, rows, border; /* Cache key for generated cliff stamps */
-    float lift;
+    float half_w, half_h, rear_height, front_height;
 } GpuSpriteTex;
 
 typedef struct FtGlyphInfo {
@@ -2212,7 +2212,7 @@ void ft_draw_river(const uint8_t *cells, int32_t cols, int32_t rows, float half_
 }
 
 /* Unwrap the two 600x520 outcrops along their painted strata. u is horizontal
-   distance from the nearest apex, d is depth along the selected face. */
+   distance from the nearest apex, d runs from 0 at the lip to 1 at the foot. */
 static const uint8_t *cliff_strata(float u, float d, int rear, int sunlit, float relief) {
     // Stagger the joins across the painted strata, preserving vertical fissures.
     float run = u * 2.65f + 36 * vnoise2d(u * 0.016f, rear, 30);
@@ -2228,9 +2228,18 @@ static const uint8_t *cliff_strata(float u, float d, int rear, int sunlit, float
     float y;
     if (rear) {
         // The narrow rear rim shows the top stones, never a second wall.
-        y = 76.0f - d * 1.1f + section * 0.53f;
+        y = 76.0f - d * 66 + section * 0.53f;
+    } else if (part == 0) {
+        // Wrap one continuous painted buttress around the front crease.
+        // In cliff.png its crown is at (270,270), with 220 px of strata
+        // below and usable rock from x=75 to x=525 on the two flanks.
+        float flank = u * 2.65f / span * (sunlit ? 195 : 255);
+        x = 270 + (sunlit ? -flank : flank);
+        y = 270 + d * 220 - flank * 0.535f;
     } else {
-        y = (sunlit ? 282.0f : 257.0f) + d * 2.65f - section * 0.53f;
+        // Include the stone shoulder of each adjoining slice under the
+        // straight belt supports, down to the original foot of the wall.
+        y = (sunlit ? 235.0f : 210.0f) + d * 238 - section * 0.53f;
     }
     const GpuSpriteTex *tex = &g_eng.textures[FT_TEX_CLIFF + id];
     int sx = (int)clampf(x * tex->w / 600.0f, 0, tex->w - 1);
@@ -2373,24 +2382,27 @@ void ft_draw_rock_faces(const uint8_t *cells, int32_t cols, int32_t rows, float 
 
 /* The lifted top compresses the rear and stretches the front, while the
    outside of the blocked border stays fixed. Cache the result at up to 2x. */
-static int cliff_texture(int cols, int rows, int border, float lift) {
+static int cliff_texture(int cols, int rows, int border, float half_w, float half_h,
+                         float rear_height, float front_height) {
     for (int i = FT_TEX_COUNT; i < g_eng.texture_count; ++i) {
         const GpuSpriteTex *t = &g_eng.textures[i];
-        if (t->cols == cols && t->rows == rows && t->border == border && t->lift == lift) return i;
+        if (t->cols == cols && t->rows == rows && t->border == border &&
+            t->half_w == half_w && t->half_h == half_h &&
+            t->rear_height == rear_height && t->front_height == front_height) return i;
     }
     int length = cols + rows + 4 * border;
     // Limit the backing texture for large rectangles without changing their footprint.
     int scale = length <= 24 ? 2 : 1;
-    int w = 56 * length * scale, h = 30 * length * scale;
+    int w = (int)(half_w * length * scale), h = (int)(half_h * length * scale);
     uint8_t *px = calloc((size_t)w * h, 4);
     if (!px) return -1;
-    float reach = 60.0f * border;
-    float rear_height = reach - lift, front_height = reach + lift;
+    float reach = 2 * half_h * border;
+    float lift = front_height - reach;
     for (int i = 0; i < w; ++i) {
-        float x = (i + 0.5f) / scale - (rows + 2 * border) * 56.0f;
-        float dx = x - (cols - rows) * 56.0f;
-        float back = fabsf(x) * 30.0f / 56.0f;
-        float front = (cols + rows) * 30.0f - fabsf(dx) * 30.0f / 56.0f;
+        float x = (i + 0.5f) / scale - (rows + 2 * border) * half_w;
+        float dx = x - (cols - rows) * half_w;
+        float back = fabsf(x) * half_h / half_w;
+        float front = (cols + rows) * half_h - fabsf(dx) * half_h / half_w;
         for (int j = 0; j < h; ++j) {
             float y = (j + 0.5f) / scale - reach;
             // Invert y = y0 - lift * (1 - d / reach). Take the larger
@@ -2411,22 +2423,28 @@ static int cliff_texture(int cols, int rows, int border, float lift) {
             float relief = fbm2d(x * 0.07f, y * 0.09f, 214u) - 0.47f;
             int rear = back - y0 > y0 - front + 35.0f * relief;
             float u = rear ? x : dx;
-            int sunlit = rear ? u > relief * 55.0f : u < relief * 12.0f;
+            int sunlit = rear ? u > relief * 55.0f : u < 0;
             float depth = d / border;
-            // Leave a 22 px stone shoulder for belt feet, then map the full
-            // painted face over the remaining 72 px at the standard lift.
-            float face = (d * front_height / reach - 22) * 72 / (front_height - 22);
-            const uint8_t *rock = cliff_strata(fabsf(u), rear ? depth : face, rear, sunlit, relief);
-            float blend = smoothstepf(-5, 15, depth + 18 * relief) * (rock[3] / 255.0f);
-            float light = rear ? 1.05f - 0.25f * smoothstepf(31, 60, depth + 31 * relief) : 1.0f;
+            // Start the stone at the actual lip. The painted crown supports
+            // the belt feet without extending the dirt surface over the rim.
+            const uint8_t *rock = cliff_strata(fabsf(u), d / reach, rear, sunlit, relief);
             float edge = reach - d;
-            if (!rear) light *= 0.48f + 0.52f * smoothstepf(0, 17, edge - 20 * relief);
+            float blend, light;
+            if (rear) {
+                blend = smoothstepf(-5, 15, depth + 18 * relief);
+                light = 1.05f - 0.25f * smoothstepf(31, 60, depth + 31 * relief);
+                float inset = clampf(2.5f + 38 * relief, 0, 9);
+                float fade = 1.0f - 0.6f * smoothstepf(0, reach, back - front);
+                p[3] = f2u8(smoothstepf(inset * fade, (inset + 4) * fade, edge));
+            } else {
+                blend = smoothstepf(-7, -1, depth + 9 * relief);
+                light = 0.35f + 0.65f * smoothstepf(0, 13, edge - 14 * relief);
+                // Vary the contact shadow, keeping its end on the floor edge.
+                p[3] = f2u8(smoothstepf(0, fmaxf(1, 4 + 10 * relief), edge));
+            }
+            blend *= rock[3] / 255.0f;
             for (int k = 0; k < 3; ++k)
                 p[k] = (uint8_t)fminf(255, soil[k] * (1 - blend) + light * rock[k] * blend);
-            // Feather inside the border. Narrow the fade where two sides meet.
-            float inset = clampf(2.5f + (rear ? 38 : 23) * relief, 0, rear ? 9 : 6);
-            float fade = 1.0f - 0.6f * smoothstepf(0, reach, back - front);
-            p[3] = f2u8(smoothstepf(inset * fade, (inset + 4) * fade, edge));
         }
     }
     int id = g_eng.texture_count;
@@ -2439,20 +2457,24 @@ static int cliff_texture(int cols, int rows, int border, float lift) {
     textures[id].cols = cols;
     textures[id].rows = rows;
     textures[id].border = border;
-    textures[id].lift = lift;
+    textures[id].half_w = half_w;
+    textures[id].half_h = half_h;
+    textures[id].rear_height = rear_height;
+    textures[id].front_height = front_height;
     return id;
 }
 
-void ft_draw_cliff_terrain(float origin_x, float origin_y, int32_t cols, int32_t rows, int32_t border, float lift) {
-    if (cols <= 0 || rows <= 0 || border <= 0 ||
-        !(lift >= 0 && lift < 60.0f * border) ||
-        (int64_t)cols + rows + 4LL * border > 8192 / 56 || !g_eng.cliff_soil) return;
-    int tex = cliff_texture(cols, rows, border, lift);
+void ft_draw_cliff_terrain(float origin_x, float origin_y, int32_t cols, int32_t rows, int32_t border,
+                           float half_w, float half_h, float rear_height, float front_height) {
+    if (cols <= 0 || rows <= 0 || border <= 0 || !(half_w >= 1 && half_h >= 1) ||
+        !(rear_height > 0 && front_height >= rear_height && front_height + rear_height == 4 * half_h * border) ||
+        (int64_t)cols + rows + 4LL * border > 8192 / fmaxf(half_w, half_h) || !g_eng.cliff_soil) return;
+    int tex = cliff_texture(cols, rows, border, half_w, half_h, rear_height, front_height);
     if (tex < 0) return;
     int length = cols + rows + 4 * border;
     ft_draw_world_quad(tex, FT_BLEND_ALPHA,
-        origin_x + (cols - rows) * 28.0f, origin_y + (cols + rows) * 15.0f,
-        56.0f * length, 30.0f * length,
+        origin_x + (cols - rows) * half_w * 0.5f, origin_y + (cols + rows) * half_h * 0.5f,
+        half_w * length, half_h * length,
         0, 0, 1, 1, 0, 0, 1, 1, 1, 1);
 }
 

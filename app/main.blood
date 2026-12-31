@@ -690,6 +690,37 @@ priv fn check_distant_build(mut demo: DemoSession, mut before: Vec<u8>, mut afte
     false
 }
 
+// Compare strips parallel to the last summit tile's front edge in the
+// unmarked launch frame. The old dirt shoulder had almost the same pixel
+// contrast as the summit, even a few pixels into the blocked face.
+priv fn check_quarry_corner(demo: DemoSession, pixels: Vec<u8>) -> bool needs { std.sys.Stdio } {
+    let .Some(stamp) = demo.world.plateaus.get_view(0u64) else { return false }
+    let corner = (stamp.x + stamp.width - 1u64).to_f32()
+    let lip = (stamp.y + stamp.height).to_f32()
+    let foot = lip + stamp.border.to_f32()
+    let detail: Vec<u64> = []
+    let light: Vec<u64> = []
+    for y in [lip - 0.2, lip + 0.05, foot - 0.06, foot + 0.1] {
+        let contrast = 0u64
+        let brightness = 0u64
+        for i in 4u64..36u64 {
+            let p = surface_to_world(demo.world, corner + i.to_f32() / 40.0, y)
+            let s = world_to_screen(p.x, p.y, demo.ui.cam, INIT_W.to_f32(), INIT_H.to_f32())
+            if !tile_center_on_screen(s, INIT_W.to_f32(), INIT_H.to_f32()) || s.y + 1.0 >= INIT_H.to_f32() { return false }
+            let offset = (s.y.to_u64() * INIT_W.to_u64() + s.x.to_u64()) * 4u64
+            for c in offset..(offset + 3u64) {
+                contrast += abs_diff_u8(pixels[c], pixels[c + INIT_W.to_u64() * 4u64])
+                brightness += pixels[c].to_u64()
+            }
+        }
+        detail.push(contrast)
+        light.push(brightness)
+    }
+    qa_log("quarry corner: summit/rock contrast=${detail[0u64]}/${detail[1u64]} foot/floor light=${light[2u64]}/${light[3u64]}")
+    // At least 50% more texture at the lip and a shadow at least 1/3 darker than the floor.
+    detail[1u64] * 2u64 > detail[0u64] * 3u64 && light[2u64] * 3u64 < light[3u64] * 2u64
+}
+
 priv fn check_play(out_dir: str, mut before: Vec<u8>, mut after: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
     // Use normal launch and the F3 restart constructor. --seed and --core-test
     // are comparison sessions with different cameras, controls and HUD.
@@ -698,6 +729,7 @@ priv fn check_play(out_dir: str, mut before: Vec<u8>, mut after: Vec<u8>) -> boo
     let settings = sim.WorldSettings { seed: 19u64, clearance: sim.MAX_CLEARANCE }
     let alternate = DemoSession.new_game(settings, FtInput {})
     if !check_opening_iron(demo, defaults, "${out_dir}/10_launch.png", mut before, mut after) ||
+       !check_quarry_corner(demo, before) ||
        !check_opening_iron(alternate, settings, "${out_dir}/12_play_seed19.png", mut before, mut after) ||
        !check_distant_build(mut alternate, mut before, mut after) { return false }
 
