@@ -163,8 +163,9 @@ Grid visibility and [balance changes](../README.md#balance) apply immediately wi
 [Design goal](game-design.md#logistics--ratio-math) for every scale of play. A player should be able to follow a delivery and tell where work slows and why, even with the HUD hidden.
 
 - A balanced line with sufficient power, steady inputs and room for its output must sustain its rated throughput after warm-up, regardless of construction order or orientation.
-- At rated throughput, adjacent items nearly touch without overlapping. This minimum centre-to-centre distance along the belt is the **minimum pitch**. A fully backed-up belt has the same density even when its throughput is zero.
+- With a steady feed at rated throughput, adjacent items nearly touch without overlapping. This minimum centre-to-centre distance along the belt is the **minimum pitch**. A fully backed-up belt has the same density even when its throughput is zero.
 - **Half full means exactly half the items per unit of path length.** After warm-up, an evenly fed, freely moving belt at half its rated throughput keeps the same speed. Its centre-to-centre pitch doubles. Measure between item centres along the path without rounding to tiles. Doubling only the empty gap would leave too many items on the belt.
+- With irregular arrivals or removals, measure local density from actual item centres along a chosen length at a given tick. Preserve item count, order and the gaps left by transfers until movement changes them. Never redistribute items evenly to match a time average.
 - Verify pitch headlessly and count simulated item centres over the same distance on both belts. Use an even multiple of the minimum pitch. Include the start of each span and exclude the end. Count transfers over complete feed cycles separately. At gameplay zoom, compare the [two-smelter line](roadmap.html#logistics) before the split, along each branch and after the merge.
 - Draw each simulated item once. Carry more items in transit and allow a longer journey while preserving configured rates and production ratios after warm-up. Choose the minimum pitch at gameplay zoom.
 - Move cargo continuously along its actual route through turns, junctions and machine ports. Preserve order and minimum spacing along each lane. A queue grows locally as gaps close behind stopped cargo. Release it as space opens downstream.
@@ -173,3 +174,18 @@ Grid visibility and [balance changes](../README.md#balance) apply immediately wi
 - Distinguish **capacity** (maximum rate at current settings), **throughput** (actual transfers at a named point over a stated interval) and **utilization** (share of time a machine works). A queue alone cannot establish lost production.
 
 Keep [F3 tuning](#d-029--reuse-settings-from-debugging-to-gameplay), deterministic 60 TPS and 240 units per tile. [Test flow and conservation headlessly](simulation-research.md#42-logistics-checks), then check readability in motion separately. Choose data structures by measuring larger factories against the same behavior.
+
+## D-031 · Exact rates and feedback
+
+Design requirement across the game. The simulation owns [configured rates](#d-029--reuse-settings-from-debugging-to-gameplay), state and events. Use game time at 60 ticks per second. Pauses advance nothing. Rendering fewer frames must never change a result at a given tick.
+
+- Accumulate work and distance deterministically. Carry any fractional remainder across ticks and cycles so non-divisible rates never drift. Measure enemy and cargo travel along the actual path, including bends.
+- Account for machine progress, completed batches, storage deposits and withdrawals, ammunition spent and shots fired from actual events. Show the rating separately from observed counts and rates over a stated interval.
+- Drive the HUD, animation and effects from those same events and positions. Interpolate between ticks without inventing motion or events. Round only for display. Display precision must never feed back into gameplay.
+
+**Timing example · 10 shots per minute under continuous fire**
+
+- A weapon continuously able to fire at this illustrative rate fires every 360 ticks (6 seconds of game time). After warm-up, count exactly 10 shots in 3,600 ticks, including the start and excluding the end.
+- If ammunition, a target or required power is missing, show the actual state and count only shots fired. A muzzle flash requires a shot event. This example sets no weapon balance value.
+
+The [one-item-per-tile limit and speed changes at machine ports](STATUS.md#two-smelter-flow) remain implementation gaps. Apply [the same checks](simulation-research.md#42-logistics-checks) to steady flow and interruptions.

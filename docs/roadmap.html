@@ -305,9 +305,9 @@
         <div>
           <h3>Make half full exactly half as dense</h3>
           <p>Approved design · Awaiting implementation. At full rate, pieces nearly touch without overlapping. With an even half-rate feed at the same belt speed, each unit of path holds exactly half as many items on average. Double the distance between centres along the path. Draw each simulated item once.</p>
-          <p>Check spacing in the simulation after warm-up. Count items over equal lengths spanning whole pairs of full-rate spacings. Keep the configured rates and production ratios even if travel takes longer.</p>
+          <p>Check equal lengths after warm-up. Then <a href="simulation-research.md#42-logistics-checks">compare two feeds at 30/min</a>. Even arrivals should stay evenly spaced. Pairs should stay paired with longer gaps between them. Keep configured rates and production ratios even if travel takes longer.</p>
         </div>
-        <p class="check"><strong>Watch the two smelters on seed 0 at play zoom</strong>After warm-up, follow 60 ore per minute into the split, 30 down each clear branch and 60 plates per minute out of the merge. Each branch should show twice the centre-to-centre spacing. Block the shared output. The packed belt should stop without changing density. Reopen it and watch each piece restart as space opens.</p>
+        <p class="check"><strong>Watch the two smelters on seed 0 at play zoom</strong>With steady flow after warm-up, follow 60 ore per minute into the split, 30 down each clear branch and 60 plates per minute out of the merge. Each evenly fed branch should show twice the centre spacing. Vary when ore enters and leaves. Follow each gap around the lower bend. Block and reopen the output to see a packed queue stop and restart.</p>
       </li>
       <li>
         <div>
@@ -477,7 +477,7 @@
 
   <aside aria-labelledby="review">
     <h2 id="review">Why check half-full belts now?</h2>
-    <p>A full belt still looks almost empty. The two-smelter line lets players see the exact split by eye. A stopped queue can be just as dense as a line delivering at full rate, so watch movement as well as spacing. Then check the lower bend with the upper smelter connected late.</p>
+    <p>A full belt still looks almost empty. The two-smelter line tests both exact ratios and interruptions. The same average rate can hide very different gaps, so compare what moves on screen with <a href="decisions.md#d-031--exact-rates-and-feedback">actual transfers</a> before changing how competing inputs share a merge.</p>
     <p>Machine-port speeds and the last piece of ore already on a belt when a new intake is built <a href="STATUS.md#two-smelter-flow">remain open</a>.</p>
   </aside>
   <footer>

@@ -164,6 +164,16 @@ Lock the simulation core to **60 TPS** (`3,600 ticks/min`) with **zero floats** 
 - At the end of tick 3,719 smelter A completes a plate with zero work ticks and zero ore remaining. At tick 3,720 it has one ore and one work tick. Verify uninterrupted work and no idle flash on the completion tick.
 - Check that each wait follows from actual clearance or a full buffer. Gaps should close locally. A backlog can persist when supply equals demand. Reduce supply below available downstream capacity in F3 and verify the excess drains.
 
+**Planned checks · Two feeds deliver 30 items per minute with different gaps**
+
+- On a free 60/min belt, repeat a 240-tick cycle. Feed A at offsets 0 and 120, feed B at 0 and 60. After warm-up, count 30 crossings per run at the same point over 15 complete cycles. A has uniform spacing of two minimum pitches. B alternates one and three. Compare centres along the path through a bend.
+- Repeat with irregular withdrawals. Trace each accepted insertion and removal. Verify opening stock plus arrivals equals closing stock plus removals and exits. Check that the missing pieces leave real gaps, order survives and queued cargo restarts as space opens.
+
+**Planned checks · [Exact rates and feedback](decisions.md#d-031--exact-rates-and-feedback) across systems**
+
+- Replay identical inputs at different render rates. Compare tick traces with the HUD and effects. Interrupt machine inputs and outputs, reconcile inventory before and after each transfer and check that work advances only when eligible.
+- When combat exists, verify the 360-tick shot intervals in the example, then interrupt ammo, targets and required power separately. Match shots to ammo use and flashes. Test a speed with fractional travel per tick over many bends. Compare cumulative enemy path distance and carried remainder against the exact rate over moving ticks.
+
 **Checks across layouts and scales**
 
 - Each tick, reconcile opening stock plus production against closing stock plus consumption and deliveries per item type. Include cargo in transit, buffered and in process exactly once.
