@@ -103,6 +103,9 @@ void     ft_draw_talus(float half_w, float half_h);
 void     ft_draw_cliff_terrain(float origin_x, float origin_y, int32_t cols, int32_t rows, int32_t border,
                                float half_w, float half_h, float rear_height, float front_height);
 
+/* Test a diamond in normalized, unflipped sprite coordinates. */
+int32_t ft_sprite_overlap(int32_t tex, float x, float y, float rx, float ry);
+
 /* World-space sprite quad centered at (wx, wy), size (w, h), optional rotation & horizontal flip */
 void     ft_draw_world_quad(
     int32_t tex_id,

@@ -19,6 +19,15 @@
 - The [input check](../app/main.blood) starts on the loaded miner at (48, 41), corrects a sideways move and turns the belt toward the smelter at (56, 43).
 - Halfway through the batch, it clicks the working smelter and drags from its tile across two output tiles. The first plate reaches the Core six seconds after completion.
 
+## Reaching a belt behind a smelter
+
+**[Hidden belt repair approved in play](roadmap.html#hidden-belt) · 2026-12-31.** Structures covering the target fade automatically. The miner and smelter still occupy one tile each and the [controls](../README.md#controls) are unchanged.
+
+**Seed 0 · Only the intake belt should come out**
+
+- Point at (56, 42) on the line above. Look for the belt outline and moving ore. Right-click once, then replace the belt with **1** and a left-click facing the smelter.
+- Watch for ore entering the furnace again. Hover over the base at (56, 43) to see the solid smelter and its immediately connected belts.
+
 ## Two-smelter flow
 
 **[Production card approved in play](roadmap.html#production-card) · 2026-12-31.** The top-left **IRON PLATE** card counts plates as smelters finish them, even if they wait at the outlet. During the first minute it shows the count and elapsed time since the game started. After that it shows completions in the last 60 seconds of game time (3,600 ticks). The live status shows what the smelters are doing now. **Made** tracks the total for this game.

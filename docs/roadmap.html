@@ -298,15 +298,15 @@
       <p class="label">Next · Logistics</p>
       <a href="#terrain">Terrain and first delivery ↓</a>
     </div>
-    <h2 id="logistics">Reach the belt behind a smelter</h2>
-    <p>Start with the existing iron line. The <a href="machine-interaction.md">machine interaction plan</a> keeps each action on the tile under the pointer, even when a furnace covers it.</p>
+    <h2 id="logistics">See the route behind several machines</h2>
+    <p>The <a href="#hidden-belt">local fade</a> reveals one target. Extend the <a href="machine-interaction.md">logistics view</a> across the line so players can plan a route before the first click.</p>
     <ol class="steps" role="list">
       <li class="current">
         <div>
-          <h3>First play check · Remove and replace one belt</h3>
-          <p>On seed 0 with the grid off, point at the last belt behind a running smelter. All artwork in the way should fade automatically. The belt and moving ore should stay clear.</p>
+          <h3>Show the network while building</h3>
+          <p>Open logistics view automatically with the belt or splitter tool. Add a manual toggle for inspecting the line with other tools. Fade machines, outline their bases and show ports, belt directions and moving cargo.</p>
         </div>
-        <p class="check"><strong>Only the belt comes out</strong>Right-click the belt and rebuild it. Ore should flow again. Inspect the smelter from its base. The furnace should stay solid while its hidden ports and immediately connected belts show through.</p>
+        <p class="check"><strong>Find both intakes before dragging</strong>Select a belt beside two smelters. Trace the existing belts behind them, then drag to the second intake. Both inputs and the other belts should stay visible throughout. Switch to a splitter and check the same route.</p>
       </li>
       <li>
         <div>
@@ -328,13 +328,6 @@
           <p>Click a machine or belt empty-handed to open a live panel that stays visible while building. Press Q to copy a different type with its settings and direction, leaving the original working.</p>
         </div>
         <p class="check"><strong>Check the copy</strong>Compare the preview with the running machine. Press Q over the same type or empty ground to clear your hand. Watch the panel update as cargo passes.</p>
-      </li>
-      <li>
-        <div>
-          <h3>Follow the whole network</h3>
-          <p>Extend the local view with a dedicated logistics hotkey. Make machines transparent, outline their footprints and show ports, belt directions and moving cargo.</p>
-        </div>
-        <p class="check"><strong>Keep building in this view</strong>Trace ore through both smelters, hover for exact readings and reroute a belt without leaving the view.</p>
       </li>
       <li>
         <div>
@@ -474,6 +467,8 @@
       <h2 id="approved">The generated opening</h2>
       <p>Start with just the Core and Bastion Wall in a 128×96 world. The seed varies the painted cliffs, river, two iron deposits and one coal deposit. The opening camera keeps the clearing and both iron deposits clear of the HUD. Flat belts can reach all three deposits across 124 tested seeds and all four starting sizes.</p>
       <p>In <strong>F3 → World</strong>, choose a seed and a 9×9 to 15×15 starting area. Confirming <strong>Restart game</strong> replaces your game and clears progress. Cancel keeps it. Grid and balance changes apply immediately and survive restarts until you quit.</p>
+      <h3 id="hidden-belt">Hidden belt repair · Approved in play 31 Dec 2026</h3>
+      <p>Point behind a smelter to see the belt outline and moving ore as the furnace fades. <a href="STATUS.md#reaching-a-belt-behind-a-smelter">Remove and replace the belt</a> without disturbing the furnace. Hover over the base to see the solid machine and its immediate connections.</p>
       <h3 id="machine-base">Belt starts at machine bases · Approved in play 31 Dec 2026</h3>
       <p>Press 1 and point at the base of a miner or smelter. <a href="STATUS.md#starting-belts-on-machines">Drag along the amber arrow</a> before turning. A sideways start lays nothing. Keep holding and move in front of the output to correct it. The machine keeps its contents and progress.</p>
       <h3 id="production-card">Iron Plate production · Approved in play 31 Dec 2026</h3>
@@ -505,8 +500,8 @@
   </section>
 
   <aside aria-labelledby="review">
-    <h2 id="review">Why start with one hidden belt?</h2>
-    <p>We moved from discussing visibility to testing a specific edit. Players need to see the ore and reach its belt without removing the furnace. We can check that on today’s iron line before changing machine sizes or building a network view.</p>
+    <h2 id="review">Why move logistics view ahead of 2×2 machines?</h2>
+    <p>The local fade worked in play for repairing one hidden belt. Planning a longer route takes a wider view. Players need to see the destination and other belts at the same time, even before they start dragging. Check that first on the existing iron line.</p>
     <p>Two saturated belts already take turns at a belt merge in the <a href="simulation-research.md#42-logistics-checks">simulation tests</a>. Use measured transfers to check fair turns at machine ports and after interruptions.</p>
   </aside>
   <footer>

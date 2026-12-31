@@ -1344,6 +1344,24 @@ static void reflect_splitter_deck(uint8_t *rgba, uint32_t w, uint32_t h) {
     }
 }
 
+/* Cache coarse alpha coverage once, before the decoded sprites are freed.
+   A mask cell is at most five world pixels across at the current art scale. */
+static uint64_t coverage[FT_TEX_COUNT][64];
+
+int32_t ft_sprite_overlap(int32_t tex, float x, float y, float rx, float ry) {
+    if (tex < FT_TEX_CORE || tex > FT_TEX_WALL || x + rx <= 0 || x - rx >= 1 ||
+        y + ry <= 0 || y - ry >= 1) return 0;
+    if (!g_eng.textures) return 1; /* Input-only tests without a GPU use the quad. */
+    for (int row = (int)fmaxf(0, (y - ry) * 64); row < 64 && row < (y + ry) * 64; ++row) {
+        float dy = fmaxf(0, fabsf(row + 0.5f - y * 64) - 0.5f);
+        float span = rx * (64 - dy / ry);
+        int left = (int)fmaxf(0, x * 64 - span);
+        int right = (int)fminf(63, x * 64 + span);
+        if (left <= right && (coverage[tex][row] & (UINT64_MAX << left) & (UINT64_MAX >> (63 - right)))) return 1;
+    }
+    return 0;
+}
+
 static int load_disk_sprites(void) {
     struct { int id; const char *path; const char *label; } list[] = {
         { FT_TEX_RIVER_WATER, "assets/sprites/river_water.png", "tex_river_water" },
@@ -1384,6 +1402,14 @@ static int load_disk_sprites(void) {
             free(rgba);
             if (!canvas) return 0;
             rgba = canvas;
+        }
+        if (list[i].id >= FT_TEX_CORE && list[i].id <= FT_TEX_WALL) {
+            uint64_t *mask = coverage[list[i].id];
+            memset(mask, 0, sizeof(coverage[0]));
+            for (uint32_t y = 0; y < h; ++y)
+                for (uint32_t x = 0; x < w; ++x)
+                    if (rgba[(y * w + x) * 4 + 3] >= 16)
+                        mask[y * 64 / h] |= UINT64_C(1) << (x * 64 / w);
         }
         int repeat = list[i].id == FT_TEX_RIVER_WATER;
         upload_sprite_texture(list[i].id, list[i].label, rgba, w, h, 1,

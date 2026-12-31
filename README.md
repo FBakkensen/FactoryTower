@@ -70,6 +70,8 @@ blood build --dev app.main -o factorytower
 
 **Starting a belt on a machine.** With **1** selected, point at the base of a miner or smelter until the amber output arrow appears. Hold the left mouse button on the machine’s tile and drag straight along the arrow before turning. If you start in the wrong direction, keep holding and move into line with the arrow.
 
+**Reaching a belt behind a smelter.** Point at the belt’s ground tile. Structures in the way fade smoothly so you can see the outline and moving ore. Right-click to remove the outlined belt. Point at the smelter’s base to see the furnace solid again, with cyan arrows for incoming belts and amber for output.
+
 ## Debug settings
 
 Press **F3** to [tune the factory](#balance) or [restart the game](#world-and-grid). Time stops while the panel is open. Close it with **F3** or **Esc** to resume play or stay paused if you were already paused. With the panel closed, **Esc quits the game**. Quitting clears progress and restores the default settings.

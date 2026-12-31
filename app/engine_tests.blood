@@ -1863,3 +1863,122 @@ test "plate card counts completions in elapsed game time independent of the curr
     for _ in 0..sim.TICKS_PER_MIN { w.step_tick() }
     assert w.total_plates_smelted == before && plate_output(w) == "0/min"
 }
+
+test "see-through follows the ground target through overlapping structures and restores over the HUD" {
+    provide { GpuHost } {
+        for zoom in [CAM_MIN_ZOOM, 1.0, CAM_MAX_ZOOM] {
+            let w = loaded_machine(.Smelter, .East)
+            assert(w.place(15, 14, .RollerTrough, .South))
+            assert(w.place(16, 15, .Smelter, .North))
+            assert(w.place(19, 13, .Wall, .North))
+            let machine = w.cell(15, 15)
+            let ui = UiState.new_default()
+            ui.cam = Camera25D { x: 0.0, y: 930.0, zoom: zoom }
+            let p = surface_screen_center(w, 15, 14, ui.cam, 1280.0, 720.0)
+            let hover = FtInput { mouse_x: p.x, mouse_y: p.y }
+            step_ui_interaction(mut w, mut ui, hover, 0.04)
+            assert(ui.hover_active && ui.hover_gx == 15 && ui.hover_gy == 14)
+            assert(ui.machine_alpha(15, 15) > 0.25 && ui.machine_alpha(15, 15) < 1.0)
+            step_ui_interaction(mut w, mut ui, hover, 0.07)
+            assert(ui.machine_alpha(15, 15) == 0.25 && ui.machine_alpha(16, 15) == 0.25)
+            assert(ui.machine_alpha(19, 13) == 1.0 && ui.foreground.contains(tile_pos(15, 14)))
+            step_ui_interaction(mut w, mut ui, FtInput { mouse_x: p.x, mouse_y: p.y, mouse_right_pressed: 1 }, 0.02)
+            assert(w.cell(15, 14).build is .Empty && w.cell(15, 15) == machine)
+            assert(ui.machine_alpha(15, 15) == 0.25 && ui.foreground.is_empty())
+            step_ui_interaction(mut w, mut ui, qa_mouse_input(p.x, p.y, 1, 1, 0), 0.02)
+            assert(w.cell(15, 14).build is .RollerTrough && w.cell(15, 15) == machine)
+            let hud = FtInput { mouse_x: 40.0, mouse_y: 35.0 }
+            step_ui_interaction(mut w, mut ui, hud, 0.04)
+            assert(!ui.hover_active && ui.machine_alpha(15, 15) > 0.25 && ui.machine_alpha(15, 15) < 1.0)
+            step_ui_interaction(mut w, mut ui, hud, 0.07)
+            assert(ui.fades.is_empty() && ui.foreground.is_empty())
+        }
+    }
+}
+
+test "see-through shows the inspected smelter's working edges and keeps the base solid" {
+    provide { GpuHost } {
+        let w = loaded_machine(.Smelter, .East)
+        assert(w.place(15, 14, .RollerTrough, .South))
+        assert(w.place(16, 15, .RollerTrough, .South))
+        assert(w.place(14, 15, .RollerTrough, .West))
+        assert(w.place(15, 16, .Splitter, .East))
+        let ui = UiState.new_default()
+        ui.cam = Camera25D { x: 0.0, y: 930.0, zoom: 1.0 }
+        let base = FtInput { mouse_x: 640.0, mouse_y: 360.0 }
+        step_ui_interaction(mut w, mut ui, base, 0.12)
+        assert(ui.machine_alpha(15, 15) == 1.0 && ui.ports.len() == 2)
+        assert(ui.foreground.contains(tile_pos(15, 14)) && ui.foreground.contains(tile_pos(16, 15)))
+        assert(!ui.foreground.contains(tile_pos(14, 15)) && !ui.foreground.contains(tile_pos(15, 16)))
+        assert(w.place(16, 15, .RollerTrough, .West))
+        step_ui_interaction(mut w, mut ui, base, 0.12)
+        for port in ui.ports { assert(!port.output) }
+        assert(w.remove(15, 14) && w.remove(16, 15))
+        step_ui_interaction(mut w, mut ui, base, 0.12)
+        assert(ui.ports.is_empty() && ui.foreground.is_empty())
+    }
+}
+
+test "see-through sorts cargo across both seams of the revealed belt and only on the arms touching it" {
+    let w = sim.World.new_zone1_empty()
+    assert w.place(14, 15, .RollerTrough, .East)
+    assert w.place(15, 15, .RollerTrough, .South)
+    assert w.place(15, 16, .RollerTrough, .West)
+    assert w.place(16, 15, .RollerTrough, .North)
+    let foreground: Set<TilePos> = Set.new()
+    assert foreground.insert(tile_pos(15, 15))
+    let sprites: Vec<CargoSprite> = []
+    let visible: Vec<CargoSprite> = []
+    for pos in [tile_pos(14, 15), tile_pos(15, 15), tile_pos(15, 16), tile_pos(16, 15)] {
+        let x = pos.x.to_u64()
+        let y = pos.y.to_u64()
+        let c = w.cell(x, y)
+        let entry: sim.Dir = if x == 16 { .North } else if y == 16 || x == 14 { .South } else { .East }
+        c.seed_cargo(sim.Cargo { item: .IronPlate, entry_dir: .Some(entry), progress: sim.CARGO_TILE - 1 })
+        c.seed_cargo(sim.Cargo { item: .IronOre, entry_dir: .Some(entry), progress: 1 })
+        cargo_sprites(w, x, y, c, mut sprites)
+        for sprite in sprites {
+            let at_seam = (x == 14 && sprite.item is .IronPlate) || (y == 16 && sprite.item is .IronOre)
+            assert cargo_revealed(sprite, w, foreground) == (at_seam || foreground.contains(pos))
+            if cargo_revealed(sprite, w, foreground) { visible.push(sprite) }
+        }
+    }
+    sort_cargo(mut visible)
+    assert visible.len() == 4
+    for i in 1..visible.len() { assert visible[i - 1].pos.y <= visible[i].pos.y }
+}
+
+test "see-through shows both arrows on a shared splitter edge without overlap" {
+    let w = loaded_machine(.Smelter, .East)
+    assert w.place(16, 15, .Splitter, .South)
+    let ports: Vec<Port> = []
+    connected_ports(w, tile_pos(15, 15), w.cell(15, 15), mut ports)
+    assert ports.len() == 2 && ports[0].output != ports[1].output
+    for port in ports {
+        assert port.side == .East && port.belt == tile_pos(16, 15) && port.shared
+    }
+    let a = port_position(ports[0])
+    let b = port_position(ports[1])
+    let dx = a.x - b.x
+    let dy = a.y - b.y
+    assert dx * dx + dy * dy > 2.0 * 23.0 * 23.0
+}
+
+test "see-through keeps stopped ore and an earlier side entry visible across a reversed belt" {
+    let w = sim.World.new_zone1_empty()
+    assert w.place(15, 14, .RollerTrough, .South)
+    assert w.place(15, 15, .RollerTrough, .North)
+    assert w.place(15, 16, .RollerTrough, .West)
+    let foreground: Set<TilePos> = Set.new()
+    assert foreground.insert(tile_pos(15, 15))
+    let sprites: Vec<CargoSprite> = []
+    for y in [14u64, 16] {
+        let c = w.cell(15, y)
+        let progress = if y == 14 { sim.CARGO_TILE } else { 0u64 }
+        c.seed_cargo(sim.Cargo { item: .IronOre, entry_dir: .Some(.South), progress: progress })
+        cargo_sprites(w, 15, y, c, mut sprites)
+        assert cargo_revealed(sprites[0], w, foreground)
+        w.cells[sim.cell_idx(w.width, 15, y)].terrain = .Plateau
+        assert !cargo_revealed(sprites[0], w, foreground)
+    }
+}
