@@ -1,0 +1,561 @@
+namespace sim
+
+// Distances in thirds of one world unit. Three pitches fit a tile, and a
+// 60/minute belt advances four thirds per tick without fractional drift.
+pub const CARGO_TILE: u64 = TILE_UNITS * 3u64
+pub const CARGO_PITCH: u64 = CARGO_TILE / 3u64
+priv const PIVOT: u64 = CARGO_TILE / 2u64
+
+@derive(Copy, Eq)
+pub struct Cargo {
+    pub item: ItemKind = .None,
+    pub progress: u64 = 0u64,
+    pub entry_dir: Option<Dir> = .None,
+    pub exit_dir: Option<Dir> = .None,
+    pub moved_tick: u64 = 0u64,
+}
+
+// Keep the full map's Cell at 64 bytes. One 16-bit path record holds
+// progress (10 bits), material (2), and arrival direction or none (3),
+// plus the splitter arm (1). Only committed splitter cargo uses that bit.
+// A moving slot also records its arrival tick (48 bits, >140,000 years).
+priv fn path_record(c: Cell, cargo: Cargo) -> u64 {
+    let material: u64 = match cargo.item {
+        .None => 0,
+        .IronOre => 1,
+        .IronPlate => 2,
+        .Coal => 3,
+    }
+    let entry: u64 = match cargo.entry_dir {
+        .None => 0,
+        .Some(.North) => 1,
+        .Some(.East) => 2,
+        .Some(.South) => 3,
+        .Some(.West) => 4,
+    }
+    let right = if cargo.exit_dir == .Some(c.dir.right()) { 32768u64 } else { 0u64 }
+    // The unused distance 1023 distinguishes "waiting at the pivot"
+    // from an item that chose straight on this exact tick.
+    let position = if c.build is .Splitter && cargo.exit_dir.is_none() && cargo.progress == PIVOT {
+        1023u64
+    } else { cargo.progress }
+    position + material * 1024 + entry * 4096 + right
+}
+
+priv fn read_slot(c: Cell, slot: u64) -> Cargo {
+    let position = slot % 1024
+    let material = match (slot / 1024) % 4 {
+        1 => ItemKind.IronOre,
+        2 => ItemKind.IronPlate,
+        3 => ItemKind.Coal,
+        _ => ItemKind.None,
+    }
+    let entry: Option<Dir> = match (slot / 4096) % 8 {
+        1 => .Some(.North),
+        2 => .Some(.East),
+        3 => .Some(.South),
+        4 => .Some(.West),
+        _ => .None,
+    }
+    let exit: Option<Dir> = if c.build is .Splitter && position >= PIVOT && position != 1023 {
+        .Some(if (slot / 32768) % 2 == 1 { c.dir.right() } else { c.dir })
+    } else { .None }
+    Cargo { item: material, progress: if position == 1023 { PIVOT } else { position }, entry_dir: entry, exit_dir: exit, moved_tick: slot / 65536 }
+}
+
+priv fn Cell.lane_size(c: Cell) -> u64 {
+    if c.first == 0 { return 0 }
+    if c.second == 0 { return 1 }
+    if c.third == 0 { return 2 }
+    3
+}
+
+pub fn Cell.cargo_count(c: Cell) -> u64 {
+    let n = c.lane_size()
+    if c.held != 0 { n += 1 }
+    if c.following != 0 { n += 1 }
+    n
+}
+
+/// The active lane is front first. Any cargo committed to a stopped arm
+/// follows it in its own FIFO order. Only active arrivals carry moved_tick.
+pub fn Cell.cargo(c: Cell, index: u64) -> Cargo {
+    let size = c.lane_size()
+    if index >= size {
+        return read_slot(c, if index == size { c.held.to_u64() } else { c.following.to_u64() })
+    }
+    read_slot(c, if index == 0 { c.first } else if index == 1 { c.second } else { c.third })
+}
+
+priv fn Cell.set_cargo(mut c: Cell, index: u64, cargo: Cargo) {
+    let slot = path_record(c, cargo) + cargo.moved_tick * 65536
+    if index == 0 { c.first = slot }
+    else if index == 1 { c.second = slot }
+    else { c.third = slot }
+}
+
+pub fn Cell.clear_cargo(mut c: Cell) {
+    c.first = 0
+    c.second = 0
+    c.third = 0
+    c.held = 0
+    c.following = 0
+}
+
+priv fn can_insert(c: Cell) -> bool {
+    let count = c.lane_size()
+    count == 0 || (count < 3 && c.cargo(count - 1).progress >= CARGO_PITCH)
+}
+
+/// Append in front-to-back order. Also used for explicit test scene setup.
+pub fn Cell.seed_cargo(mut c: Cell, cargo: Cargo) {
+    let count = c.lane_size()
+    assert count < 3 && !(cargo.item is .None)
+    assert count == 0 || c.cargo(count - 1).progress >= cargo.progress + CARGO_PITCH
+    c.set_cargo(count, cargo)
+}
+
+priv fn Cell.remove_first(mut c: Cell) {
+    c.first = c.second
+    c.second = c.third
+    c.third = 0
+}
+
+priv fn World.neighbor(w: World, idx: u64, dir: Dir) -> Option<u64> {
+    let x = (idx % w.width).to_i64() + dir.dx()
+    let y = (idx / w.width).to_i64() + dir.dy()
+    if !in_bounds(w.width, w.height, x, y) { return .None }
+    .Some(building_index(w, x.to_u64(), y.to_u64()))
+}
+
+priv fn Cell.is_transport(c: Cell) -> bool {
+    c.build is .RollerTrough || c.build is .Splitter
+}
+
+// A splitter edge can receive cargo unless a piece already committed
+// to that arm is heading out. Include the parked queue on a closed arm.
+priv fn opposing_front(dst: Cell, dir: Dir) -> Option<u64> {
+    let toward = dir.cw().cw()
+    if dst.build is .RollerTrough && dst.dir == toward && dst.first != 0 {
+        return .Some(dst.cargo(0).progress)
+    }
+    if dst.build is .Splitter {
+        let front: Option<u64> = .None
+        for i in 0..dst.cargo_count() {
+            let cargo = dst.cargo(i)
+            if cargo.exit_dir == .Some(toward) {
+                front = .Some(std.num.max(front ?? 0u64, cargo.progress))
+            }
+        }
+        return front
+    }
+    .None
+}
+
+priv fn accepts_direction(dst: Cell, dir: Dir) -> bool {
+    if dst.build is .RollerTrough { return dst.dir != dir.cw().cw() }
+    opposing_front(dst, dir).is_none()
+}
+
+priv fn Cell.direction(c: Cell) -> Dir { c.cargo(0).exit_dir ?? c.dir }
+
+// A full smelter can finish a batch during the trip from pivot to port.
+// Replay the same work calculation up to (but excluding) the arrival tick.
+// The preceding piece can reach the intake and start a batch in that time.
+// This is a forecast only. A later blockage still stops the real transfer.
+priv fn World.intake_open(w: World, dst: Cell, ahead: u64, progress: u64) -> bool {
+    let capacity = w.balance.smelter_buffer
+    let reserved = if ahead > 0 { 1u64 } else { 0u64 }
+    if dst.in_count + reserved < capacity { return true }
+    if !(dst.out_item is .None) { return false }
+    let speed = w.balance.cargo_speed()
+    let ticks = (CARGO_TILE - progress + speed - 1) / speed
+    let forecast = dst
+    let power = w.power_saturation()
+    let pending = ahead > 0
+    for t in 0..ticks {
+        if pending && ahead + (t + 1) * speed >= CARGO_TILE && forecast.in_count < capacity {
+            forecast.in_count += 1
+            pending = false
+        }
+        if forecast.in_count > 0 && advance_work(mut forecast, w.balance.smelter_ticks, power) {
+            forecast.in_count -= 1
+            if forecast.in_count + reserved < capacity || (!pending && forecast.in_count < capacity) { return true }
+        }
+    }
+    false
+}
+
+// Include cargo already headed down this arm. A full moving belt has
+// space by arrival, but a queue at the end of the belt may have stopped.
+priv fn World.arm_open(w: World, idx: u64, dir: Dir, piece: Cargo) -> bool {
+    if piece.entry_dir == .Some(dir.cw().cw()) { return false }
+    let .Some(target) = w.neighbor(idx, dir) else { return false }
+    let src = w.cells[idx]
+    let dst = w.cells[target]
+    if !same_transport_level(src, dst) || !accepts_direction(dst, dir) { return false }
+    if src.held != 0 && read_slot(src, src.held.to_u64()).exit_dir == .Some(dir) { return false }
+    if dst.build is .Core { return true }
+    // Only one other piece fits ahead of the pivot on this arm.
+    let ahead = if src.cargo(0).exit_dir == .Some(dir) { src.cargo(0).progress } else { 0u64 }
+    if dst.build is .Smelter {
+        return piece.item is .IronOre && w.intake_open(dst, ahead, piece.progress)
+    }
+    if !dst.is_transport() { return false }
+    if dst.lane_size() + (if ahead > 0 { 1u64 } else { 0u64 }) < 3 { return true }
+    if dst.cargo(0).progress == CARGO_TILE { return false }
+    let .Some(next) = w.neighbor(target, dst.direction()) else { return false }
+    let outlet = w.cells[next]
+    same_transport_level(dst, outlet) && accepts_direction(outlet, dst.direction()) && (outlet.is_transport() || outlet.build is .Core ||
+        (outlet.build is .Smelter && dst.cargo(0).item is .IronOre))
+}
+
+// Two loaded outlets can face each other after a reversal. Divide the
+// remaining space using the same pre-tick positions on both sides. A
+// front already at the edge leaves all remaining travel to its neighbor.
+priv fn World.front_step(w: World, idx: u64, cargo: Cargo, speed: u64) -> u64 {
+    let head = cargo.progress
+    if head + speed <= CARGO_TILE - CARGO_PITCH { return speed }
+    let c = w.cells[idx]
+    let dir = cargo.exit_dir ?? c.dir
+    let .Some(target) = w.neighbor(idx, dir) else { return speed }
+    let dst = w.cells[target]
+    let .Some(other) = opposing_front(dst, dir) else { return speed }
+    if !same_transport_level(c, dst) { return speed }
+    let gap = (CARGO_TILE - head) + (CARGO_TILE - other)
+    if gap <= CARGO_PITCH { return 0 }
+    let free = gap - CARGO_PITCH
+    // An odd last third goes to the piece farther from the common edge.
+    let theirs = if other < head { (free + 1) / 2 } else { free / 2 }
+    std.num.min(speed, free - std.num.min(theirs, CARGO_TILE - other))
+}
+
+priv fn World.advance_lane(w: World, idx: u64, speed: u64) -> Cell {
+    let c = w.cells[idx]
+    for i in 0..c.lane_size() {
+        let piece = c.cargo(i)
+        if piece.progress < CARGO_TILE {
+            piece.progress += if i == 0 || c.build is .Splitter { w.front_step(idx, piece, speed) } else { speed }
+        }
+        if c.held != 0 {
+            let last = if c.following == 0 { c.held } else { c.following }
+            let held = read_slot(c, last.to_u64())
+            let alternate = if held.exit_dir == .Some(c.dir) { c.dir.right() } else { c.dir }
+            // Until the other arm can take a piece, the approach remains
+            // part of the parked queue. An edit never pulls cargo back.
+            if held.exit_dir == piece.exit_dir ||
+                (piece.exit_dir.is_none() && !w.arm_open(idx, alternate, piece)) {
+                let room = std.num.max(c.cargo(i).progress, held.progress - CARGO_PITCH)
+                piece.progress = std.num.min(piece.progress, room)
+            }
+        }
+        if i > 0 { piece.progress = std.num.min(piece.progress, c.cargo(i - 1).progress - CARGO_PITCH) }
+        if c.build is .Splitter && piece.exit_dir.is_none() && piece.progress >= PIVOT {
+            let first = if c.split_toggle { c.dir.right() } else { c.dir }
+            let second = if c.split_toggle { c.dir } else { c.dir.right() }
+            if w.arm_open(idx, first, piece) {
+                piece.exit_dir = .Some(first)
+            } else if w.arm_open(idx, second, piece) {
+                piece.exit_dir = .Some(second)
+            } else {
+                piece.progress = PIVOT
+            }
+            if piece.exit_dir.is_some() { c.split_toggle = !c.split_toggle }
+        }
+        c.set_cargo(i, piece)
+    }
+    c
+}
+
+// A pitch is longer than a tick's travel, so at most one piece per
+// splitter can make a new decision. An earlier commitment never changes.
+priv fn new_pivot(before: Cell, lane: Cell) -> Option<u64> {
+    if before.split_toggle == lane.split_toggle { return .None }
+    for i in 0..lane.lane_size() {
+        if before.cargo(i).exit_dir.is_none() && lane.cargo(i).exit_dir.is_some() {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+// Resolve simultaneous requests for opposite directions on one edge.
+// Every round uses the same proposals on both sides. A contested first
+// choice may try the second arm, then waits at the pivot if still opposed.
+priv fn resolve_pivots(w: World, active: Vec<u64>, mut lanes: Vec<Cell>, mut targets: Vec<u64>) {
+    let pivots: Vec<u64> = []
+    for n in 0..lanes.len() {
+        if lanes[n].split_toggle != w.cells[active[n]].split_toggle { pivots.push(n) }
+    }
+    let none = w.cells.len()
+    let changed = true
+    while changed {
+        changed = false
+        for n in pivots {
+            let i = active[n]
+            let lane = lanes[n]
+            if new_pivot(w.cells[i], lane) is .Some(k) {
+                let dir = lane.cargo(k).exit_dir ?? lane.dir
+                targets[i] = w.neighbor(i, dir) ?? none
+            }
+        }
+        for n in pivots {
+            let i = active[n]
+            let target = targets[i]
+            if target == none || targets[target] != i { continue }
+            let lane = lanes[n]
+            let before = w.cells[i]
+            let .Some(k) = new_pivot(before, lane) else { continue }
+            let piece = lane.cargo(k)
+            let second = if before.split_toggle { before.dir } else { before.dir.right() }
+            if piece.exit_dir != .Some(second) && w.arm_open(i, second, piece) {
+                piece.exit_dir = .Some(second)
+            } else {
+                piece.exit_dir = .None
+                piece.progress = PIVOT
+                lane.split_toggle = before.split_toggle
+                if k + 1 < lane.lane_size() {
+                    let follower = lane.cargo(k + 1)
+                    follower.progress = std.num.min(follower.progress, PIVOT - CARGO_PITCH)
+                    lane.set_cargo(k + 1, follower)
+                }
+            }
+            lane.set_cargo(k, piece)
+            lanes[n] = lane
+            changed = true
+        }
+        for n in pivots { targets[active[n]] = none }
+    }
+}
+
+priv fn input_rank(start: Dir, dir: Dir) -> u64 {
+    if start == dir { return 0 }
+    if start.cw() == dir { return 1 }
+    if start.ccw() == dir { return 3 }
+    2
+}
+
+// An edge crossing is provisional until the front of the queue has room.
+// A simultaneous handoff lets even a completely packed loop circulate.
+@derive(Copy)
+priv struct Transfer {
+    priv target: u64,
+    priv cargo: Cargo,
+}
+
+priv fn advance_cargo(mut w: World) {
+    let speed = w.balance.cargo_speed()
+    let active: Vec<u64> = []
+    let arms: Vec<u64> = []
+    let count = w.cells.len()
+    for i in 0..count {
+        if w.cells[i].first != 0 { active.push(i) }
+        if w.cells[i].held != 0 { arms.push(i) }
+    }
+    if active.is_empty() && arms.is_empty() { return }
+
+    // Decide splitter exits against the same starting snapshot for every orientation.
+    let arm_steps: Vec<u64> = []
+    for i in arms {
+        let c = w.cells[i]
+        arm_steps.push(w.front_step(i, read_slot(c, c.held.to_u64()), speed))
+    }
+    let lanes: Vec<Cell> = []
+    for i in active { lanes.push(w.advance_lane(i, speed)) }
+    let winner = Vec.filled(count, count)
+    resolve_pivots(w, active, mut lanes, mut winner)
+    for n in 0..active.len() { w.cells[active[n]] = lanes[n] }
+
+    let crossing = Vec.filled(count, false)
+    for i in active {
+        let c = w.cells[i]
+        if c.cargo(0).progress < CARGO_TILE { continue }
+        let dir = c.direction()
+        let .Some(target) = w.neighbor(i, dir) else { continue }
+        let dst = w.cells[target]
+        if !same_transport_level(c, dst) || !accepts_direction(dst, dir) { continue }
+        if !dst.is_transport() {
+            crossing[i] = try_accept(mut w, c, i % w.width, i / w.width, dir, c.cargo(0).item)
+            continue
+        }
+        // Rotate first choice after each accepted belt input at a merge.
+        let old = winner[target]
+        if old != count {
+            if input_rank(dst.next_input, w.cells[old].direction()) < input_rank(dst.next_input, dir) { continue }
+            crossing[old] = false
+        }
+        winner[target] = i
+        crossing[i] = true
+    }
+
+    // A reopening arm competes in the same round as the moving lanes.
+    // Its splitter may also be sending cargo through the other output.
+    let arm_ready = Vec.filled(arms.len(), true)
+    for k in 0..arms.len() {
+        let i = arms[k]
+        let c = w.cells[i]
+        let piece = read_slot(c, c.held.to_u64())
+        if piece.progress + speed < CARGO_TILE { continue }
+        let dir = piece.exit_dir ?? c.dir
+        let .Some(target) = w.neighbor(i, dir) else { continue }
+        let dst = w.cells[target]
+        if !dst.is_transport() || !same_transport_level(c, dst) || !accepts_direction(dst, dir) { continue }
+        let old = winner[target]
+        // The index range above the no-winner sentinel identifies parked arms.
+        if old != count {
+            let other = if old < count {
+                w.cells[old].direction()
+            } else {
+                let rival = w.cells[arms[old - count - 1]]
+                read_slot(rival, rival.held.to_u64()).exit_dir ?? rival.dir
+            }
+            if input_rank(dst.next_input, other) < input_rank(dst.next_input, dir) {
+                arm_ready[k] = false
+                continue
+            }
+            if old < count { crossing[old] = false }
+            else { arm_ready[old - count - 1] = false }
+        }
+        winner[target] = count + 1 + k
+    }
+
+    // Reduce provisional movement only where a gap closes. A changed tail
+    // wakes its direct feeders, never a repeated scan of the whole map.
+    let queue = active.clone()
+    let n = 0u64
+    while n < queue.len() {
+        let i = queue[n]
+        n += 1
+        let c = w.cells[i]
+        let was_crossing = crossing[i]
+        let limit = if was_crossing { CARGO_TILE + speed } else { CARGO_TILE }
+        let dir = c.direction()
+        if c.cargo(0).progress > CARGO_TILE - CARGO_PITCH {
+            if w.neighbor(i, dir) is .Some(target) {
+                let dst = w.cells[target]
+                let size = dst.lane_size()
+                if size > 0 && same_transport_level(c, dst) && accepts_direction(dst, dir) {
+                    let tail = dst.cargo(size - 1)
+                    if tail.entry_dir == .Some(dir) || tail.entry_dir.is_none() || was_crossing {
+                        let space = CARGO_TILE - CARGO_PITCH + tail.progress
+                        // A separate merge input can already be waiting at its own edge.
+                        if was_crossing && (tail.progress < CARGO_PITCH || (size == 3 && !crossing[target])) {
+                            crossing[i] = false
+                            limit = CARGO_TILE
+                        }
+                        if tail.entry_dir == .Some(dir) || tail.entry_dir.is_none() || crossing[i] {
+                            limit = std.num.min(limit, space)
+                        }
+                    }
+                }
+            }
+        }
+        let size = c.lane_size()
+        let tail = c.cargo(size - 1).progress
+        for j in 0..size {
+            let piece = c.cargo(j)
+            if piece.progress <= limit { break }
+            piece.progress = limit
+            c.set_cargo(j, piece)
+            if j + 1 < size { limit -= CARGO_PITCH }
+        }
+        w.cells[i] = c
+        if tail != c.cargo(size - 1).progress || crossing[i] != was_crossing {
+            let d = Dir.North
+            for _ in 0..4u64 {
+                if w.neighbor(i, d) is .Some(other) {
+                    let feeder = w.cells[other]
+                    if feeder.first != 0 && feeder.cargo(0).progress > CARGO_TILE - CARGO_PITCH && feeder.direction() == d.cw().cw() {
+                        queue.push(other)
+                    }
+                }
+                d = d.cw()
+            }
+        }
+    }
+
+    let transfers: Vec<Transfer> = []
+    for i in active {
+        if !crossing[i] { continue }
+        let c = w.cells[i]
+        let dir = c.direction()
+        if w.neighbor(i, dir) is .Some(target) {
+            if w.cells[target].is_transport() {
+                let incoming = Cargo {
+                    item: c.cargo(0).item, progress: c.cargo(0).progress - CARGO_TILE,
+                    entry_dir: .Some(dir), moved_tick: w.tick,
+                }
+                transfers.push(Transfer { target: target, cargo: incoming })
+            }
+        }
+        c.remove_first()
+        w.cells[i] = c
+    }
+    for transfer in transfers {
+        let c = w.cells[transfer.target]
+        c.seed_cargo(transfer.cargo)
+        c.next_input = (transfer.cargo.entry_dir ?? c.dir).cw()
+        w.cells[transfer.target] = c
+    }
+
+    for k in 0..arms.len() { w.advance_arm(arms[k], arm_steps[k], arm_ready[k]) }
+    for n in 0..active.len() {
+        let i = active[n]
+        if crossing[i] { continue }
+        let c = w.cells[i]
+        if !(c.build is .Splitter) || c.first == 0 { continue }
+        let piece = c.cargo(0)
+        if c.held == 0 && piece.progress >= CARGO_TILE - CARGO_PITCH &&
+            (piece.progress == CARGO_TILE || piece.progress < lanes[n].cargo(0).progress ||
+             w.front_step(i, piece, speed) == 0) {
+            c.held = path_record(c, piece).to_u16()
+        } else if c.held != 0 && c.following == 0 && piece.progress >= PIVOT &&
+            piece.exit_dir == read_slot(c, c.held.to_u64()).exit_dir {
+            c.following = path_record(c, piece).to_u16()
+        } else { continue }
+        c.remove_first()
+        w.cells[i] = c
+    }
+}
+
+// Committed pieces on a stopped arm stay there. Reopening releases them
+// in order, while the other arm can still carry a full three-piece lane.
+priv fn World.advance_arm(mut w: World, i: u64, speed: u64, ready: bool) {
+    let c = w.cells[i]
+    let head = read_slot(c, c.held.to_u64())
+    let dir = head.exit_dir ?? c.dir
+    let limit = CARGO_TILE
+    if w.neighbor(i, dir) is .Some(target) {
+        let dst = w.cells[target]
+        if dst.lane_size() > 0 && same_transport_level(c, dst) && accepts_direction(dst, dir) {
+            let tail = dst.cargo(dst.lane_size() - 1)
+            if tail.entry_dir == .Some(dir) {
+                limit = std.num.min(limit, CARGO_TILE - CARGO_PITCH + tail.progress)
+            }
+        }
+    }
+    head.progress = std.num.min(limit, head.progress + speed)
+    if ready && head.progress == CARGO_TILE && try_accept(mut w, c, i % w.width, i / w.width, dir, head.item) {
+        c.held = c.following
+        c.following = 0
+        // Resume the shared lane as soon as the parked tail fits ahead
+        // of the next piece. It no longer needs a separate blocked arm.
+        if c.held != 0 && c.third == 0 {
+            let tail = read_slot(c, c.held.to_u64())
+            if c.first == 0 || tail.progress >= c.cargo(0).progress + CARGO_PITCH {
+                c.third = c.second
+                c.second = c.first
+                c.first = c.held.to_u64()
+                c.held = 0
+            }
+        }
+    } else {
+        c.held = path_record(c, head).to_u16()
+        if c.following != 0 {
+            let second = read_slot(c, c.following.to_u64())
+            second.progress = std.num.min(head.progress - CARGO_PITCH, second.progress + w.balance.cargo_speed())
+            c.following = path_record(c, second).to_u16()
+        }
+    }
+    w.cells[i] = c
+}

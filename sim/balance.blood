@@ -24,6 +24,9 @@ pub struct Balance {
     priv smelter_buffer: u64 = 2u64,
 }
 
+/// Thirds of a tile unit per tick. One cargo pitch passes at each rated interval.
+pub fn Balance.cargo_speed(b: Balance) -> u64 { b.belt_speed }
+
 pub fn Balance.default() -> Balance { Balance {} }
 pub fn Balance.miner_period(b: Balance) -> u64 { b.miner_ticks }
 pub fn Balance.smelter_period(b: Balance) -> u64 { b.smelter_ticks }
@@ -31,7 +34,7 @@ pub fn Balance.smelter_period(b: Balance) -> u64 { b.smelter_ticks }
 /// Rates are items per minute, power is in whole MW and the buffer counts ore.
 pub fn Balance.value(b: Balance, key: BalanceKey) -> u64 {
     match key {
-        .BeltRate => TICKS_PER_MIN * b.belt_speed / TILE_UNITS,
+        .BeltRate => TICKS_PER_MIN * b.belt_speed / CARGO_PITCH,
         .MinerRate => TICKS_PER_MIN / b.miner_ticks,
         .SmelterRate => TICKS_PER_MIN / b.smelter_ticks,
         .CorePower => b.core_mw,
@@ -56,7 +59,7 @@ pub fn Balance.stepped(b: Balance, key: BalanceKey, up: bool) -> Balance {
     let next = b
     match key {
         .BeltRate => {
-            // 2, 4, 8, 12 and 16 units/tick all divide a 240-unit tile.
+            // 2, 4, 8, 12 and 16 thirds/tick all divide a 240-third pitch.
             next.belt_speed = if up {
                 if b.belt_speed == 2u64 { 4u64 } else { std.num.min(16u64, b.belt_speed + 4u64) }
             } else {

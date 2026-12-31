@@ -188,4 +188,4 @@ Design requirement across the game. The simulation owns [configured rates](#d-02
 - A weapon continuously able to fire at this illustrative rate fires every 360 ticks (6 seconds of game time). After warm-up, count exactly 10 shots in 3,600 ticks, including the start and excluding the end.
 - If ammunition, a target or required power is missing, show the actual state and count only shots fired. A muzzle flash requires a shot event. This example sets no weapon balance value.
 
-The [one-item-per-tile limit and speed changes at machine ports](STATUS.md#two-smelter-flow) remain implementation gaps. Apply [the same checks](simulation-research.md#42-logistics-checks) to steady flow and interruptions.
+Apply [the same checks](simulation-research.md#42-logistics-checks) to steady flow and interruptions on the [two-smelter line](STATUS.md#two-smelter-flow).

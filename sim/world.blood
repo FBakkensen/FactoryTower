@@ -217,14 +217,14 @@ pub fn World.is_core_pad(world: World, x: u64, y: u64) -> bool {
     world.core_pad_at(x, y).is_some()
 }
 
-priv fn World.building_index(world: World, x: u64, y: u64) -> u64 {
+priv fn building_index(world: World, x: u64, y: u64) -> u64 {
     if world.core_pad_at(x, y) is .Some(site) { return cell_idx(world.width, site.x, site.y) }
     cell_idx(world.width, x, y)
 }
 
 /// Resolve the whole pad to one receiver. Raw cells still hold just one powered Core.
 pub fn World.building_cell(world: World, x: u64, y: u64) -> Cell {
-    world.cells[world.building_index(x, y)]
+    world.cells[building_index(world, x, y)]
 }
 
 pub fn World.can_place(world: World, x: u64, y: u64, kind: BuildKind) -> bool {
@@ -245,16 +245,6 @@ pub fn World.can_place(world: World, x: u64, y: u64, kind: BuildKind) -> bool {
     }
 }
 
-priv fn clear_cargo(mut c: Cell) {
-    c.item = .None
-    c.progress = 0u64
-    c.entry_dir = .None
-    c.source_entry_dir = .None
-    c.from_bridge = false
-    c.from_splitter = false
-    c.ends_at_intake = false
-}
-
 pub fn World.place(mut world: World, x: u64, y: u64, kind: BuildKind, dir: Dir) -> bool {
     if !world.can_place(x, y, kind) { return false }
     let idx = cell_idx(world.width, x, y)
@@ -262,9 +252,9 @@ pub fn World.place(mut world: World, x: u64, y: u64, kind: BuildKind, dir: Dir) 
     c.build = kind
     c.dir = dir
     c.is_bridge = (kind is .RollerTrough) && (c.terrain is .River)
-    clear_cargo(mut c)
+    c.clear_cargo()
+    c.next_input = .North
     c.worked = false
-    c.moved_tick = 0u64
     c.in_item = .None
     c.in_count = 0u64
     c.work_ticks = 0u64
@@ -283,7 +273,8 @@ pub fn World.remove(mut world: World, x: u64, y: u64) -> bool {
     if c.build is .Empty { return false }
     c.build = .Empty
     c.is_bridge = false
-    clear_cargo(mut c)
+    c.clear_cargo()
+    c.next_input = .North
     c.worked = false
     c.in_item = .None
     c.in_count = 0u64
@@ -329,37 +320,19 @@ pub fn same_transport_level(a: Cell, b: Cell) -> bool {
     (a.terrain is .Plateau) == (b.terrain is .Plateau)
 }
 
-/// Only fixed belt outlets have a known intake. A full buffer still has a chute.
-priv fn World.faces_intake(world: World, belt: Cell, x: i64, y: i64) -> bool {
-    if !(belt.build is .RollerTrough) { return false }
-    let nx = x + belt.dir.dx()
-    let ny = y + belt.dir.dy()
-    if !in_bounds(world.width, world.height, nx, ny) { return false }
-    let dst = world.building_cell(nx.to_u64(), ny.to_u64())
-    same_transport_level(belt, dst) && (dst.build is .Core || (dst.build is .Smelter && belt.item is .IronOre))
-}
-
 /// Use the actual transfer direction for both routing and the receiving item's path.
-priv fn World.try_accept(mut world: World, src: Cell, x: u64, y: u64, dir: Dir, item: ItemKind) -> bool {
+priv fn try_accept(mut world: World, src: Cell, x: u64, y: u64, dir: Dir, item: ItemKind) -> bool {
     let nx = x.to_i64() + dir.dx()
     let ny = y.to_i64() + dir.dy()
     if !in_bounds(world.width, world.height, nx, ny) { return false }
-    let idx = world.building_index(nx.to_u64(), ny.to_u64())
+    let idx = building_index(world, nx.to_u64(), ny.to_u64())
     let dst = world.cells[idx]
-    if !same_transport_level(src, dst) { return false }
+    if !same_transport_level(src, dst) || !accepts_direction(dst, dir) { return false }
     match dst.build {
         .RollerTrough | .Splitter => {
-            if dst.item is .None {
-                dst.item = item
-                dst.progress = 0u64
-                dst.moved_tick = world.tick
-                dst.entry_dir = .Some(dir)
-                // Replacing an intake with a belt starts the transfer at the
-                // shared edge. The previous item has already crossed its belt.
-                dst.source_entry_dir = if src.build is .RollerTrough && !src.ends_at_intake { .Some(src.entry_dir ?? dir) } else { .None }
-                dst.from_bridge = src.is_bridge
-                dst.from_splitter = src.build is .Splitter
-                dst.ends_at_intake = world.faces_intake(dst, nx, ny)
+            if can_insert(dst) {
+                dst.seed_cargo(Cargo { item: item, entry_dir: .Some(dir), moved_tick: world.tick })
+                dst.next_input = dir.cw()
                 world.cells[idx] = dst
                 true
             } else {
@@ -387,64 +360,10 @@ priv fn World.try_accept(mut world: World, src: Cell, x: u64, y: u64, dir: Dir, 
 /// Advance the deterministic simulation by exactly 1 fixed tick (1/60 s).
 pub fn World.step_tick(mut world: World) {
     world.tick += 1u64
-    let cur_tick = world.tick
     let w = world.width
     let h = world.height
 
-    // 1. Advance items along Roller-Troughs & Splitters (iterative downstream pass so
-    //    adjacent belt chains advance smoothly in a single tick without 1-tick gaps).
-    let total = w * h
-    let progressed: Vec<bool> = Vec.filled(total, false)
-
-    let belt_speed = world.balance.belt_speed
-    for i in 0..total {
-        if world.cells[i].build is .Empty { continue }
-        let c = world.cells[i]
-        if (c.build is .RollerTrough || c.build is .Splitter) && !(c.item is .None) {
-            c.progress += belt_speed
-            if c.progress > TILE_UNITS {
-                c.progress = TILE_UNITS
-            }
-            world.cells[i] = c
-        }
-    }
-
-    // Propagate ready handoffs (progress >= TILE_UNITS) until fixed point (bounded by belt chain).
-    let changed = true
-    while changed {
-        changed = false
-        for y in 0..h {
-            for x in 0..w {
-                let idx = cell_idx(w, x, y)
-                if progressed[idx] || world.cells[idx].build is .Empty { continue }
-                let c = world.cells[idx]
-                if !(c.build is .RollerTrough || c.build is .Splitter) { continue }
-                if c.item is .None || c.progress < TILE_UNITS || c.moved_tick == cur_tick { continue }
-
-                let handed = false
-                if c.build is .RollerTrough {
-                    handed = world.try_accept(c, x, y, c.dir, c.item)
-                } else {
-                    // Splitter: alternates Straight (c.dir) and Right (c.dir.right())
-                    let d_first = if c.split_toggle { c.dir.right() } else { c.dir }
-                    let d_second = if c.split_toggle { c.dir } else { c.dir.right() }
-                    handed = world.try_accept(c, x, y, d_first, c.item)
-                    if !handed {
-                        handed = world.try_accept(c, x, y, d_second, c.item)
-                    }
-                }
-
-                if handed {
-                    let sc = world.cells[idx]
-                    if sc.build is .Splitter { sc.split_toggle = !c.split_toggle }
-                    clear_cargo(mut sc)
-                    world.cells[idx] = sc
-                    progressed[idx] = true
-                    changed = true
-                }
-            }
-        }
-    }
+    advance_cargo(mut world)
 
     // 2. Step Production Machines (Miners & Blast Smelters)
     let saturation = world.power_saturation()
@@ -459,7 +378,7 @@ pub fn World.step_tick(mut world: World) {
             if c.build is .Miner {
                 // Try to output previously finished item first
                 if !(c.out_item is .None) {
-                    if world.try_accept(c, x, y, c.dir, c.out_item) {
+                    if try_accept(mut world, c, x, y, c.dir, c.out_item) {
                         c.out_item = .None
                     }
                 }
@@ -471,7 +390,7 @@ pub fn World.step_tick(mut world: World) {
                             _ => ItemKind.IronOre,
                         }
                         world.total_ore_mined += 1u64
-                        if !world.try_accept(c, x, y, c.dir, produced) {
+                        if !try_accept(mut world, c, x, y, c.dir, produced) {
                             c.out_item = produced
                         }
                     }
@@ -479,7 +398,7 @@ pub fn World.step_tick(mut world: World) {
                 world.cells[idx] = c
             } else if c.build is .Smelter {
                 if !(c.out_item is .None) {
-                    if world.try_accept(c, x, y, c.dir, c.out_item) {
+                    if try_accept(mut world, c, x, y, c.dir, c.out_item) {
                         c.out_item = .None
                     }
                 }
@@ -488,7 +407,7 @@ pub fn World.step_tick(mut world: World) {
                         c.in_count -= 1u64
                         if c.in_count == 0u64 { c.in_item = .None }
                         world.total_plates_smelted += 1u64
-                        if !world.try_accept(c, x, y, c.dir, .IronPlate) {
+                        if !try_accept(mut world, c, x, y, c.dir, .IronPlate) {
                             c.out_item = .IronPlate
                         }
                     }
@@ -503,7 +422,7 @@ pub fn World.count_items_in_world(world: World) -> u64 {
     let n: u64 = 0u64
     for i in 0..world.cells.len() {
         let c = world.cells[i]
-        if !(c.item is .None) { n += 1u64 }
+        n += c.cargo_count()
         n += c.in_count
         if !(c.out_item is .None) { n += 1u64 }
     }
@@ -529,7 +448,17 @@ pub fn World.state_hash(world: World) -> u64 {
     h = (h ^ world.total_items_delivered) * 1099511628211u64
     for i in 0..world.cells.len() {
         let c = world.cells[i]
-        let v = c.progress + c.in_count * 1000u64 + c.work_ticks + c.work_remainder * 1000000u64
+        if c.build is .RollerTrough || c.build is .Splitter {
+            let priority = input_rank(Dir.North, c.next_input)
+            let direction = input_rank(Dir.North, c.dir)
+            let fork = if c.build is .Splitter { if c.split_toggle { 32u64 } else { 16u64 } } else { 0u64 }
+            h = (h ^ (i * 64u64 + fork + direction * 4u64 + priority)) * 1099511628211u64
+            h = (h ^ c.first) * 1099511628211u64
+            h = (h ^ c.second) * 1099511628211u64
+            h = (h ^ c.third) * 1099511628211u64
+            h = (h ^ (c.held.to_u64() + c.following.to_u64() * 65536)) * 1099511628211u64
+        }
+        let v = c.in_count * 1000u64 + c.work_ticks + c.work_remainder * 1000000u64
         if v != 0u64 {
             h = (h ^ (i * 31u64 + v)) * 1099511628211u64
         }

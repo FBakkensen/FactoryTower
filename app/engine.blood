@@ -454,11 +454,22 @@ priv fn trace_belt_loop(w: sim.World, x: u64, y: u64, drag_from: Option<TilePos>
     .None
 }
 
-/// Turning a belt in place preserves cargo, movement progress and bridge state.
+/// On reversal, the opposite end becomes the front. Measure distance from
+/// the new inlet so pieces stay in place and keep their spacing.
 priv fn place_belt(mut w: sim.World, x: u64, y: u64, dir: sim.Dir) -> bool {
     let c = w.cell(x, y)
     if !(c.build is .RollerTrough) { return w.place(x, y, .RollerTrough, dir) }
     if c.dir == dir { return false }
+    if dir == c.dir.cw().cw() {
+        let before = c
+        c.clear_cargo()
+        for i in 0..before.cargo_count() {
+            let cargo = before.cargo(before.cargo_count() - 1u64 - i)
+            cargo.progress = sim.CARGO_TILE - cargo.progress
+            cargo.entry_dir = .Some(dir)
+            c.seed_cargo(cargo)
+        }
+    }
     c.dir = dir
     w.cells[sim.cell_idx(w.width, x, y)] = c
     true
@@ -1028,43 +1039,30 @@ pub fn is_belt_corner(w: sim.World, x: u64, y: u64, out_dir: sim.Dir) -> bool {
     has_feeder(w, xi, yi, out_dir.ccw()) || has_feeder(w, xi, yi, out_dir.cw())
 }
 
-/// Quadratic Bezier from the incoming edge through the tile center to the
-/// outgoing edge. Equal directions give a straight path at constant speed.
-priv fn cargo_offset(incoming: sim.Dir, outgoing: sim.Dir, t: f32) -> Vec2 {
-    let u = 1.0 - t
-    let back = 0.5 * u * u
-    let ahead = 0.5 * t * t
-    Vec2 {
-        x: ahead * outgoing.dx().to_f32() - back * incoming.dx().to_f32(),
-        y: ahead * outgoing.dy().to_f32() - back * incoming.dy().to_f32(),
-    }
-}
-
-priv fn cargo_on_source(c: sim.Cell) -> bool {
-    (c.from_splitter || c.source_entry_dir.is_some()) && c.progress < sim.TILE_UNITS / 2u64
-}
-
-pub fn belt_item_world_pos(w: sim.World, x: u64, y: u64) -> Vec2 {
+/// Each item travels two half tiles. Turn at the center, where the
+/// splitter commits its actual exit. Every straight and bend costs one tile.
+pub fn belt_item_world_pos(w: sim.World, x: u64, y: u64, cargo: sim.Cargo) -> Vec2 {
     let c = w.cell(x, y)
-    let t = clamp_f32(c.progress.to_f32() / sim.TILE_UNITS.to_f32(), 0.0, 1.0)
-    let incoming = c.entry_dir ?? (belt_incoming_dir(w, x, y, c.dir) ?? c.dir)
-    // Each transport handoff runs from the middle of one path to the
-    // middle of the next. A splitter pivots at its center only once the
-    // receiver is known. Never infer a previous bend from today's feeders.
-    let offset = if cargo_on_source(c) {
-        let prev = cargo_offset(c.source_entry_dir ?? incoming, incoming, t + 0.5)
-        Vec2 { x: prev.x - incoming.dx().to_f32(), y: prev.y - incoming.dy().to_f32() }
-    } else {
-        // A machine port is at the shared edge. Only the final belt runs
-        // all the way to its far edge before the item is consumed.
-        let local = if c.from_splitter || c.source_entry_dir.is_some() { 2.0 * t - 1.0 } else { t }
-        let phase = if c.ends_at_intake { local } else { local * 0.5 }
-        cargo_offset(incoming, if c.build is .Splitter { incoming } else { c.dir }, phase)
+    let along = cargo.progress.to_f32() / sim.CARGO_TILE.to_f32() - 0.5
+    // A previous side entry can become the outlet after an edit. Do not
+    // draw both halves of the lane on the same side of the pivot.
+    let entry = cargo.entry_dir ?? c.dir
+    let exit = cargo.exit_dir ?? c.dir
+    let folded = c.build is .RollerTrough && entry == exit.cw().cw()
+    let d = if along < 0.0 && !folded { entry } else { exit }
+    let dx = d.dx().to_f32()
+    let dy = d.dy().to_f32()
+    let ip = surface_to_world(w, x.to_f32() + 0.5 + along * dx, y.to_f32() + 0.5 + along * dy)
+    let lift: f32 = 10.0
+    if c.is_bridge {
+        // The riverbank stays put even when the previous span is removed.
+        let side: i64 = if along < 0.0 { -1 } else { 1 }
+        let nx = x.to_i64() + side * d.dx()
+        let ny = y.to_i64() + side * d.dy()
+        let span = sim.in_bounds(w.width, w.height, nx, ny) && w.cell(nx.to_u64(), ny.to_u64()).terrain is .River
+        let ramp = if span { 1.0 } else { 1.0 - 2.0 * std.f32.abs(along) }
+        lift += 3.0 * ramp * ramp * (3.0 - 2.0 * ramp)
     }
-    let ip = surface_to_world(w, x.to_f32() + 0.5 + offset.x, y.to_f32() + 0.5 + offset.y)
-    let start_lift: f32 = if c.from_bridge { 13.0 } else { 10.0 }
-    let end_lift: f32 = if c.is_bridge { 13.0 } else { 10.0 }
-    let lift = start_lift + (end_lift - start_lift) * t * t * (3.0 - 2.0 * t)
     Vec2 { x: ip.x, y: ip.y - lift }
 }
 
@@ -1484,22 +1482,40 @@ priv fn draw_transport(w: sim.World, x: u64, y: u64, c: sim.Cell) needs { GpuHos
     }
 }
 
-priv fn draw_cargo(w: sim.World, x: u64, y: u64, c: sim.Cell) needs { GpuHost } {
-    if !(c.build is .RollerTrough || c.build is .Splitter) { return }
-    if c.item is .None { return }
+@derive(Copy)
+priv struct CargoSprite {
+    item: sim.ItemKind,
+    pos: Vec2,
+    t: f32,
+}
 
-    let t = clamp_f32(c.progress.to_f32() / sim.TILE_UNITS.to_f32(), 0.0, 1.0)
-    let pos = belt_item_world_pos(w, x, y)
+// On a bend, lane order and depth order can disagree. Draw the nearer
+// item's rim over the farther one without changing either center.
+priv fn cargo_sprites(w: sim.World, x: u64, y: u64, c: sim.Cell, mut sprites: Vec<CargoSprite>) {
+    sprites.clear()
+    for i in 0..c.cargo_count() {
+        let cargo = c.cargo(i)
+        sprites.push(CargoSprite {
+            item: cargo.item,
+            pos: belt_item_world_pos(w, x, y, cargo),
+            t: cargo.progress.to_f32() / sim.CARGO_TILE.to_f32(),
+        })
+    }
+    sprites.sort_by { a, b =>
+        if a.pos.y < b.pos.y { .Less } else if a.pos.y > b.pos.y { .Greater } else { .Equal }
+    }
+}
 
-    match c.item {
+priv fn draw_item(w: sim.World, x: u64, y: u64, dir: sim.Dir, item: sim.ItemKind, pos: Vec2, t: f32) needs { GpuHost } {
+    match item {
         .IronOre => {
-            draw_world_sprite(TEX_ITEM_ORE, BLEND_ALPHA, pos.x, pos.y, 34.0, 34.0, 0, 1.0, 1.0, 1.0, 1.0)
+            draw_world_sprite(TEX_ITEM_ORE, BLEND_ALPHA, pos.x, pos.y, 34.0, 31.0, 0, 1.0, 1.0, 1.0, 1.0)
         }
         .Coal => {
-            draw_world_sprite(TEX_ITEM_COAL, BLEND_ALPHA, pos.x, pos.y, 32.0, 32.0, 0, 1.0, 1.0, 1.0, 1.0)
+            draw_world_sprite(TEX_ITEM_COAL, BLEND_ALPHA, pos.x, pos.y, 29.0, 24.0, 0, 1.0, 1.0, 1.0, 1.0)
         }
         .IronPlate => {
-            let heat = plate_heat(w, x, y, c.dir, t)
+            let heat = plate_heat(w, x, y, dir, t)
             if heat > 0.05 {
                 // Subtle additive warm molten glow around freshly discharged hot plates!
                 draw_world_sprite(TEX_GLOW, BLEND_ADDITIVE, pos.x, pos.y + 2.0, 64.0, 44.0, 0, 1.0, 0.44, 0.08, heat * 0.74)
@@ -1508,7 +1524,7 @@ priv fn draw_cargo(w: sim.World, x: u64, y: u64, c: sim.Cell) needs { GpuHost } 
             let pr = 1.0
             let pg = 1.0 - heat * 0.46
             let pb = 1.0 - heat * 0.78
-            draw_world_sprite(TEX_ITEM_PLATE, BLEND_ALPHA, pos.x, pos.y, 36.0, 36.0, 0, pr, pg, pb, 1.0)
+            draw_world_sprite(TEX_ITEM_PLATE, BLEND_ALPHA, pos.x, pos.y, 36.0, 29.0, 0, pr, pg, pb, 1.0)
         }
         .None => {}
     }
@@ -1980,6 +1996,7 @@ pub fn submit_world_25d(
     //    Pass C draws Monumental Hero Buildings & Bastion Walls at `depth` + local additive glows.
     let min_depth = bounds.x0 + bounds.y0
     let max_depth = bounds.x1 + bounds.y1
+    let sprites: Vec<CargoSprite> = []
     let previous: Vec<u64> = []
     let current: Vec<u64> = []
     for depth in min_depth..max_depth {
@@ -1997,7 +2014,12 @@ pub fn submit_world_25d(
         }
         for x in previous {
             let y = depth - 1u64 - x
-            draw_cargo(w, x, y, w.cell(x, y))
+            let c = w.cell(x, y)
+            if c.cargo_count() == 0u64 { continue }
+            cargo_sprites(w, x, y, c, mut sprites)
+            for sprite in sprites {
+                draw_item(w, x, y, c.dir, sprite.item, sprite.pos, sprite.t)
+            }
         }
         for x in current {
             let y = depth - x
@@ -2600,9 +2622,6 @@ priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
             let px = vw - pw - 20.0
             let py = if px < ix + iw + 10.0 { gy + gh + 10.0 } else { gy }
 
-            let leaving = if hc.build is .RollerTrough || hc.build is .Splitter {
-                leaving_cargo(w, hs.hover_gx, hs.hover_gy)
-            } else { sim.ItemKind.None }
             let smelter_blocked = (hc.build is .Smelter) && !hc.worked && !(hc.out_item is .None)
             let miner_blocked = (hc.build is .Miner) && !(hc.out_item is .None)
             let is_blocked = smelter_blocked || miner_blocked
@@ -2614,7 +2633,7 @@ priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
                 .Miner => if miner_blocked { 3 } else if power_ok { 1 } else { 2 },
                 .Core => if power_ok { 1 } else { 2 },
                 .Wall => 1,
-                .RollerTrough | .Splitter => if hc.item is .None && leaving is .None { 0 } else { 1 },
+                .RollerTrough | .Splitter => if hc.cargo_count() == 0u64 { 0 } else { 1 },
                 .Empty => 0,
             }
 
@@ -2730,7 +2749,7 @@ priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
             } else {
                 let status = match hc.build {
                     .Core => if power_ok { "Grid Online · Mined ${w.total_ore_mined} Ore" } else { "Grid Overload · Mined ${w.total_ore_mined} Ore" },
-                    .RollerTrough | .Splitter => cargo_status(hc, leaving),
+                    .RollerTrough | .Splitter => cargo_status(hc),
                     .Wall => "Armor: Intact",
                     _ => "",
                 }
@@ -2740,35 +2759,25 @@ priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
     }
 }
 
-// A handoff already belongs to the receiver while it finishes crossing
-// the source. Follow recorded entries, even if the player rotated the belt.
-priv fn leaving_cargo(w: sim.World, x: u64, y: u64) -> sim.ItemKind {
-    for d in [sim.Dir.North, sim.Dir.East, sim.Dir.South, sim.Dir.West] {
-        let nx = x.to_i64() + d.dx()
-        let ny = y.to_i64() + d.dy()
-        if !sim.in_bounds(w.width, w.height, nx, ny) { continue }
-        let dst = w.cell(nx.to_u64(), ny.to_u64())
-        if dst.entry_dir == .Some(d) && cargo_on_source(dst) && !(dst.item is .None) {
-            return dst.item
+priv fn cargo_status(c: sim.Cell) -> str {
+    if c.cargo_count() == 0u64 { return "Cargo: Clear" }
+    let status = "Cargo: "
+    for item in [sim.ItemKind.IronOre, .IronPlate, .Coal] {
+        let count = 0u64
+        for i in 0..c.cargo_count() {
+            if c.cargo(i).item == item { count += 1u64 }
         }
+        if count == 0u64 { continue }
+        let name = match item {
+            .IronOre => "Iron Ore",
+            .IronPlate => "Iron Plate",
+            .Coal => "Coal",
+            .None => "",
+        }
+        if status != "Cargo: " { status.push(" · ") }
+        status.push("${count}× $name")
     }
-    .None
-}
-
-priv fn cargo_name(item: sim.ItemKind) -> str {
-    match item {
-        .IronOre => "Iron Ore",
-        .IronPlate => "Iron Plate",
-        .Coal => "Coal",
-        .None => "Clear",
-    }
-}
-
-priv fn cargo_status(c: sim.Cell, leaving: sim.ItemKind) -> str {
-    let label = if cargo_on_source(c) { "Incoming" } else { "Cargo" }
-    if leaving is .None { return "$label: ${cargo_name(c.item)}" }
-    if c.item is .None { return "Leaving: ${cargo_name(leaving)}" }
-    "Leaving: ${cargo_name(leaving)} · $label: ${cargo_name(c.item)}"
+    status
 }
 
 pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {

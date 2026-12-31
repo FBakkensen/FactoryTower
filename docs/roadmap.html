@@ -298,30 +298,22 @@
       <p class="label">Next · Logistics</p>
       <a href="#terrain">Terrain and first delivery ↓</a>
     </div>
-    <h2 id="logistics">Follow the iron through two smelters</h2>
-    <p>Approved in play · Ore arriving by belt keeps its speed through an open splitter, straight ahead or around the turn. Plates enter the merge from the belt that delivered them. Busy furnaces stay lit between batches.</p>
+    <h2 id="logistics">Measure plate flow after the merge</h2>
+    <p>With <a href="#dense-belts">belt spacing approved</a>, a full queue and a busy line can hold the same amount of cargo. Show how many plates actually get through.</p>
     <ol class="steps" role="list">
       <li class="current">
         <div>
-          <h3>Make half full exactly half as dense</h3>
-          <p>Approved design · Awaiting implementation. At full rate, pieces nearly touch without overlapping. With an even half-rate feed at the same belt speed, each unit of path holds exactly half as many items on average. Double the distance between centres along the path. Draw each simulated item once.</p>
-          <p>Check equal lengths after warm-up. Then <a href="simulation-research.md#42-logistics-checks">compare two feeds at 30/min</a>. Even arrivals should stay evenly spaced. Pairs should stay paired with longer gaps between them. Keep configured rates and production ratios even if travel takes longer.</p>
+          <h3>Show throughput beside belt capacity</h3>
+          <p>On hover, count plates crossing the selected belt’s exit in the last minute of game time (3,600 ticks). Show each smelter’s share of time spent working over the same interval.</p>
         </div>
-        <p class="check"><strong>Watch the two smelters on seed 0 at play zoom</strong>With steady flow after warm-up, follow 60 ore per minute into the split, 30 down each clear branch and 60 plates per minute out of the merge. Each evenly fed branch should show twice the centre spacing. Vary when ore enters and leaves. Follow each gap around the lower bend. Block and reopen the output to see a packed queue stop and restart.</p>
+        <p class="check"><strong>Slow the miner in F3 → Balance</strong>On a steady two-smelter line to the Core, hover over the first belt after the merge. Lower the miner from 60 to 30 ore/min. After the buffers drain and a full minute at the new rate, expect 30 plates/min, 60/min capacity and 50% utilization at each smelter.</p>
       </li>
       <li>
         <div>
-          <h3>Give competing belts fair turns</h3>
-          <p>Once spacing determines when the next item fits, share each opening fairly among ready inputs. Skip blocked branches at the splitter.</p>
+          <h3>Check stops and restarts</h3>
+          <p>Count each crossing once, including the first tick of the interval and excluding the end. Pause the measurement with the game.</p>
         </div>
-        <p class="check"><strong>Watch a crowded merge</strong>With plates waiting on both sides, the two inputs should take turns. If one runs dry, the other should use every opening.</p>
-      </li>
-      <li>
-        <div>
-          <h3>Measure what the line carries</h3>
-          <p>Count actual transfers over time. Show belt capacity and the share of time each smelter spends working separately.</p>
-        </div>
-        <p class="check"><strong>Slow the miner in F3</strong>After the buffers drain, throughput and furnace utilization should fall while belt capacity stays the same.</p>
+        <p class="check"><strong>Block the output for a full minute</strong>Once plates stop crossing, the measured rate should fall to zero within a minute. Reopen the line and watch it rise as plates cross again.</p>
       </li>
     </ol>
   </section>
@@ -454,6 +446,9 @@
       <h2 id="approved">The generated opening</h2>
       <p>Start with just the Core and Bastion Wall in a 128×96 world. The seed varies the painted cliffs, river, two iron deposits and one coal deposit. The opening camera keeps the clearing and both iron deposits clear of the HUD. Flat belts can reach all three deposits across 124 tested seeds and all four starting sizes.</p>
       <p>In <strong>F3 → World</strong>, choose a seed and a 9×9 to 15×15 starting area. Confirming <strong>Restart game</strong> replaces your game and clears progress. Cancel keeps it. Grid and balance changes apply immediately and survive restarts until you quit.</p>
+      <h3 id="dense-belts">Denser belts · Approved in play 31 Dec 2026</h3>
+      <p>At default speed, cargo crosses each tile in three seconds. A full belt carries three pieces per tile moving or stopped. An even half feed doubles the gaps between centres. On a <a href="simulation-research.md#42-logistics-checks">six-tile bend</a> that means nine pieces instead of 18. Remove a splitter exit and ore past the fork waits on its chosen arm.</p>
+      <p>Ore arriving by belt keeps its speed through an open splitter, straight ahead or around the turn. Plates enter the merge from the belt that delivered them. Busy furnaces stay lit between batches.</p>
       <h3>Ground and river · Approved in play 31 Dec 2026</h3>
       <p>Grass, soil and ochre scree blend across broader patches of ground. Softer banks frame the gravel ford. Belts still stay flat across the gravel and need steel spans over deep water.</p>
       <h3>Raised quarry corner · Approved in play 31 Dec 2026</h3>
@@ -476,9 +471,9 @@
   </section>
 
   <aside aria-labelledby="review">
-    <h2 id="review">Why check half-full belts now?</h2>
-    <p>A full belt still looks almost empty. The two-smelter line tests both exact ratios and interruptions. The same average rate can hide very different gaps, so compare what moves on screen with <a href="decisions.md#d-031--exact-rates-and-feedback">actual transfers</a> before changing how competing inputs share a merge.</p>
-    <p>Machine-port speeds and the last piece of ore already on a belt when a new intake is built <a href="STATUS.md#two-smelter-flow">remain open</a>.</p>
+    <h2 id="review">Why measure throughput next?</h2>
+    <p>Belt spacing and travel time are approved. Measuring <a href="decisions.md#d-031--exact-rates-and-feedback">actual transfers</a> after the merge lets players check whether both smelters together keep the line supplied.</p>
+    <p>Two saturated belts already take turns at a belt merge in the <a href="simulation-research.md#42-logistics-checks">simulation tests</a>. Use measured transfers to check fair turns at machine ports and after interruptions.</p>
   </aside>
   <footer>
     <time datetime="2026-12-31">Reviewed 31 Dec 2026</time>

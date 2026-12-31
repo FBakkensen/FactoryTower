@@ -16,21 +16,11 @@
 
 **Steady splitter motion approved in play · 2026-12-31.** Ore travels at belt speed through an open, belt-fed splitter, straight ahead or around the turn. When neither exit can accept it, the ore waits at the centre until space opens.
 
-During a belt handoff, hover shows **Leaving** on the source and **Incoming** on the receiving belt until cargo crosses the shared edge.
+**[Denser belts approved in play](roadmap.html#dense-belts) · 2026-12-31.** At default speed, cargo takes three seconds per tile through straights, turns and machine ports. Hover over a belt to see its current count by material. Pieces past the splitter fork keep their chosen arm even if its exit closes.
 
-**Machine-port timing remains open.**
-
-- When one belt connects a chute to a compatible intake, cargo crosses the full tile in one belt period. This applies to ore entering a smelter and cargo entering the Core.
-- On a longer line, cargo takes one period to reach the first tile’s centre. That first straight half-tile runs at half speed, even when a splitter touches the miner.
-- Cargo finishes the preceding half-tile at normal speed, then crosses the final ordinary belt in half a period. On a straight belt that doubles its speed to reach the port on the intake tick.
-- If you add a smelter after ore has entered the last belt, that piece can disappear at the belt centre when the smelter accepts it. The next piece travels to the intake.
-
-**[Belt density approved, implementation pending](roadmap.html#next).** Today each tile holds at most one item, so a full belt can look almost empty. The [approved spacing](decisions.md#d-030--read-the-line-by-watching-it) puts items equally close together at rated throughput and in a fully stopped queue.
-
-**Four belts wait while both smelters keep working · 2026-12-31.** [Seed 0 simulation trace](simulation-research.md#42-logistics-checks) at default rates, measured in the second minute.
-
-- Connect both branches before startup and no cargo waits at a belt exit. Connect the upper input just before tick 1440 and four belts on the lower bend wait together for 60 of every 120 ticks.
-- The [flow tests](../sim/flow_tests.blood) check both build orders. Each smelter works every tick and makes 30 plates. The Core receives one per second. [Queue spacing, fair turns and measured rates](decisions.md#d-030--read-the-line-by-watching-it) remain open.
+- **Full feed, 60/min.** Each ordinary tile holds up to three items. Centres stay 80 units apart along the path at full flow and in a packed queue.
+- **Even half feed, 30/min.** Centres stay 160 units apart at the same speed. The [six-tile bend tests](../sim/pitch_tests.blood) count nine pieces instead of 18 after warm-up.
+- **Two smelters, 60 plates/min.** The [seed 0 tests](../sim/flow_tests.blood) start with both branches connected or add the upper input just before tick 1,440. In the [second minute](simulation-research.md#42-logistics-checks) both smelters work every tick, each makes 30 plates and the Core receives one per second.
 
 ## Factory balance
 
@@ -109,7 +99,7 @@ After seeing the [opening view](../design/renders/quarry.png) at 1280×720, the 
 
 ### Reading the prebuilt demo
 
-- **Production rate.** The IRON PLATE card estimates output from the running smelters and available power. At full power the two furnaces can make 60 plates/min by default. The estimate can fall between cycles and when output backs up. The **made** count tracks completed plates.
+- **Production rate.** The IRON PLATE card estimates output from the running smelters and available power. At full power the two furnaces can make 60 plates/min by default. The estimate falls when output backs up and work stops. The **made** count tracks completed plates.
 - **Open output belt.** The line ends at (25, 12) without a consumer. When the belt fills, both smelters eventually stop. Route plates back to the Core to clear the backlog.
 - **Zone 1 ledge.** The eight tiles on top (`x=12..15`, `y=3..4`) accept belts only. A one-tile cliff border blocks all 16 perimeter tiles of the 6×4 rectangle (`x=11..16`, `y=2..5`), including the corners. The ground at `y=6` is usable. Items cannot move between levels.
 - **Terrain.** The river, gravel banks and ford follow the same tiles that determine bridge placement. Most ground and distant cliffs come from a [painted backdrop](../assets/sprites/terrain_zone1.jpg). Check the placement preview near painted cliffs.
@@ -118,7 +108,7 @@ After seeing the [opening view](../design/renders/quarry.png) at 1280×720, the 
 
 ### Deterministic simulation
 
-[Pure Blood simulation](../sim/) (`caps: []`) runs at 60 ticks per second with 240 units per tile. At [default balance](../sim/balance.blood), Tier 1 belts advance 4 units per tick, carrying 60 items/min. One 60/min miner and two 30/min smelters draw 6 MW each from a 24 MW Core. The [simulation tests](../sim/world_tests.blood) cover iron and coal mining, splitting, smelting, river crossings, power scaling, backpressure, conservation and determinism.
+[Pure Blood simulation](../sim/) (`caps: []`) runs at 60 ticks per second with 240 units per tile. At [default balance](../sim/balance.blood), Tier 1 belts advance 4/3 units per tick and can carry 60 items/min. One 60/min miner and two 30/min smelters draw 6 MW each from a 24 MW Core. The [simulation tests](../sim/world_tests.blood) cover iron and coal mining, splitting, smelting, river crossings, power scaling, backpressure, conservation and determinism.
 
 ### Native Vulkan 2.5D engine
 

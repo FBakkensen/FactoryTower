@@ -21,17 +21,38 @@ priv fn player_line(late: bool) -> World {
     w
 }
 
-priv fn check_stock(w: World) {
+// Parked cargo can follow active cargo in storage. Compare centres
+// sharing the same arm, independently of how those slots are ordered.
+priv fn check_lane_pitch(c: Cell) {
+    for i in 0..c.cargo_count() {
+        let a = c.cargo(i)
+        for j in 0..i {
+            let b = c.cargo(j)
+            if a.exit_dir == b.exit_dir {
+                assert a.progress >= b.progress + CARGO_PITCH || b.progress >= a.progress + CARGO_PITCH
+            }
+        }
+    }
+}
+
+priv fn check_stock(w: World, flowing: bool) {
     // All cargo is inside this rectangle. Ore in process stays in the input count.
     let ore = 0u64
     let plates = 0u64
     for y in 41u64..46u64 {
         for x in 48u64..57u64 {
             let c = w.cell(x, y)
+            check_lane_pitch(c)
             ore += c.in_count
-            if c.item is .IronOre { ore += 1 }
+            for i in 0..c.cargo_count() {
+                let item = c.cargo(i)
+                if flowing {
+                    assert item.progress == (w.tick - item.moved_tick) * w.balance.cargo_speed()
+                }
+                if item.item is .IronOre { ore += 1 }
+                if item.item is .IronPlate { plates += 1 }
+            }
             if c.out_item is .IronOre { ore += 1 }
-            if c.item is .IronPlate { plates += 1 }
             if c.out_item is .IronPlate { plates += 1 }
         }
     }
@@ -66,21 +87,23 @@ priv fn check_player_line(late: bool) {
         let b = w.cell(53, 44).work_ticks
         let mined = w.total_ore_mined
         let delivered = w.total_items_delivered
-        let terminal = w.cell(56, 45).item
-        let north = w.cell(56, 43)
-        let west = w.cell(55, 44)
+        let terminal = w.cell(56, 45).cargo(0).item
+        let north = w.cell(56, 43).cargo(0)
+        let west = w.cell(55, 44).cargo(0)
         w.step_tick()
-        check_stock(w)
+        check_stock(w, !late && tick > TICKS_PER_MIN)
 
         let next_a = w.cell(53, 41)
         let next_b = w.cell(53, 44)
         if next_a.work_ticks < a { upper.record(tick, 120) }
         if next_b.work_ticks < b { lower.record(tick, 120) }
-        let junction = w.cell(56, 44)
-        if junction.moved_tick == tick {
-            assert junction.item is .IronPlate && !junction.from_splitter
-            let from_north = north.item is .IronPlate && w.cell(56, 43).item is .None
-            let from_west = west.item is .IronPlate && w.cell(55, 44).item is .None
+        let merge_cell = w.cell(56, 44)
+        for i in 0..merge_cell.cargo_count() {
+            let junction = merge_cell.cargo(i)
+            if junction.moved_tick != tick { continue }
+            assert junction.item is .IronPlate && junction.progress == 0
+            let from_north = north.item is .IronPlate && w.cell(56, 43).cargo(0).moved_tick != north.moved_tick
+            let from_west = west.item is .IronPlate && w.cell(55, 44).cargo(0).moved_tick != west.moved_tick
             assert from_north != from_west
             assert junction.entry_dir == .Some(if from_north { Dir.South } else { Dir.East })
             merge.record(tick, 60)
@@ -98,6 +121,17 @@ priv fn check_player_line(late: bool) {
     }
     assert upper.count == 30 && lower.count == 30
     assert miner.count == 60 && merge.count == 60 && core.count == 60
+
+    // A backlog can persist when supply equals demand. Leave spare
+    // capacity for one minute and check for free motion on the whole line.
+    if late {
+        w.set_balance(w.balance.stepped(.MinerRate, false))
+        for _ in 0..TICKS_PER_MIN { w.step_tick() }
+        for _ in 0..TICKS_PER_MIN {
+            w.step_tick()
+            check_stock(w, true)
+        }
+    }
 }
 
 test "seed 0 cold line keeps both smelters working and delivers every second" {
@@ -106,6 +140,44 @@ test "seed 0 cold line keeps both smelters working and delivers every second" {
 
 test "seed 0 late upper branch keeps both smelters working and delivers every second" {
     check_player_line(true)
+}
+
+priv fn check_single_ore_buffer(pair: bool) {
+    let w = World.new_zone1_empty()
+    w.set_balance(w.balance.stepped(.SmelterBuffer, false))
+    assert w.balance.value(.SmelterBuffer) == 1
+    assert w.place(10, 9, .Miner, .East)
+    assert w.place(11, 9, .Splitter, .East)
+    if pair {
+        assert w.place(12, 9, .Smelter, .South)
+        assert w.place(11, 10, .Smelter, .East)
+        assert w.place(12, 10, .RollerTrough, .East)
+        assert w.place(13, 10, .Core, .East)
+    } else {
+        w.set_balance(w.balance.stepped(.SmelterRate, true))
+        assert w.place(12, 9, .Smelter, .East)
+        assert w.place(13, 9, .Core, .East)
+    }
+    let output = Cadence {}
+    for tick in 1u64..=(2 * TICKS_PER_MIN) {
+        let before = w.total_items_delivered
+        w.step_tick()
+        if w.total_items_delivered > before {
+            assert w.total_items_delivered == before + 1
+            output.record(tick, 60)
+        }
+        if tick > TICKS_PER_MIN {
+            assert w.cell(12, 9).worked
+            if pair { assert w.cell(11, 10).worked }
+        }
+    }
+    assert output.count == 60
+    assert w.total_ore_mined == w.total_items_delivered + w.count_items_in_world()
+}
+
+test "one ore buffer per smelter sustains full output from an adjacent splitter" {
+    check_single_ore_buffer(true)
+    check_single_ore_buffer(false)
 }
 
 test "a smelter works through completion, stops on a held plate and restarts on release" {
@@ -125,7 +197,7 @@ test "a smelter works through completion, stops on a held plate and restarts on 
     assert w.place(12, 9, .RollerTrough, .East)
     w.step_tick()
     assert w.cell(11, 9).worked && w.cell(11, 9).work_ticks == 1000
-    assert w.cell(12, 9).item is .IronPlate && w.cell(12, 9).entry_dir == .Some(.East)
+    assert w.cell(12, 9).cargo(0).item is .IronPlate && w.cell(12, 9).cargo(0).entry_dir == .Some(.East)
 
     // Let the remaining ore run out with a clear output.
     assert w.remove(10, 9)
@@ -147,33 +219,35 @@ test "a westbound splitter records the actual northward fallback when straight i
     assert w.place(8, 9, .RollerTrough, .West)
     assert w.place(9, 8, .RollerTrough, .West)
     assert w.place(8, 8, .RollerTrough, .West)
-    for _ in 0u64..300u64 { w.step_tick() }
+    for _ in 0u64..1200u64 { w.step_tick() }
     let straight = w.cell(8, 9)
     let turn = w.cell(9, 8)
     let exit = w.cell(8, 8)
-    assert straight.from_splitter && straight.entry_dir == .Some(.West)
-    assert turn.from_splitter && turn.entry_dir == .Some(.North)
-    assert !exit.from_splitter && exit.entry_dir == .Some(.West)
-    assert turn.source_entry_dir is .None && exit.source_entry_dir == .Some(.North)
+    assert straight.cargo_count() == 3 && turn.cargo_count() == 3 && exit.cargo_count() == 3
+    for i in 0u64..3u64 {
+        assert straight.cargo(i).entry_dir == .Some(.West)
+        assert turn.cargo(i).entry_dir == .Some(.North)
+        assert exit.cargo(i).entry_dir == .Some(.West)
+    }
     assert w.remove(9, 8)
     assert w.cell(8, 8) == exit
 }
 
-test "bridge handoff retains the previous deck through speed changes and source removal" {
+test "bridge handoff retains the arrival direction through speed changes and source removal" {
     let w = World.new_zone1_empty()
     for x in 32u64..35u64 { assert w.place(x, 11, .RollerTrough, .East) }
     assert w.cell(33, 11).is_bridge
     seed_ore(mut w, 32, 11)
-    for _ in 0u64..120u64 { w.step_tick() }
+    for _ in 0u64..360u64 { w.step_tick() }
     let item = w.cell(34, 11)
-    assert item.item is .IronOre && item.progress == 0 && item.from_bridge
-    assert item.source_entry_dir == .Some(.East)
+    assert item.cargo(0).item is .IronOre && item.cargo(0).progress == 0
+    assert item.cargo(0).entry_dir == .Some(.East)
     assert w.remove(33, 11)
     w.set_balance(w.balance.stepped(.BeltRate, true))
     assert w.cell(34, 11) == item
     w.step_tick()
-    assert w.cell(34, 11).progress == 8
+    assert w.cell(34, 11).cargo(0).progress == 8
     assert w.remove(34, 11)
     let empty = w.cell(34, 11)
-    assert !empty.from_bridge && empty.source_entry_dir is .None
+    assert empty.cargo_count() == 0
 }

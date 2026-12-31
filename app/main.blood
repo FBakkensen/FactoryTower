@@ -202,10 +202,7 @@ priv fn world_without_belt_items(w: sim.World) -> sim.World {
     let cells: Vec<sim.Cell> = Vec.with_capacity(w.cells.len())
     for i in 0..w.cells.len() {
         let c = w.cells[i]
-        if c.build is .RollerTrough || c.build is .Splitter {
-            c.item = .None
-            c.progress = 0u64
-        }
+        c.clear_cargo()
         cells.push(c)
     }
     sim.World {
@@ -253,9 +250,8 @@ priv fn check_belt_visibility(
         for x in 0..world.width {
             let c = world.cell(x, y)
             if !(c.build is .RollerTrough || c.build is .Splitter) { continue }
-            if c.item is .None { continue }
-
             // Skip items physically behind the monumental 2-tile silhouette of a downstream building's back intake
+            let wall = false
             let nx = x.to_i64() + c.dir.dx()
             let ny = y.to_i64() + c.dir.dy()
             if sim.in_bounds(world.width, world.height, nx, ny) {
@@ -264,54 +260,57 @@ priv fn check_belt_visibility(
                 if enters_back && (nc.build is .Smelter || nc.build is .Core || nc.build is .Miner) {
                     continue
                 }
-                if enters_back && (nc.build is .Wall) && c.progress > 150u64 {
+                wall = enters_back && nc.build is .Wall
+            }
+
+            for i in 0..c.cargo_count() {
+                let cargo = c.cargo(i)
+                if wall && cargo.progress > sim.CARGO_TILE * 5u64 / 8u64 { continue }
+                let wp = belt_item_world_pos(world, x, y, cargo)
+                let sp = world_to_screen(wp.x, wp.y, ui.cam, vw, vh)
+                if sp.x < 48.0 || sp.x > vw - 48.0 || sp.y < 104.0 || sp.y > vh - 110.0 {
                     continue
                 }
-            }
 
-            let wp = belt_item_world_pos(world, x, y)
-            let sp = world_to_screen(wp.x, wp.y, ui.cam, vw, vh)
-            if sp.x < 48.0 || sp.x > vw - 48.0 || sp.y < 104.0 || sp.y > vh - 110.0 {
-                continue
-            }
-
-            let cx = sp.x.to_i64()
-            let cy = sp.y.to_i64()
-            let diff_px: u64 = 0u64
-            let patch_luma: u64 = 0u64
-            let dy: i64 = -11
-            while dy <= 11 {
-                let py = cy + dy
-                if py >= 0 && py.to_u64() < hu {
-                    let dx: i64 = -11
-                    while dx <= 11 {
-                        let px = cx + dx
-                        if px >= 0 && px.to_u64() < wu {
-                            let off = (py.to_u64() * wu + px.to_u64()) * 4u64
-                            let r = pixels[off]
-                            let g = pixels[off + 1u64]
-                            let b = pixels[off + 2u64]
-                            let dr = abs_diff_u8(r, ref_pixels[off])
-                            let dg = abs_diff_u8(g, ref_pixels[off + 1u64])
-                            let db = abs_diff_u8(b, ref_pixels[off + 2u64])
-                            if dr + dg + db >= 35u64 {
-                                diff_px += 1u64
-                                let luma = (r.to_u64() * 3u64 + g.to_u64() * 6u64 + b.to_u64()) / 10u64
-                                if luma > patch_luma { patch_luma = luma }
+                let cx = sp.x.to_i64()
+                let cy = sp.y.to_i64()
+                let diff_px: u64 = 0u64
+                let patch_luma: u64 = 0u64
+                // Sample only this center, excluding neighboring items at full pitch.
+                let dy: i64 = -5
+                while dy <= 5 {
+                    let py = cy + dy
+                    if py >= 0 && py.to_u64() < hu {
+                        let dx: i64 = -5
+                        while dx <= 5 {
+                            let px = cx + dx
+                            if px >= 0 && px.to_u64() < wu {
+                                let off = (py.to_u64() * wu + px.to_u64()) * 4u64
+                                let r = pixels[off]
+                                let g = pixels[off + 1u64]
+                                let b = pixels[off + 2u64]
+                                let dr = abs_diff_u8(r, ref_pixels[off])
+                                let dg = abs_diff_u8(g, ref_pixels[off + 1u64])
+                                let db = abs_diff_u8(b, ref_pixels[off + 2u64])
+                                if dr + dg + db >= 35u64 {
+                                    diff_px += 1u64
+                                    let luma = (r.to_u64() * 3u64 + g.to_u64() * 6u64 + b.to_u64()) / 10u64
+                                    if luma > patch_luma { patch_luma = luma }
+                                }
                             }
+                            dx += 1
                         }
-                        dx += 1
                     }
+                    dy += 1
                 }
-                dy += 1
-            }
 
-            checked += 1u64
-            if diff_px >= 40u64 {
-                visible += 1u64
+                checked += 1u64
+                if diff_px >= 40u64 {
+                    visible += 1u64
+                }
+                if diff_px < min_diff { min_diff = diff_px }
+                if patch_luma > best_luma { best_luma = patch_luma }
             }
-            if diff_px < min_diff { min_diff = diff_px }
-            if patch_luma > best_luma { best_luma = patch_luma }
         }
     }
 
@@ -1027,7 +1026,7 @@ priv fn check_balance(out_dir: str, mut pixels: Vec<u8>) -> bool needs { GpuHost
     let demo = DemoSession.new(.Some(0u64))
     demo.ui.cam = Camera25D.zone1_default()
     let baseline = sim.World.new_zone1_demo()
-    for _ in 0..780u64 {
+    for _ in 0..1020u64 {
         demo.world.step_tick()
         baseline.step_tick()
     }
@@ -1234,7 +1233,7 @@ priv fn check_core_cliffs(demo: DemoSession, mut pixels: Vec<u8>, mut bare: Vec<
             let center = tile_to_world(tx, ty)
             ui.cam = Camera25D { x: center.x, y: center.y, zoom: demo.ui.cam.zoom }
             let index = sim.cell_idx(w.width, x, y)
-            ground.cells[index] = sim.Cell {}
+            ground.cells[index].terrain = .Ground
             if !render_frame_readback(w, ui, 0.0, false, 0.0, 0.0, mut pixels) ||
                !render_frame_readback(ground, ui, 0.0, false, 0.0, 0.0, mut bare) { return false }
             ground.cells[index] = w.cells[index]
@@ -1356,7 +1355,7 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
     // SUITE 1: World Pan & Zoom Coverage Suite
     // =========================================================================
     let world = sim.World.new_zone1_demo()
-    for _ in 0u64..780u64 {
+    for _ in 0u64..2700u64 {
         world.step_tick()
     }
     let ui = UiState.new_default()
@@ -1425,9 +1424,19 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
         }
     }
 
-    // Advance to tick 1800 so output belts (17..25, 12) are 100% backed up at t = 1.0!
-    while world.tick < 1800u64 {
+    // Let the queue reach the merge before measuring its packed plates.
+    while world.tick < 6000u64 {
         world.step_tick()
+    }
+    for x in 20u64..=24u64 {
+        let c = world.cell(x, 12u64)
+        if c.cargo_count() != sim.CARGO_TILE / sim.CARGO_PITCH { all_ok = false }
+        for i in 0..c.cargo_count() {
+            if !(c.cargo(i).item is .IronPlate) || c.cargo(i).progress != sim.CARGO_TILE - i * sim.CARGO_PITCH {
+                qa_log("QA_CHECK packed plates at ($x,12) item $i -> FAIL")
+                all_ok = false
+            }
+        }
     }
     let t_bu = world.tick.to_f32() / 60.0
     if !capture_shot(world, ui, t_bu, false, 0.0, 0.0, "${out_dir}/belt_backed_up.png", mut pixels) {
@@ -1457,7 +1466,7 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
     qa_log("QA_CHECK balance -> ${if balance_ok { "PASS" } else { "FAIL" }}")
     if !balance_ok { all_ok = false }
     let ux_world = sim.World.new_zone1_demo()
-    for _ in 0u64..780u64 {
+    for _ in 0u64..2700u64 {
         ux_world.step_tick()
     }
     let ux_ui = UiState.new_default()
@@ -1553,7 +1562,7 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
 
     // ux_05_miner_hover.png: real hover over placed Miner (10,9) via tile center at default camera
     let miner_world = sim.World.new_zone1_demo()
-    for _ in 0u64..780u64 {
+    for _ in 0u64..2700u64 {
         miner_world.step_tick()
     }
     let miner_ui = UiState.new_default()
@@ -1562,8 +1571,8 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
     let miner_visible = tile_center_on_screen(p_miner, vw, vh) && p_miner.y > 88.0
     let miner_hovered = miner_ui.hover_active && miner_ui.hover_gx == 10u64 && miner_ui.hover_gy == 9u64
     let is_miner = miner_world.cell(10u64, 9u64).build is .Miner
-    let ore_belt_1 = miner_world.cell(11u64, 9u64).item is .IronOre
-    let ore_belt_2 = miner_world.cell(12u64, 9u64).item is .IronOre
+    let ore_belt_1 = miner_world.cell(11u64, 9u64).cargo(0).item is .IronOre
+    let ore_belt_2 = miner_world.cell(12u64, 9u64).cargo(0).item is .IronOre
     let out_ore_ok = (ore_belt_1 || ore_belt_2) && miner_world.total_ore_mined > 0u64
     let ux5_ok = miner_visible && miner_hovered && is_miner && out_ore_ok
     qa_log("QA_CHECK ux_05_miner_hover: visible=$miner_visible hover=(${miner_ui.hover_gx},${miner_ui.hover_gy}) is_miner=$is_miner belt_ore=(${ore_belt_1},${ore_belt_2}) mined=${miner_world.total_ore_mined} -> ${if ux5_ok { "PASS" } else { "FAIL" }}")
@@ -1679,8 +1688,7 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
 
     // Only the QA fixture supplies cargo up here. Compare with the identical empty belt.
     let cargo = edge_world.cell(14u64, 4u64)
-    cargo.item = .IronOre
-    cargo.progress = sim.TILE_UNITS / 2u64
+    cargo.seed_cargo(sim.Cargo { item: .IronOre, progress: sim.CARGO_TILE / 2u64 })
     edge_world.cells[sim.cell_idx(edge_world.width, 14u64, 4u64)] = cargo
     edge_ui.hover_active = false
     if !capture_shot(edge_world, edge_ui, 0.0, false, 0.0, 0.0, "${out_dir}/ux_07_plateau_belts.png", mut pixels) {
@@ -1689,16 +1697,16 @@ priv fn run_qa_suite(out_dir: str) -> u8 needs { GpuHost, std.sys.Fs, std.sys.St
     if !check_belt_visibility("plateau", edge_world, edge_ui, 0.0, pixels, mut ref_pixels) { all_ok = false }
     let lap = true
     for step in 1u64..=route_x.len() {
-        for _ in 0..(sim.TILE_UNITS / sim.T1_BELT_SPEED) { edge_world.step_tick() }
+        for _ in 0..(sim.CARGO_TILE / edge_world.balance.cargo_speed()) { edge_world.step_tick() }
         let at = (4u64 + step) % route_x.len()
-        if !(edge_world.cell(route_x[at], route_y[at]).item is .IronOre) { lap = false }
+        if !(edge_world.cell(route_x[at], route_y[at]).cargo(0).item is .IronOre) { lap = false }
     }
     step_ui_interaction(mut edge_world, mut edge_ui, FtInput { mouse_x: face.x, mouse_y: face.y, mouse_right_pressed: 1 }, dt)
-    let intact = qa_hover_matches(edge_ui, 14u64, 5u64) && (edge_world.cell(14u64, 4u64).item is .IronOre) &&
+    let intact = qa_hover_matches(edge_ui, 14u64, 5u64) && (edge_world.cell(14u64, 4u64).cargo(0).item is .IronOre) &&
                  (edge_world.cell(14u64, 6u64).build is .RollerTrough)
     step_ui_interaction(mut edge_world, mut edge_ui, FtInput { mouse_x: top.x, mouse_y: top.y, mouse_right_pressed: 1 }, dt)
     let cleared = qa_hover_matches(edge_ui, 14u64, 4u64) && (edge_world.cell(14u64, 4u64).build is .Empty) &&
-                  (edge_world.cell(14u64, 4u64).item is .None) && (edge_world.cell(14u64, 6u64).build is .RollerTrough)
+                  (edge_world.cell(14u64, 4u64).cargo_count() == 0u64) && (edge_world.cell(14u64, 6u64).build is .RollerTrough)
     step_ui_interaction(mut edge_world, mut edge_ui, FtInput { mouse_x: ground.x, mouse_y: ground.y, mouse_right_pressed: 1 }, dt)
     let removed = intact && cleared && qa_hover_matches(edge_ui, 14u64, 6u64) && (edge_world.cell(14u64, 6u64).build is .Empty)
     let edge_ok = ghost && blocked && summit_ok && turn && lap && removed && base_ok

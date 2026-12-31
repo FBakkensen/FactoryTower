@@ -125,20 +125,14 @@ pub struct Cell {
     pub dir: Dir = .East,
     pub is_bridge: bool = false,
 
-    // Belt / splitter transit item (progress in 0..TILE_UNITS)
-    pub item: ItemKind = .None,
-    pub progress: u64 = 0u64,
-    pub moved_tick: u64 = 0u64,
-    // Travel direction across the incoming edge. Hand-seeded items have no source.
-    pub entry_dir: Option<Dir> = .None,
-    // Retain the previous belt's bend and deck even if the player edits it.
-    // Machines and splitters have no incoming belt curve to finish.
-    pub source_entry_dir: Option<Dir> = .None,
-    pub from_bridge: bool = false,
-    // A splitter hands off at its center once the actual branch is known.
-    pub from_splitter: bool = false,
-    // Keep this item's endpoint stable if its intake is removed or replaced.
-    pub ends_at_intake: bool = false,
+    // Front first, without a heap allocation for every cell.
+    priv first: u64 = 0,
+    priv second: u64 = 0,
+    priv third: u64 = 0,
+    // A disconnected or saturated splitter arm may retain two committed pieces.
+    priv held: u16 = 0,
+    priv following: u16 = 0,
+    priv next_input: Dir = .North,
 
     // Machine state
     pub in_item: ItemKind = .None,

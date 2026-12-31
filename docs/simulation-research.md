@@ -142,32 +142,33 @@ Lock the simulation core to **60 TPS** (`3,600 ticks/min`) with **zero floats** 
 
 - **Sub-Tile Belt Coordinates (`240` units/tile):**
   - Define `TILE_UNITS = 240` (`2⁴ × 3 × 5`, cleanly divisible by `2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 24, 30, 60`).
-  - With **1 item/pallet per tile** (`ITEM_LEN = 240`, illustrative minimum spacing along a path):
-    - **T1 (`60/m`):** `4 units/tick` → `1.0 tile/sec` (`240 / 4 = 60 ticks/item`)
-    - **T2 (`120/m`):** `8 units/tick` → `2.0 tiles/sec` (`240 / 8 = 30 ticks/item`)
-    - **T3 (`240/m`):** `16 units/tick` → `4.0 tiles/sec` (`240 / 16 = 15 ticks/item`)
+  - [Cargo positions](../sim/cargo.blood) use thirds of a unit. One tile spans 720 thirds and a minimum gap between centres spans 240 thirds (80 units).
+  - At 60/min, move four thirds per tick. A tile takes 180 ticks and a packed belt passes one item every 60 ticks. Use the same distance scale for turns and machine ports.
   - Use the simulation’s F3 settings for actual rates. Changing speed must preserve cargo, spacing and work in progress.
 
 ### 4.2 Logistics checks
 
-[Design targets for D-030](decisions.md#d-030--read-the-line-by-watching-it). Use normal placement and ticks, starting empty. The seed 0 measurements below record current startup timings. Future designs may warm up differently.
+[Design targets for D-030](decisions.md#d-030--read-the-line-by-watching-it). The [seed 0 line](../sim/flow_tests.blood) starts empty and uses normal placement and ticks. Startup counts describe this layout and build order.
 
 **Two busy smelters deliver 60 plates in the second minute**
 
 - Generate seed 0 at 128×96 with default rates. Run east from miner (48,41) through splitter (50,41) and smelter A (53,41) to (56,41). Branch south at the splitter to (50,44), then east through smelter B (53,44) to (56,44). Run south down column 56 from row 41 through the merge at row 44 to the Core pad (56,46).
-- With everything placed before tick 1, ticks 1–3,600 yield 60 ore, 52 plates made and 47 delivered. Account for the remaining eight ore and five plates in the line.
-- Over ticks 3,601–7,200 expect 60 ore mined, 30 plates per smelter at full utilization and 60 Core arrivals spaced 60 ticks apart.
+- With everything placed before tick 1, the first minute yields 60 ore, 41 plates made and 25 delivered. In the second minute no belt cargo waits.
+- Add belt (51,41) just before tick 1,440 instead. The first minute yields 60 ore, 32 plates made and 15 delivered. In the second minute each of the five lower belts from (50,42) around the bend to (52,44) has at least one stationary item for 1,800 ticks in total. The belt at (56,43) records 1,740 such ticks.
+- Over ticks 3,601–7,200 both runs mine 60 ore, make 30 plates per smelter at full utilization and deliver 60 plates at 60-tick intervals. Count a wait when the same item on a tile makes no progress for a tick. A queue can persist when supply equals demand.
 
-**A full delivery rate can hide stop-and-go motion**
+**[Spacing tests](../sim/pitch_tests.blood) · Equal average rates can leave different gaps**
 
-- Repeat with belt (51,41) missing until immediately before tick 1,440. The same second-minute totals coexist with four lower belts from (50,43) around the bend to (52,44) stopping together for 60 of every 120 ticks.
-- At the end of tick 3,719 smelter A completes a plate with zero work ticks and zero ore remaining. At tick 3,720 it has one ore and one work tick. Verify uninterrupted work and no idle flash on the completion tick.
-- Check that each wait follows from actual clearance or a full buffer. Gaps should close locally. A backlog can persist when supply equals demand. Reduce supply below available downstream capacity in F3 and verify the excess drains.
+- After warm-up, a six-tile path through a bend holds 18 items at 60/min and nine at an even 30/min. At 30/min, feeding every 120 ticks gives 160 units between centres. Feeding pairs at offsets 0 and 60 every 240 ticks alternates 80 and 240 units. Both deliver 30 in 3,600 ticks.
+- The paired test removes three pieces at irregular intervals and checks order, remaining positions and stock every tick. A separate half-fed line packs behind a stop and releases at belt capacity when reopened.
+- Two saturated belts merging onto one belt alternate for 60 transfers in a minute. Check competition at machine ports separately, including a machine and a belt feeding the same tile.
+- Facing splitters must never send pieces toward each other across their shared edge. With both side exits open, six ore-and-coal pairs arrive together or one tick apart in all four orientations. All 12 pieces reach a Core in each run, including separate checks with one shared exit or an exit opened after 180 ticks.
 
-**Planned checks · Two feeds deliver 30 items per minute with different gaps**
+**Small buffers, reconnection and belt edits**
 
-- On a free 60/min belt, repeat a 240-tick cycle. Feed A at offsets 0 and 120, feed B at 0 and 60. After warm-up, count 30 crossings per run at the same point over 15 complete cycles. A has uniform spacing of two minimum pitches. B alternates one and three. Compare centres along the path through a bend.
-- Repeat with irregular withdrawals. Trace each accepted insertion and removal. Verify opening stock plus arrivals equals closing stock plus removals and exits. Check that the missing pieces leave real gaps, order survives and queued cargo restarts as space opens.
+- With room for one ore per smelter, an adjacent splitter feeds either one 60/min smelter or two 30/min smelters. In both [flow tests](../sim/flow_tests.blood), the Core receives one plate every 60 ticks throughout the second minute.
+- Remove the splitter’s only exit belt after tick 220 and restore it after tick 360. At default speed, ore enters the restored belt on ticks 361, 421 and 481, then every 60 ticks for three more transfers.
+- The [position tests](../app/engine_tests.blood) reverse the second of two packed belts. Its three pieces stay in place at reversal. All six pieces of ore keep at least 80 units between centres, even across the shared edge. All six reach the Core when flow resumes. Removing the previous bridge span after a crossing also leaves cargo at deck height.
 
 **Planned checks · [Exact rates and feedback](decisions.md#d-031--exact-rates-and-feedback) across systems**
 

@@ -41,8 +41,8 @@ test "1 miner splits cleanly into 2 smelters producing exact 60 plates per minut
     assert w.place(15u64, 11u64, .RollerTrough, .East)
     assert w.place(16u64, 11u64, .Core, .East)
 
-    // Warm up pipeline for 15 seconds (900 ticks)
-    for _ in 0..900u64 { w.step_tick() }
+    // Warm up pipeline for one minute
+    for _ in 0..TICKS_PER_MIN { w.step_tick() }
     let smelted_before = w.total_plates_smelted
     let delivered_before = w.total_items_delivered
 
@@ -216,8 +216,8 @@ test "seed 19 bridges both straight gate routes but carries ore around the bank 
         assert !w.cell(x, 19u64).is_bridge
     }
     seed_ore(mut w, 27u64, 15u64)
-    for _ in 0..(14u64 * TICKS_PER_SEC) { w.step_tick() }
-    assert w.cell(37u64, 19u64).item is .IronOre
+    for _ in 0..(14u64 * CARGO_TILE / w.balance.cargo_speed()) { w.step_tick() }
+    assert w.cell(37u64, 19u64).cargo(0).item is .IronOre
 }
 
 test "generated maps expand around the quarry, keeping its ledge, Bastion and one powered Core" {
@@ -342,9 +342,13 @@ priv fn place_factory_part(mut w: World, x: u64, y: u64, kind: BuildKind, dir: D
     assert !w.cell(x, y).is_bridge
 }
 
-priv fn plate_arrived(w: World, x: u64, y: u64) -> bool {
+priv fn arrived(w: World, x: u64, y: u64, kind: ItemKind) -> bool {
     let c = w.cell(x, y)
-    c.item is .IronPlate && c.moved_tick == w.tick
+    for i in 0..c.cargo_count() {
+        let item = c.cargo(i)
+        if item.item == kind && item.moved_tick == w.tick { return true }
+    }
+    false
 }
 
 priv fn check_smelter_routes(core: u64) needs { std.r#test.Asserts } {
@@ -393,8 +397,8 @@ priv fn check_smelter_route(seed: u64, clearance: u64) needs { std.r#test.Assert
     // throughput on all default layouts and once per Core site at larger sizes.
     if clearance != MIN_CLEARANCE && seed >= 4u64 { return }
 
-    // Allow up to one minute for startup, then sample five full cycles of each smelter.
-    for _ in 0..TICKS_PER_MIN {
+    // Allow up to three minutes for startup, then sample five full cycles of each smelter.
+    for _ in 0..(3 * TICKS_PER_MIN) {
         w.step_tick()
         if w.total_items_delivered >= 2u64 { break }
     }
@@ -408,9 +412,9 @@ priv fn check_smelter_route(seed: u64, clearance: u64) needs { std.r#test.Assert
     let gap = 0u64
     for _ in 0..(10u64 * TICKS_PER_SEC) {
         w.step_tick()
-        if plate_arrived(w, smelter_x + 1u64, upper_y) { upper += 1u64 }
-        if plate_arrived(w, smelter_x + 1u64, site.y) { lower += 1u64 }
-        if plate_arrived(w, gap_x, site.y) { gap += 1u64 }
+        if arrived(w, smelter_x + 1u64, upper_y, .IronPlate) { upper += 1u64 }
+        if arrived(w, smelter_x + 1u64, site.y, .IronPlate) { lower += 1u64 }
+        if arrived(w, gap_x, site.y, .IronPlate) { gap += 1u64 }
     }
     std.r#test.assert_eq("$layout upper smelter", upper, 5u64)
     std.r#test.assert_eq("$layout lower smelter", lower, 5u64)
@@ -451,7 +455,7 @@ test "all twelve adjacent belts deliver to the same Core pad" {
         seed_ore(mut w, site.x - 2u64, y)
         seed_ore(mut w, site.x + 2u64, y)
     }
-    for _ in 0..TICKS_PER_SEC { w.step_tick() }
+    for _ in 0..(CARGO_TILE / w.balance.cargo_speed()) { w.step_tick() }
     assert w.total_items_delivered == 12u64 && w.count_items_in_world() == 0u64
     assert w.power_supply_mw == 24u64
 }
@@ -548,7 +552,7 @@ test "plateau stamp surrounds a narrow top at another position with the requeste
 
 priv fn seed_ore(mut w: World, x: u64, y: u64) {
     let c = w.cell(x, y)
-    c.item = .IronOre
+    c.seed_cargo(Cargo { item: .IronOre })
     w.cells[cell_idx(w.width, x, y)] = c
 }
 
@@ -559,13 +563,13 @@ test "ore travels across the plateau but stops at both uphill and downhill edges
     assert w.place(17u64, 4u64, .RollerTrough, .East)
     seed_ore(mut w, 10u64, 4u64)
     seed_ore(mut w, 12u64, 4u64)
-    for _ in 0..(4u64 * TICKS_PER_SEC) { w.step_tick() }
-    assert w.cell(10u64, 4u64).item is .IronOre
-    assert w.cell(10u64, 4u64).progress == TILE_UNITS
-    assert w.cell(12u64, 4u64).item is .None
-    assert w.cell(15u64, 4u64).item is .IronOre
-    assert w.cell(15u64, 4u64).progress == TILE_UNITS
-    assert w.cell(17u64, 4u64).item is .None
+    for _ in 0..(4u64 * CARGO_TILE / w.balance.cargo_speed()) { w.step_tick() }
+    assert w.cell(10u64, 4u64).cargo(0).item is .IronOre
+    assert w.cell(10u64, 4u64).cargo(0).progress == CARGO_TILE
+    assert w.cell(12u64, 4u64).cargo_count() == 0
+    assert w.cell(15u64, 4u64).cargo(0).item is .IronOre
+    assert w.cell(15u64, 4u64).cargo(0).progress == CARGO_TILE
+    assert w.cell(17u64, 4u64).cargo_count() == 0
 }
 
 test "ground splitter and smelter cannot exchange items across the plateau edge" {
@@ -580,24 +584,24 @@ test "ground splitter and smelter cannot exchange items across the plateau edge"
     assert w.place(15u64, 6u64, .Smelter, .North)
     seed_ore(mut w, 13u64, 6u64)
     seed_ore(mut w, 15u64, 5u64)
-    for _ in 0..TICKS_PER_SEC { w.step_tick() }
+    for _ in 0..(CARGO_TILE / w.balance.cargo_speed()) { w.step_tick() }
     // The splitter falls back to its ground branch. The smelter cannot take ore from above.
-    assert w.cell(13u64, 5u64).item is .None
-    assert w.cell(14u64, 6u64).item is .IronOre
-    assert w.cell(15u64, 5u64).item is .IronOre
+    assert w.cell(13u64, 5u64).cargo_count() == 0
+    assert w.cell(14u64, 6u64).cargo(0).item is .IronOre
+    assert w.cell(15u64, 5u64).cargo(0).item is .IronOre
     assert w.cell(15u64, 6u64).in_count == 0u64
     // Clear the upper belt and let the smelter process the ground branch's ore.
     assert w.place(15u64, 5u64, .RollerTrough, .East)
-    for _ in 0..(TICKS_PER_SEC + SMELTER_PERIOD_TICKS) { w.step_tick() }
+    for _ in 0..(CARGO_TILE / w.balance.cargo_speed() + SMELTER_PERIOD_TICKS) { w.step_tick() }
     assert w.cell(15u64, 6u64).out_item is .IronPlate
-    assert w.cell(15u64, 5u64).item is .None
+    assert w.cell(15u64, 5u64).cargo_count() == 0
 }
 
 test "demo river bridge carries ore between banks and into the Core" {
     let w = World.new_zone1_demo()
     assert w.place(36u64, 11u64, .Core, .East)
     seed_ore(mut w, 31u64, 11u64)
-    for _ in 0..(5u64 * TICKS_PER_SEC) { w.step_tick() }
+    for _ in 0..(5u64 * CARGO_TILE / w.balance.cargo_speed()) { w.step_tick() }
     assert w.total_items_delivered == 1u64
 }
 
@@ -755,10 +759,10 @@ test "removing buildings clears items, resets is_bridge, and updates power deman
     assert w.power_demand_mw == MINER_POWER_MW + SMELTER_POWER_MW
 
     // Run until smelter holds input + progress, belt holds item, and miner backs up out_item
-    for _ in 0..420u64 { w.step_tick() }
+    for _ in 0..600u64 { w.step_tick() }
     assert !(w.cell(10u64, 9u64).out_item is .None)
-    assert !(w.cell(11u64, 9u64).item is .None)
-    assert w.cell(11u64, 9u64).progress > 0u64
+    assert w.cell(11u64, 9u64).cargo_count() == 3
+    assert w.cell(11u64, 9u64).cargo(0).progress > 0u64
     assert w.cell(12u64, 9u64).in_count > 0u64
     assert !(w.cell(12u64, 9u64).out_item is .None)
 
@@ -766,8 +770,8 @@ test "removing buildings clears items, resets is_bridge, and updates power deman
     assert w.remove(11u64, 9u64)
     let belt_c = w.cell(11u64, 9u64)
     assert belt_c.build is .Empty
-    assert belt_c.item is .None
-    assert belt_c.progress == 0u64
+    assert belt_c.cargo_count() == 0
+    assert belt_c.cargo(0).progress == 0u64
 
     // Remove smelter: clears buffers/work_ticks and drops power demand immediately
     assert w.remove(12u64, 9u64)
@@ -807,8 +811,8 @@ test "50 percent power brownout scales miner throughput to exact 30 per minute w
     assert w.power_supply_mw == 24u64
     assert w.power_demand_mw == 48u64
 
-    // Warm up pipeline for 15 seconds (900 ticks)
-    for _ in 0..900u64 { w.step_tick() }
+    // Warm up pipeline for one minute
+    for _ in 0..TICKS_PER_MIN { w.step_tick() }
     let before = w.total_items_delivered
 
     // Run exactly 1 simulated minute (3,600 ticks) at 50% satisfaction
@@ -827,20 +831,20 @@ test "dead-end belt backpressures cleanly and resumes exact 60 per minute on rec
     assert w.place(12u64, 9u64, .RollerTrough, .East)
     assert w.place(13u64, 9u64, .RollerTrough, .East)
 
-    // Fill dead-end belt (3 tiles + 1 miner output slot = 4 items capacity)
+    // Fill dead-end belt (3 tiles × 3 items + 1 miner output slot)
     for _ in 0..600u64 { w.step_tick() }
-    assert w.total_ore_mined == 4u64
-    assert w.count_items_in_world() == 4u64
+    assert w.total_ore_mined == 10u64
+    assert w.count_items_in_world() == 10u64
     assert w.total_items_delivered == 0u64
     assert w.cell(10u64, 9u64).out_item is .IronOre
-    assert w.cell(11u64, 9u64).progress == TILE_UNITS
-    assert w.cell(12u64, 9u64).progress == TILE_UNITS
-    assert w.cell(13u64, 9u64).progress == TILE_UNITS
+    assert w.cell(11u64, 9u64).cargo(0).progress == CARGO_TILE
+    assert w.cell(12u64, 9u64).cargo(0).progress == CARGO_TILE
+    assert w.cell(13u64, 9u64).cargo(0).progress == CARGO_TILE
 
     // Hold stalled for another 600 ticks: no duplication or loss
     for _ in 0..600u64 { w.step_tick() }
-    assert w.total_ore_mined == 4u64
-    assert w.count_items_in_world() == 4u64
+    assert w.total_ore_mined == 10u64
+    assert w.count_items_in_world() == 10u64
     assert w.total_items_delivered == 0u64
 
     // Extend dead-end into a Core sink and warm up
@@ -874,12 +878,12 @@ test "splitter routes 100 percent out open branch when other branch is absent or
     assert b.place(10u64, 9u64, .Miner, .East)
     assert b.place(11u64, 9u64, .RollerTrough, .East)
     assert b.place(12u64, 9u64, .Splitter, .East)
-    assert b.place(13u64, 9u64, .RollerTrough, .East) // dead-end blocker holds 1 item
+    assert b.place(13u64, 9u64, .RollerTrough, .East) // dead-end blocker holds three items
     assert b.place(12u64, 10u64, .RollerTrough, .South)
     assert b.place(12u64, 11u64, .Core, .South)
 
-    for _ in 0..600u64 { b.step_tick() }
-    assert b.cell(13u64, 9u64).item is .IronOre
+    for _ in 0..1200u64 { b.step_tick() }
+    assert b.cell(13u64, 9u64).cargo(0).item is .IronOre
     let b_before = b.total_items_delivered
     for _ in 0..TICKS_PER_MIN { b.step_tick() }
     assert b.total_items_delivered - b_before == 60u64
@@ -903,8 +907,8 @@ test "winding snake belt path using all 4 cardinal directions delivers exact 60 
     assert w.place(11u64, 11u64, .RollerTrough, .East)
     assert w.place(12u64, 11u64, .Core, .East)
 
-    // Warm up past full snake transit time (11 belt tiles = 660 ticks + mining)
-    for _ in 0..1200u64 { w.step_tick() }
+    // Warm up past full snake transit time (11 belt tiles = 1,980 ticks + mining)
+    for _ in 0..TICKS_PER_MIN { w.step_tick() }
     let before = w.total_items_delivered
 
     for _ in 0..TICKS_PER_MIN { w.step_tick() }
@@ -921,9 +925,9 @@ test "coal miner produces Coal and smelter rejects Coal input" {
 
     for _ in 0..300u64 { w.step_tick() }
 
-    assert w.cell(11u64, 21u64).item is .Coal
-    assert !(w.cell(11u64, 21u64).item is .IronOre)
-    assert w.cell(11u64, 21u64).progress == TILE_UNITS
+    assert w.cell(11u64, 21u64).cargo(0).item is .Coal
+    assert !(w.cell(11u64, 21u64).cargo(0).item is .IronOre)
+    assert w.cell(11u64, 21u64).cargo(0).progress == CARGO_TILE
     assert w.cell(10u64, 21u64).out_item is .Coal
     assert w.cell(12u64, 21u64).in_count == 0u64
     assert w.cell(12u64, 21u64).in_item is .None
@@ -936,8 +940,8 @@ test "10 minute run delivers exact 600 plates with zero drift and strict conserv
     // Cap the merged output line of the starter demo factory with a Core at (26, 12)
     assert w.place(26u64, 12u64, .Core, .East)
 
-    // Warm up full demo factory for 20 seconds (1,200 ticks)
-    for _ in 0..1200u64 { w.step_tick() }
+    // Warm up full demo factory for two minutes
+    for _ in 0..(2 * TICKS_PER_MIN) { w.step_tick() }
     let smelted_before = w.total_plates_smelted
     let delivered_before = w.total_items_delivered
 
