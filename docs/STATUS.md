@@ -28,7 +28,9 @@ The [production test](../sim/world_tests.blood) uses the southeast corner of the
 
 **Enemy routes remain unverified.** The belt tests cover factory supply. They do not establish that enemies can reach the Core from every eastern spawn through the ford and Bastion. Waves and guns are still unbuilt.
 
-**Scenery · Further polish.** The approved opening uses [alpine ground, ore and vegetation](../design/assets/alpine-terrain.md) and [four painted cliff groups](../design/assets/alpine-outcrops.md). Ground patterns still repeat at low zoom and some river bends look angular. Across the ford, copper and crystal use warm and cool tints of the iron artwork. The [approved quarry](visual-direction.md#generated-terrain-in-play) remains the standard for ordinary play across seeds and zoom levels.
+**Ground and river approved in play · 2026-12-31.** The renderer blends the [alpine artwork](../design/assets/alpine-terrain.md) into broader patches of grass, soil and ochre scree. Softer banks frame a band of gravel that crosses the turquoise river from bank to bank. The ford and bridge tiles are unchanged. Some rocks and grass tufts still repeat at low zoom, and some bends follow the grid.
+
+The opening still uses [four painted cliff groups](../design/assets/alpine-outcrops.md). Across the ford, copper and crystal use warm and cool tints of the iron artwork. The [approved quarry](visual-direction.md#generated-terrain-in-play) remains the standard for ordinary play across seeds and zoom levels.
 
 The [Core diagnostic](../README.md#optional-core-diagnostics) compares generated worlds on seeds 0 and 19 at 9×9, hides the production panels and marks the gap in the wall. The river comparisons below use the 48×32 demo and its original coordinates. In either comparison, confirming **Restart game** clears both layouts and starts ordinary play.
 

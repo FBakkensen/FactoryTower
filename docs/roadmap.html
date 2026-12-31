@@ -272,7 +272,7 @@
       </a></li>
       <li class="upcoming"><a href="#next">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 17 10 4l5 8 3-5 4 8M7 9l3 2 3-2M2 21q3-3 6-1t6 0 8-1"/></svg>
-        <span class="status">Next</span><strong>1.5 Bastion approach</strong>
+        <span class="status">In progress</span><strong>1.5 Terrain</strong>
       </a></li>
       <li><a href="#production">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V9l3-6 3 6v11zm0-11h6m-6 8h6m4 3V9l3-6 3 6v11zm0-11h6m-6 8h6"/></svg>
@@ -295,12 +295,26 @@
 
   <section id="next" aria-labelledby="terrain">
     <div class="split">
-      <p class="label">Next · Milestone 1.5</p>
+      <p class="label">In progress · Milestone 1.5</p>
       <a href="#overview">All milestones ↑</a>
     </div>
-    <h2 id="terrain">Check the approach to the Bastion</h2>
-    <p>The <a href="#complete">generated opening is approved</a>. Before placing the first gun, players should be able to tell where enemies will cross the river and which stretch of the wall to defend.</p>
+    <h2 id="terrain">Plan a belt around a cliff by sight</h2>
+    <p>The <a href="#complete">ground and river visuals are approved</a>. Next, make it clear where a belt can sit above and below a ledge, even with the grid off.</p>
     <ol class="steps" role="list">
+      <li>
+        <div>
+          <h3>Match one cliff corner to the belt preview</h3>
+          <p>Use the same tile heights to draw the rock face and select the tile under the cursor. Start at the corner of the 4×2 ledge in the generated quarry.</p>
+        </div>
+        <p class="check"><strong>Try this first · Three tiles at one corner</strong>On seed 0, press <code>1</code> and move the belt preview from the visible top down to the foot. A belt should sit on the summit, the one-tile rim should block placement and the first flat tile below should accept a belt.</p>
+      </li>
+      <li>
+        <div>
+          <h3>Fit the remaining cliff shapes</h3>
+          <p>Apply the same alignment to all 15 shapes, including straight faces, corners and joins. Check the edges as you pan and zoom.</p>
+        </div>
+        <p class="check"><strong>The ledge still works</strong>Close the 8-belt summit loop and the 12-belt lower loop. The rim blocks placement and the ground at its foot stays usable.</p>
+      </li>
       <li>
         <div>
           <h3>Trace every eastern approach</h3>
@@ -314,20 +328,6 @@
           <p>Test at least 100 seeds at all four starting sizes. Look for a continuous choke at least three walkable tiles wide. Measure the terrain and check passage through the starter wall separately. Regenerate failed layouts deterministically.</p>
         </div>
         <p class="check"><strong>Supply the same stretch of wall</strong>Run plates to the Bastion gap on flat belts. Check that you can still see the approach from the ford beside the supply line.</p>
-      </li>
-      <li>
-        <div>
-          <h3>Reduce ground repetition and soften river bends</h3>
-          <p>Blend alpine grass, quarry dirt, ochre scree and river gravel. Vary the tint over broad areas and smooth angular banks while keeping the crossing aligned with the walkable tiles.</p>
-        </div>
-        <p class="check"><strong>Readable banks at every zoom</strong>Pan from the Core to the river. Look for seams, repeating squares or a shoreline that crosses a buildable tile.</p>
-      </li>
-      <li>
-        <div>
-          <h3>Fit modular cliffs to tile heights</h3>
-          <p>Build 15 cliff shapes for straights, corners and joins. Use tile elevation for drawing and mouse picking so the cursor selects the visible level.</p>
-        </div>
-        <p class="check"><strong>The ledge still works</strong>Close the 8-belt summit loop and the 12-belt lower loop. The rim blocks placement and the ground at its foot stays usable.</p>
       </li>
       <li>
         <div>
@@ -421,6 +421,8 @@
       <h2 id="approved">The generated opening</h2>
       <p>Start with just the Core and Bastion Wall in a 128×96 world. The seed varies the painted cliffs, river, two iron deposits and one coal deposit. The opening camera keeps the clearing and both iron deposits clear of the HUD. Flat belts can reach all three deposits across 124 tested seeds and all four starting sizes.</p>
       <p>In <strong>F3 → World</strong>, choose a seed and a 9×9 to 15×15 starting area. Confirming <strong>Restart game</strong> replaces your game and clears progress. Cancel keeps it. Grid and balance changes apply immediately and survive restarts until you quit.</p>
+      <h3>Ground and river · Approved in play 31 Dec 2026</h3>
+      <p>Grass, soil and ochre scree blend across broader patches of ground. Softer banks frame the gravel ford. Belts still stay flat across the gravel and need steel spans over deep water.</p>
       <h3>1.0 · Quarry demo and belt routes</h3>
       <p>The prebuilt 48×32 quarry remains the visual reference for machinery, belts and HUD. The taller ledge and both loops are approved. The 12-belt ground loop and 8-belt summit loop close.</p>
       <p>At the approved eastern crossing, a five-tile belt across deep water on row 12 makes three steel spans. All five belts stay flat on the gravel ford on row 15.</p>
@@ -431,11 +433,11 @@
   </section>
 
   <aside aria-labelledby="review">
-    <h2 id="review">Why check the Bastion approach next?</h2>
-    <p>Approval of the larger opening moves the focus from finding iron to choosing where to defend. The factory can supply the wall, but the belt tests leave the enemy route unverified. Check that the ford leads to a defensible approach on each map before adding guns. Repeating ground and angular river bends remain open for polish.</p>
+    <h2 id="review">Why start with one cliff corner?</h2>
+    <p>With the ground and river approved in play, the next question is where the rock face ends and usable ground begins. One corner puts the summit, rim and foot side by side. Check that the belt preview matches all three before extending the artwork to every cliff shape.</p>
   </aside>
   <footer>
-    <time datetime="2026-12-30">Reviewed 30 Dec 2026</time>
+    <time datetime="2026-12-31">Reviewed 31 Dec 2026</time>
     <a href="#overview">All milestones ↑</a>
   </footer>
 </main>

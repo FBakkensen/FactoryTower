@@ -118,28 +118,41 @@ static const char *WGSL_QUAD =
 "    return mix(mix(hash(i), hash(i + vec2f(1,0)), f.x),\n"
 "               mix(hash(i + vec2f(0,1)), hash(i + vec2f(1,1)), f.x), f.y) - 0.5;\n"
 "}\n"
-"// Each lattice vertex selects a crop of the painting. Keep the sunlight\n"
-"// direction fixed, varying position and scale without mirroring the art.\n"
-"fn ground_crop(id: vec2f, p: vec2f, footprint: f32, weight: f32) -> vec3f {\n"
-"    if (weight == 0.0) { return vec3f(0.0); }\n"
+"// Pick a crop of the alpine painting and score how well its material fits\n"
+"// this part of the plateau. Use the same mip for classification at every zoom.\n"
+"fn ground_crop(id: vec2f, p: vec2f, footprint: f32, region: vec3f) -> vec4f {\n"
 "    let center = vec2f(id.x + id.y * 0.5, id.y * 0.8660254);\n"
-"    let shift = vec2f(hash(id + 17.0), hash(id + 43.0)) - 0.5;\n"
-"    let scale = 0.28 + 0.12 * hash(id);\n"
-"    // Reserve the entire feathered region plus 0.16 of warp on each side.\n"
-"    // Even the largest crops stay inside the non-tileable painting.\n"
-"    let room = 1.0 - vec2f(1.50, 1.68) * scale;\n"
-"    let uv = 0.5 + shift * room + (p - center) * scale;\n"
-"    return weight * textureSampleLevel(spr_tex, spr_samp, uv, log2(footprint * scale)).rgb;\n"
+"    let offset = vec2f(hash(id + 17.0), hash(id + 43.0));\n"
+"    // Favor the outer grass and rock shelves over the single central clearing.\n"
+"    let shift = smoothstep(vec2f(0), vec2f(1), offset) - 0.5;\n"
+"    let scale = 0.20 + 0.09 * hash(id);\n"
+"    // Rotate in the plane of the ground, keeping the sun on the left.\n"
+"    let angle = hash(id + 61.0) * 1.05 - 0.78;\n"
+"    let turn = mat2x2f(vec2f(cos(angle), sin(angle)), vec2f(-sin(angle), cos(angle)));\n"
+"    // Reserve 1 edge + sqrt(2) * 0.16 of warp on either side of the crop.\n"
+"    let uv = 0.5 + shift * (1.0 - 2.46 * scale) + turn * (p - center) * scale;\n"
+"    // In the alpine painting grass has little blue and scree is redder than dirt.\n"
+"    let area = textureSampleLevel(spr_tex, spr_samp, uv, 4.6).rgb;\n"
+"    let grass = 1.0 - smoothstep(0.24, 0.41, area.b / area.g);\n"
+"    let scree = 1.0 - smoothstep(0.49, 0.565, area.g / area.r);\n"
+"    let fit = dot(region, vec3f(grass, max(0.0, 1.0 - grass - scree), scree));\n"
+"    let rgb = textureSampleLevel(spr_tex, spr_samp, uv, log2(footprint * scale)).rgb;\n"
+"    return vec4f(rgb, fit);\n"
 "}\n"
 "@fragment fn fs_ground(in: VSOut) -> @location(0) vec4f {\n"
-"    // Average one source texel per pixel at 0.8 zoom. Derive mip levels\n"
-"    // from continuous world coordinates before selecting any crops.\n"
-"    let spacing = 1.25 * 0.34;\n"
+"    // Mip levels follow the unwarped world coordinates at every zoom.\n"
+"    let spacing = 0.30;\n"
 "    let p = in.uv / (vec2f(textureDimensions(spr_tex)) * spacing);\n"
 "    let footprint = length(dpdx(in.uv)) / spacing;\n"
-"    // Warp the boundaries on two scales, leaving stones and grass undistorted.\n"
-"    let q = p + 0.24 * vec2f(noise(p * 3.2), noise(p * 3.2 + 19.0))\n"
-"              + 0.08 * vec2f(noise(p * 14.0), noise(p * 14.0 + 51.0));\n"
+"    let q = p + 0.21 * vec2f(noise(p * 3.2), noise(p * 3.2 + 19.0))\n"
+"              + 0.08 * vec2f(noise(p * 14.0), noise(p * 14.0 + 51.0))\n"
+"              + 0.03 * vec2f(noise(p * 43.0), noise(p * 43.0 + 29.0));\n"
+"    // Broad connected areas of turf, open soil and weathered scree.\n"
+"    let s = mat2x2f(vec2f(0.60, 0.32), vec2f(-0.32, 0.60)) * q;\n"
+"    let field = noise(s) + 0.42 * noise(q * 1.46) + 0.20 * noise(s * 6.5);\n"
+"    let grass = smoothstep(-0.04, 0.18, field);\n"
+"    let scree = 1.0 - smoothstep(-0.30, -0.08, field);\n"
+"    let region = vec3f(grass, 1.0 - grass - scree, scree);\n"
 "    // Locate the three neighboring crops on an equilateral triangle grid.\n"
 "    let grid = vec2f(q.x - q.y * 0.57735027, q.y * 1.15470054);\n"
 "    let cell = floor(grid);\n"
@@ -149,13 +162,22 @@ static const char *WGSL_QUAD =
 "    let step = select(1.0, -1.0, upper);\n"
 "    let b = select(f, 1.0 - f, upper);\n"
 "    let bary = vec3f(1.0 - b.x - b.y, b);\n"
-"    // Only overlap near ties. A broad three-way blend would blur fine detail.\n"
-"    let peak = max(bary.x, max(bary.y, bary.z));\n"
-"    let weights = smoothstep(vec3f(peak - 0.135), vec3f(peak), bary);\n"
+"    let a = ground_crop(anchor, p, footprint, region);\n"
+"    let x = ground_crop(anchor + vec2f(step, 0), p, footprint, region);\n"
+"    let y = ground_crop(anchor + vec2f(0, step), p, footprint, region);\n"
+"    // Fade material preference to zero at the opposite edge. Since the peak\n"
+"    // is at least 1/3, a crop with zero barycentric weight cannot contribute.\n"
+"    let affinity = smoothstep(vec3f(0), vec3f(0.26), bary) * vec3f(a.a, x.a, y.a);\n"
+"    let score = bary + affinity * 0.84;\n"
+"    let peak = max(score.x, max(score.y, score.z));\n"
+"    let weights = smoothstep(vec3f(peak - 0.31), vec3f(peak), score);\n"
 "    let w = weights / dot(weights, vec3f(1.0));\n"
-"    var rgb = ground_crop(anchor, p, footprint, w.x)\n"
-"            + ground_crop(anchor + vec2f(step, 0), p, footprint, w.y)\n"
-"            + ground_crop(anchor + vec2f(0, step), p, footprint, w.z);\n"
+"    var rgb = a.rgb * w.x + x.rgb * w.y + y.rgb * w.z;\n"
+"    // Keep sunlit stones warm even where grass fills the gaps.\n"
+"    let tuft = 1.0 - smoothstep(0.20, 0.43, rgb.b / max(rgb.g, 0.001));\n"
+"    rgb *= vec3f(0.92, 0.94, 1.02) + grass * vec3f(-0.16, -0.06, -0.09)\n"
+"          + tuft * vec3f(-0.15, 0.0, 0.05) + scree * vec3f(0.03, -0.115, -0.13);\n"
+"    rgb *= 0.87 + 0.48 * rgb.g;\n"
 "    rgb *= pow(saturate(in.col.rgb), vec3f(2.2));\n"
 "    if (u.encode_srgb > 0.5) { rgb = pow(saturate(rgb), vec3f(1.0 / 2.2)); }\n"
 "    return vec4f(rgb, in.col.a);\n"
@@ -199,40 +221,64 @@ static const char *WGSL_QUAD =
 "    if (u.encode_srgb > 0.5) { rgb = pow(saturate(rgb), vec3f(1.0 / 2.2)); }\n"
 "    return vec4f(rgb, stone.a * alpha);\n"
 "}\n"
+"// Add lattice offsets as integers before hashing. Reassociating a float\n"
+"// offset with the hash multiply can change a rock into a pool at a join.\n"
+"fn river_noise(p: vec2f) -> f32 {\n"
+"    let i = vec2i(floor(p));\n"
+"    let f = smoothstep(vec2f(0), vec2f(1), p - vec2f(i));\n"
+"    let j = i + vec2i(1);\n"
+"    return mix(mix(hash(vec2f(i)), hash(vec2f(vec2i(j.x, i.y))), f.x),\n"
+"               mix(hash(vec2f(vec2i(i.x, j.y))), hash(vec2f(j)), f.x), f.y) - 0.5;\n"
+"}\n"
 "@fragment fn fs_river(in: VSOut) -> @location(0) vec4f {\n"
-"    // All coordinates are in tiles. Keep the bed fixed as the two currents slip past.\n"
 "    let p = in.uv;\n"
-"    let bend = noise(p * 0.67);\n"
-"    let bar = noise(p * vec2f(2.7, 1.65));\n"
-"    let detail = noise(p * 8.5);\n"
-"    let offset = vec2f(bend, noise(p * 0.54 + 13.0)) * 0.55;\n"
-"    let scatter = mat2x2f(vec2f(0.93, 0.37), vec2f(-0.37, 0.93));\n"
-"    let gravel = textureSample(material_tex, material_samp, scatter * (p + offset) / 7.0).rgb;\n"
-"    let stone = dot(gravel, vec3f(0.3, 0.6, 0.1));\n"
-"    let rough = bar * 0.32 + detail * 0.16 - (stone - 0.44) * 0.15;\n"
-"    let bank = in.col.x + clamp(bend * 0.65 + rough, -0.32, 0.32);\n"
-"    let alpha = smoothstep(-1.45, -0.21, bank + clamp(bend * 1.35 + bar * 0.55, -0.30, 0.68));\n"
-"    let ford = smoothstep(0.28, 0.72, in.col.y + clamp(rough + bend * 0.22, -0.17, 0.17));\n"
-"    let wet = smoothstep(-0.05, 0.12, bank);\n"
-"    let deep = smoothstep(0.06, 0.59, bank) * (1.0 - ford);\n"
+"    let bend = river_noise(p * 0.60);\n"
+"    let bar = river_noise(p * vec2f(2.4, 1.65));\n"
+"    let detail = river_noise(p * 9.5);\n"
+"    // Project the painted rocks into the same light and aspect as the plateau.\n"
+"    let q = vec2f(p.x - p.y, (p.x + p.y) * 0.536);\n"
+"    let scree = textureSample(material_tex, material_samp, q / 5.85).rgb;\n"
+"    let rock = textureSample(material_tex, material_samp, q / 10.1 + 0.34).rgb;\n"
+"    let cluster = river_noise(p * 0.87 + 9.4);\n"
+"    let gravel = mix(scree, rock, smoothstep(-0.14, 0.07, cluster + 0.22 * bar));\n"
+"    let stone = dot(gravel, vec3f(0.30, 0.59, 0.11)) - 0.44;\n"
+"    let chips = 0.18 * detail - 0.34 * stone;\n"
+"    let bank = in.col.x + clamp(0.65 * bend + 0.39 * bar + chips, -0.22, 0.22);\n"
+"    let ford = in.col.y + 0.76 * river_noise(p * 0.83 + 4.7) + 0.54 * bar + chips;\n"
+"    let shoal = smoothstep(-0.39, 0.82, ford);\n"
+"    let apron = bank + 0.91 * cluster + 0.34 * bar + chips + 0.34 * shoal;\n"
+"    let alpha = smoothstep(-2.0, -1.42, in.col.x) *\n"
+"        max(smoothstep(-1.30, -0.12, apron), smoothstep(-0.49, -0.06, bank));\n"
 "\n"
+"    // Pools stay fixed in the ford. Only deep water carries moving crests.\n"
 "    let flow = p + vec2f(bend * 0.37 + detail * 0.025, bar * 0.11);\n"
 "    let swift = textureSample(spr_tex, spr_samp, (flow - vec2f(0, u.time_sec * 0.82)) / 5.9).rgb;\n"
 "    let eddy = textureSample(spr_tex, spr_samp, (flow - vec2f(0, u.time_sec * 0.37)).yx / 4.7).rgb;\n"
-"    let current = mix(swift, eddy, 0.37 + bar * 0.34);\n"
-"    let river = current * vec3f(1.05, 0.83, 0.89) + vec3f(0.018, 0.022, 0.018);\n"
+"    let still = textureSample(spr_tex, spr_samp, (p + vec2f(bend, bar) * 0.17) / 5.3).rgb;\n"
+"    let current = mix(still, mix(swift, eddy, 0.37 + bar * 0.34), smoothstep(0.30, 0.66, in.col.w));\n"
+"    let river = current * vec3f(1.05, 0.83, 0.89) + vec3f(0.012, 0.021, 0.015);\n"
 "\n"
-"    // Low gravel shows through clear jade shallows. Break the surface with warmer high stones.\n"
-"    let shoal = textureSample(spr_tex, spr_samp, (p + offset) / 5.3).rgb;\n"
-"    let shoals = noise(p * vec2f(1.46, 1.84) + 8.0) + 0.59 * bar + 0.36 * detail;\n"
-"    let exposed = smoothstep(-0.34, 0.05, shoals + 0.48 * (stone - 0.4));\n"
-"    let bed = gravel * vec3f(0.81, 0.89, 0.93);\n"
-"    let shallows = mix(bed * vec3f(0.29, 0.56, 0.63) + shoal * 0.54, bed, exposed);\n"
-"    let dry = bed * (0.67 + bend * 0.22) * (1.0 - 0.38 * smoothstep(-0.38, 0.0, bank));\n"
-"    let shallows_edge = 1.0 - smoothstep(0.25, 0.84, bank);\n"
-"    let foam = smoothstep(0.19, 0.48, current.g + detail * 0.31 + bar * 0.15) * shallows_edge;\n"
+"    // Dark damp gravel grades into shallow jade pools. Gravel bars rise\n"
+"    // above the waterline in the middle of the crossing.\n"
+"    let shoals = river_noise(p * vec2f(1.18, 1.82) + 8.0) + 0.41 * bar;\n"
+"    let height = shoals + 0.55 * stone + 0.08 * detail\n"
+"                           + 0.42 * smoothstep(0.15, 2.45, ford) - 0.046;\n"
+"    let exposed = smoothstep(-0.10, 0.11, height);\n"
+"    let bed = gravel * vec3f(0.91, 0.94, 0.95);\n"
+"    let pool = bed * vec3f(0.18, 0.47, 0.54) + current * 0.52;\n"
+"    let contact = smoothstep(-0.26, 0.03, height) * (1.0 - exposed);\n"
+"    let shallows = mix(pool, bed, exposed * shoal) * (1.0 - 0.42 * contact * shoal);\n"
+"    let depth = bank + 0.72 * cluster + 0.25 * bar;\n"
+"    let deep = smoothstep(0.06, 0.72, depth) * (1.0 - shoal);\n"
+"    let wet = smoothstep(-0.09, 0.08, bank);\n"
+"    let shadow = smoothstep(-0.48, 0.0, bank) * (1.0 - smoothstep(0.0, 0.50, bank));\n"
+"    let dry = bed * mix(0.53 + bend * 0.45, 0.81, shoal);\n"
 "    var rgb = mix(dry, mix(shallows, river, deep), wet);\n"
-"    rgb = mix(rgb, vec3f(0.8, 0.93, 0.94), foam * deep);\n"
+"    rgb *= 1.0 - (0.49 + 0.39 * cluster) * shadow * (1.0 - shoal);\n"
+"    let rapids = smoothstep(0.04, 0.22, bank) * (1.0 - smoothstep(0.20, 0.75, depth));\n"
+"    let foam = smoothstep(0.15, 0.47, current.g + detail * 0.32 + bar * 0.11);\n"
+"    let crest = max(rapids, 3.4 * shoal) * (1.0 - shoal);\n"
+"    rgb = mix(rgb, vec3f(0.8, 0.93, 0.94), foam * wet * crest);\n"
 "    if (u.encode_srgb > 0.5) { rgb = pow(saturate(rgb), vec3f(1.0 / 2.2)); }\n"
 "    return vec4f(rgb, alpha);\n"
 "}\n";
@@ -2064,12 +2110,26 @@ static int has_channel(const uint8_t *row, int cols) {
 typedef struct {
     const uint8_t *terrain, *channel;
     int cols;
+    float ford;
 } RiverRow;
+
+// The ford spans the channel. Continue its gravel a little way up both
+// banks, measuring depth from either end of the crossing along the flow.
+static float ford_distance(const uint8_t *cells, int cols, int rows, int y) {
+    if (y < 0 || y >= rows) return -2.5f;
+    int ford = memchr(cells + y * cols, FT_FORD, cols) != NULL;
+    int d = 1;
+    while (d <= 2 && y >= d && y + d < rows &&
+           ford == (memchr(cells + (y - d) * cols, FT_FORD, cols) != NULL) &&
+           ford == (memchr(cells + (y + d) * cols, FT_FORD, cols) != NULL)) ++d;
+    return ford ? d - 0.5f : 0.5f - d;
+}
 
 static RiverRow river_row(const uint8_t *cells, int cols, int rows, int first, int last, int y) {
     int source = y < first ? first : y > last ? last : y;
     const uint8_t *channel = cells + source * cols;
-    return (RiverRow){ y < 0 || y >= rows ? channel : cells + y * cols, channel, cols };
+    return (RiverRow){ y < 0 || y >= rows ? channel : cells + y * cols, channel, cols,
+                       ford_distance(cells, cols, rows, y) };
 }
 
 static int river_cell(RiverRow row, int x) {
@@ -2077,22 +2137,29 @@ static int river_cell(RiverRow row, int x) {
     return row.terrain[x] == FT_CLIFF ? row.channel[x] : row.terrain[x];
 }
 
-/* Place mesh vertices at cell centers, so the interpolated distance
-   crosses zero at a bank and a ford can be resolved down to one tile. */
-static QuadVertex river_vertex(RiverRow row,
-                               int x, int y, float half_w, float half_h) {
-    int cell = river_cell(row, x);
-    int wet = in_channel(cell);
+// Signed horizontal distance in tiles, with room for the dry scree apron.
+static float bank_distance(RiverRow row, int x) {
+    int wet = in_channel(river_cell(row, x));
     int d = 1;
     while (d <= 2 && wet == in_channel(river_cell(row, x - d))
                   && wet == in_channel(river_cell(row, x + d))) ++d;
+    return wet ? d - 0.5f : 0.5f - d;
+}
+
+static QuadVertex river_vertex(RiverRow prev, RiverRow row, RiverRow next,
+                               int x, int y, float half_w, float half_h) {
+    int cell = river_cell(row, x);
+    // Round one-row steps without changing which side contains a tile center.
+    float bank = bank_distance(row, x);
+    float curve = 0.22f * (bank_distance(prev, x) + bank_distance(next, x) - 2 * bank);
+    float shore = bank + fminf(0.23f, fmaxf(-0.23f, curve));
     float soil = cell == FT_DRY_BED ||
                  (cell == FT_DRY && (river_cell(row, x - 1) == FT_DRY_BED ||
                                      river_cell(row, x + 1) == FT_DRY_BED));
     float tx = x + 0.5f, ty = y + 0.5f;
     float nx = ((tx - ty) * half_w - g_eng.cam_x) * g_eng.cam_zoom * 2 / g_eng.width;
     float ny = (g_eng.cam_y - (tx + ty) * half_h) * g_eng.cam_zoom * 2 / g_eng.height;
-    return (QuadVertex){ {nx, ny}, {tx, ty}, {wet ? d - 0.5f : 0.5f - d, cell == FT_FORD, soil, 0} };
+    return (QuadVertex){ {nx, ny}, {tx, ty}, {shore, row.ford, soil, cell == FT_RIVER} };
 }
 
 // Feather existing plateau soil across the former bed and its dry bank,
@@ -2119,14 +2186,16 @@ void ft_draw_river(const uint8_t *cells, int32_t cols, int32_t rows, float half_
     int x1 = (int)fminf(cols + 3, (cy + cx) * 0.5f + radius);
     int y0 = (int)floorf((cy - cx) * 0.5f - radius);
     int y1 = (int)ceilf((cy - cx) * 0.5f + radius);
+    RiverRow prev = river_row(cells, cols, rows, first, last, y0 - 1);
     RiverRow row = river_row(cells, cols, rows, first, last, y0);
+    RiverRow next = river_row(cells, cols, rows, first, last, y0 + 1);
     for (int y = y0; y < y1; ++y) {
-        RiverRow next = river_row(cells, cols, rows, first, last, y + 1);
-        QuadVertex a = river_vertex(row, x0, y, half_w, half_h);
-        QuadVertex b = river_vertex(next, x0, y + 1, half_w, half_h);
+        RiverRow after = river_row(cells, cols, rows, first, last, y + 2);
+        QuadVertex a = river_vertex(prev, row, next, x0, y, half_w, half_h);
+        QuadVertex b = river_vertex(row, next, after, x0, y + 1, half_w, half_h);
         for (int x = x0 + 1; x <= x1; ++x) {
-            QuadVertex c = river_vertex(row, x, y, half_w, half_h);
-            QuadVertex d = river_vertex(next, x, y + 1, half_w, half_h);
+            QuadVertex c = river_vertex(prev, row, next, x, y, half_w, half_h);
+            QuadVertex d = river_vertex(row, next, after, x, y + 1, half_w, half_h);
             if (a.col[2] || b.col[2] || c.col[2] || d.col[2])
                 push_quad(FT_TEX_GROUND_TILE, FT_BLEND_ALPHA,
                           ground_vertex(a, half_w, half_h), ground_vertex(c, half_w, half_h),
@@ -2136,7 +2205,9 @@ void ft_draw_river(const uint8_t *cells, int32_t cols, int32_t rows, float half_
             a = c;
             b = d;
         }
+        prev = row;
         row = next;
+        next = after;
     }
 }
 
