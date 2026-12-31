@@ -21,7 +21,7 @@ Automation is what carries the player smoothly across three scales within a run 
 ### Logistics & Ratio Math
 - **[Build and inspect machines](machine-interaction.md)** — Aim at the foundation, line up physical ports and follow cargo through the factory. Miner output depends on how much of its 2×2 footprint covers one resource.
 - **[Read the line by watching it](decisions.md#d-030--read-the-line-by-watching-it)** — Follow cargo around a bend and through a split. See gaps close behind a blocked machine and open as it clears. A busy smelter with ore waiting should look different from one waiting for ore or holding a plate it cannot send.
-- **Deterministic Calculable Numbers:** Exact, clean integer rates (`items/min`) so players can calculate and align miners, smelters, assemblers, belts, and turret fire rates cleanly.
+- **Exact rates.** Use integer simulation ticks and show exact capacities in items per minute, including [fractional rates at partial miner coverage](machine-interaction.md#choose-miner-coverage). Players can match supply to demand before building.
 - **In-Place Belt Tier Upgrade (`1× / 2× / 4×`):**
   - **Tier 1 — Quarry Steel-Apron Conveyor (`60/min` default):** Heavy steel plates built for outdoor quarry routes.
   - **Tier 2 — Reinforced Alloy Trough (`120/min`):** Faster twin-drive steel channel.

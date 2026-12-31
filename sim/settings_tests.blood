@@ -43,7 +43,7 @@ priv fn check_patch(w: World, center: CoreSite, ore: TileKind) {
         for x in (center.x - 1u64)..=(center.x + 1u64) {
             let c = w.cell(x, y)
             assert c.terrain == ore && c.elevation == 1u8 && c.build is .Empty
-            assert w.can_place(x, y, .Miner)
+            assert w.can_place_miner_tile(x, y) == (ore is .IronOre || ore is .CoalOre)
         }
     }
 }
@@ -108,7 +108,7 @@ priv fn flat_routes(w: World, site: CoreSite) -> Vec<Option<Dir>> {
             if !(c.build is .Empty) || c.elevation != 1u8 || !same_transport_level(c, w.cells[i]) { continue }
             if (c.terrain is .Ground || c.terrain is .Ford) && w.can_place(col, row, .RollerTrough) {
                 queue.push(next)
-            } else if !w.can_place(col, row, .Miner) { continue }
+            } else if !is_resource(c.terrain) || !w.can_place_miner_tile(col, row) { continue }
             routes[next] = .Some(d)
         }
     }
@@ -119,7 +119,15 @@ priv fn connect_miner(mut w: World, routes: [Option<Dir>], center: CoreSite) {
     for y in (center.y - 1u64)..=(center.y + 1u64) {
         for x in (center.x - 1u64)..=(center.x + 1u64) {
             let .Some(dir) = routes[cell_idx(w.width, x, y)] else { continue }
-            assert w.place(x, y, .Miner, dir)
+            // Keep the entire footprint inside the patch, with the
+            // chosen edge tile as the outlet to the first belt.
+            let ax = std.num.min(x, center.x)
+            let ay = std.num.min(y, center.y)
+            let outlet = SmelterTile { x: x, y: y }
+            let mirrored = smelter_ports(ax, ay, dir, false).outlet != outlet
+            assert smelter_ports(ax, ay, dir, mirrored).outlet == outlet
+            assert w.miner_site(ax, ay).coverage == 4
+            assert w.place_miner(ax, ay, dir, mirrored)
             let col = (x.to_i64() + dir.dx()).to_u64()
             let row = (y.to_i64() + dir.dy()).to_u64()
             while w.building_cell(col, row).build is .Empty {

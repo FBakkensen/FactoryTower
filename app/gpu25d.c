@@ -1352,7 +1352,8 @@ static uint64_t coverage[FT_TEX_COUNT][64];
 
 static int is_structure_sprite(int32_t tex) {
     return (tex >= FT_TEX_CORE && tex <= FT_TEX_WALL) ||
-           tex == FT_TEX_SMELTER_INNER || tex == FT_TEX_SMELTER_OUTER;
+           tex == FT_TEX_SMELTER_INNER || tex == FT_TEX_SMELTER_OUTER ||
+           (tex >= FT_TEX_MINER_INNER && tex <= FT_TEX_MINER_REAR);
 }
 
 int32_t ft_sprite_overlap(int32_t tex, float x, float y, float rx, float ry) {
@@ -1369,6 +1370,118 @@ int32_t ft_sprite_overlap(int32_t tex, float x, float y, float rx, float ry) {
     return 0;
 }
 
+/* Bake one pitch of two inward-turning crusher rolls once at load.
+   Coordinates are in the painted hopper's 512x448 reference frame. The
+   original ore, end bearings and front rim mask the moving steel. */
+typedef struct { float x, y, depth; } CrusherPoint;
+
+static CrusherPoint roll_point(int side, float axis, float angle, float radius) {
+    float x = radius * sinf(angle), y = -radius * cosf(angle);
+    return (CrusherPoint){
+        (side ? 346 : 214) + (side ? -1 : 1) * (0.90f*x + 0.39f*axis),
+        (side ? 157 : 168) + y + 0.21f*x - 0.27f*axis,
+        axis - 0.39f*x + 0.27f*y
+    };
+}
+
+static void crusher_face(uint8_t *frame, float *depth, const uint8_t *paint,
+                         CrusherPoint a, CrusherPoint b, CrusherPoint c, float light) {
+    float dx = b.x-a.x, dy = b.y-a.y, ex = c.x-a.x, ey = c.y-a.y;
+    float det = dx*ey - dy*ex;
+    if (fabsf(det) < 0.001f) return;
+    int x0 = (int)fminf(a.x, fminf(b.x,c.x)), x1 = (int)fmaxf(a.x, fmaxf(b.x,c.x));
+    int y0 = (int)fminf(a.y, fminf(b.y,c.y)), y1 = (int)fmaxf(a.y, fmaxf(b.y,c.y));
+    for (int sy = 2*y0; sy < 2*(y1+1); ++sy) {
+        for (int sx = 2*x0; sx < 2*(x1+1); ++sx) {
+            float x = 0.5f*sx + 0.25f, y = 0.5f*sy + 0.25f;
+            if (x < 168 || x > 375 || y < 82 || y > 186) continue;
+            float rim = 186 - (x < 259 ? 0.47f : 0.365f)*fabsf(x-259);
+            if (y > rim || y < 124 - (x-177)*0.231f || y < 82 + (x-324)*0.59f) continue;
+            float u = ((x-a.x)*ey - (y-a.y)*ex)/det;
+            float v = (dx*(y-a.y) - dy*(x-a.x))/det;
+            if (u < 0 || v < 0 || u+v > 1) continue;
+            float z = a.depth + u*(b.depth-a.depth) + v*(c.depth-a.depth);
+            int i = (sy-96)*512 + sx-256;
+            if (depth[i] < z) continue;
+            depth[i] = z;
+            // Keep the original painted steel grain and warm worn edges.
+            const uint8_t *src = paint + 4*((sy/2)*512+sx/2);
+            uint8_t *dst = frame + 4*i;
+            float recess = fminf(1, fabsf(x-280)*0.053f);
+            float shade = light * (1 - 0.003f*fmaxf(0,z)) * (0.25f + 0.75f*recess);
+            // The original hubs sit in front of the steel rolls.
+            float hx = x < 275 ? x-212 : 350-x;
+            float hy = y - (x < 275 ? 166 : 159) - 0.25f*hx;
+            float blend = fminf(1, fmaxf(0, (hx*hx+hy*hy - 1550)*0.004f));
+            blend *= fminf(1, (rim-y)*0.22f);
+            blend *= fminf(1, fmaxf(0, (178-y)*0.0625f));
+            for (int k = 0; k < 3; ++k) {
+                float metal = 95-9*k + 0.78f*src[k];
+                dst[k] = (uint8_t)fminf(255, 12 + shade*metal + 0.14f*src[k]);
+            }
+            dst[3] = (uint8_t)(255*blend);
+        }
+    }
+}
+
+static int build_crusher_atlas(const uint8_t *paint) {
+    uint8_t *atlas = calloc(1024*640, 4);
+    float *depth = malloc(512*320*sizeof(float));
+    uint8_t *frame = malloc(512*320*4);
+    if (!atlas || !depth || !frame) { free(frame); free(depth); free(atlas); return 0; }
+    const float pitch = 6.283185307f / 12;
+    // Alternating cutter rings. Each tooth has a steep bite, a bevel,
+    // a narrow polished land and a long trailing face.
+    const float phase[] = {0, 0.20f, 0.26f, 0.36f, 0.87f, 1};
+    const float radius[] = {41, 54, 55, 55, 41, 41};
+    const float shade[] = {0.14f, 1.14f, 0.95f, 0.68f, 0.14f};
+    for (int f = 0; f < 16; ++f) {
+        for (int i = 0; i < 512*320; ++i) depth[i] = 1000;
+        memset(frame, 0, 512*320*4);
+        for (int side = 0; side < 2; ++side) {
+            for (int ring = 0; ring < 4; ++ring) {
+                float axis = 8 + ring*16;
+                CrusherPoint hub = roll_point(side, axis, 0, 0);
+                for (int tooth = 0; tooth < 12; ++tooth) {
+                    float base = pitch * (tooth + f/16.0f + side*0.5f + ring*0.15f);
+                    for (int k = 0; k < 5; ++k) {
+                        float t = base + phase[k]*pitch, r = base + phase[k+1]*pitch;
+                        CrusherPoint a = roll_point(side,axis,t,radius[k]);
+                        CrusherPoint b = roll_point(side,axis,r,radius[k+1]);
+                        CrusherPoint c = roll_point(side,axis+14,r,radius[k+1]);
+                        CrusherPoint d = roll_point(side,axis+14,t,radius[k]);
+                        float lit = shade[k] * fmaxf(0.18f, 0.47f + 0.62f*cosf(t-0.18f));
+                        crusher_face(frame,depth,paint,hub,a,b,0.24f);
+                        crusher_face(frame,depth,paint,a,b,c,lit);
+                        crusher_face(frame,depth,paint,c,d,a,lit);
+                    }
+                }
+            }
+        }
+        // Downsample the four subpixel samples, weighted by coverage.
+        uint8_t *tile = atlas + 4*((f/4)*160*1024+(f%4)*256);
+        for (int y = 0; y < 160; ++y) {
+            for (int x = 0; x < 256; ++x) {
+                uint8_t *dst = tile + 4*(y*1024+x);
+                unsigned sum[4] = {0};
+                for (int i = 0; i < 4; ++i) {
+                    const uint8_t *src = frame + 4*((2*y+i/2)*512 + 2*x+i%2);
+                    for (int k = 0; k < 3; ++k) sum[k] += src[k]*src[3];
+                    sum[3] += src[3];
+                }
+                if (!sum[3]) continue;
+                for (int k = 0; k < 3; ++k) dst[k] = sum[k]/sum[3];
+                dst[3] = sum[3]/4;
+            }
+        }
+    }
+    free(frame);
+    upload_sprite_texture(FT_TEX_DRUMS, "tex_crusher_rolls", atlas, 1024, 640, 1, g_eng.linear_mip_sampler);
+    free(depth);
+    free(atlas);
+    return 1;
+}
+
 static int load_disk_sprites(void) {
     struct { int id; const char *path; const char *label; } list[] = {
         { FT_TEX_RIVER_WATER, "assets/sprites/river_water.png", "tex_river_water" },
@@ -1383,6 +1496,9 @@ static int load_disk_sprites(void) {
         { FT_TEX_SMELTER_INNER, "assets/sprites/smelter_inner.png", "tex_smelter_inner" },
         { FT_TEX_SMELTER_OUTER, "assets/sprites/smelter_outer.png", "tex_smelter_outer" },
         { FT_TEX_MINER,   "assets/sprites/miner.png",         "tex_miner" },
+        { FT_TEX_MINER_INNER, "assets/sprites/miner_inner.png", "tex_miner_inner" },
+        { FT_TEX_MINER_OUTER, "assets/sprites/miner_outer.png", "tex_miner_outer" },
+        { FT_TEX_MINER_REAR,  "assets/sprites/miner_rear.png",  "tex_miner_rear" },
         { FT_TEX_WALL,    "assets/sprites/wall.png",          "tex_wall" },
         { FT_TEX_BRIDGE,  "assets/sprites/bridge.png",        "tex_bridge" },
         { FT_TEX_CORNER,   "assets/sprites/belt_turn.png",     "tex_corner" },
@@ -1411,6 +1527,11 @@ static int load_disk_sprites(void) {
             free(rgba);
             if (!canvas) return 0;
             rgba = canvas;
+        }
+        if (list[i].id == FT_TEX_MINER_INNER &&
+            (w != 512 || h != 448 || !build_crusher_atlas(rgba))) {
+            free(rgba);
+            return 0;
         }
         if (is_structure_sprite(list[i].id)) {
             uint64_t *mask = coverage[list[i].id];

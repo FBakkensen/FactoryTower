@@ -14,9 +14,17 @@
 
 **[Logistics view approved in play](roadmap.html#network) · 2026-12-31.** Ordinary games start and restart empty-handed. Select a belt or splitter to see the network behind machines before and during a drag. **[L](../README.md#controls)** toggles the view independently.
 
+## Miner placement
+
+**[2×2 miner approved in play](roadmap.html#miner) · 2026-12-31.** Press **3** and aim at a grid intersection. The preview shows the resource, [coverage and exact rate](machine-interaction.md#choose-miner-coverage). Cover one to four tiles of iron or coal and leave the rest on clear ground. **R** turns the single outlet and **F** moves it to the other lane. The [visible chute](../design/assets/miner-lanes.md) meets the belt on the lane marked by the amber arrow. The crusher teeth move with mining progress, slowing under reduced power and stopping when the output fills.
+
+**Two iron tiles supply one smelter at default balance**
+
+- Look for **Iron · 2/4 · 30/min**. The miner still needs 6 MW. At full power with an open belt, one ore leaves the outlet every two seconds.
+
 ## Smelter placement
 
-**[2×2 smelter approved in play](roadmap.html#smelter) · 2026-12-31.** In ordinary play, **4** previews a 2×2 smelter centred on the nearest grid intersection. **R** turns the preview and **F** swaps lanes. The preview marks the ore intake in cyan and the opposite plate outlet in amber. Once built, the [painted chute](../design/assets/smelter-lanes.md) meets the belt in the selected lane. Turn on **L** to see both arrows again. [All four tiles](../sim/smelter.blood) share one inventory, work cycle and power draw. Removing any tile clears the whole machine. The miner still occupies one tile. The prebuilt quarry keeps its original compact fixtures.
+**[2×2 smelter approved in play](roadmap.html#smelter) · 2026-12-31.** In ordinary play, **4** previews a 2×2 smelter centred on the nearest grid intersection. **R** turns the preview and **F** swaps lanes. The preview marks the ore intake in cyan and the opposite plate outlet in amber. Once built, the [painted chute](../design/assets/smelter-lanes.md) meets the belt in the selected lane. Turn on **L** to see both arrows again. [All four tiles](../sim/smelter.blood) share one inventory, work cycle and power draw. Removing any tile clears the whole machine. The prebuilt quarry keeps its original compact fixtures.
 
 ## Starting belts on machines
 
@@ -24,7 +32,7 @@
 
 **Seed 0 · The first plate reaches the Core**
 
-- The [input check](../app/main.blood) starts on the miner at (48, 40) and turns the ore belt south at (56, 40). A smelter centred on the intersection (56, 43) takes ore at (56, 42).
+- The [input check](../app/main.blood) starts on the miner’s outlet tile at (48, 40) and turns the ore belt south at (56, 40). A smelter centred on the intersection (56, 43) takes ore at (56, 42).
 - Halfway through the batch, it clicks the working smelter and drags from the outlet across (56, 44) and (56, 45). The first plate reaches the Core six seconds after completion.
 
 ## Reaching a belt behind a smelter

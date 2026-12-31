@@ -21,7 +21,7 @@ One complete, replayable **Zone 1 Starting Pocket** (Scale 1: Tight & Tactical) 
   - **T1 Roller-Trough** — `60 items/min` (`1/sec`, auto-bridges rivers/gaps) · `0 MW`
   - **Splitter / Merger** — divides cleanly (`60 → 30+30`, `60 → 20+20+20`, etc.) · `0 MW`
 - **Resources & Production:**
-  - **Ore Miner** — `60/m` Raw Iron or Coal · `6 MW`
+  - **Ore Miner** — [2×2 footprint](machine-interaction.md#choose-miner-coverage) · `15/min` per iron or coal tile, up to `60/min` · `6 MW` at any coverage
   - **Blast Smelter** — `30/m Ore → 30/m Iron Plate` (`2×` = `1` full T1 Trough) · `6 MW`
   - **Ordnance Press** — `60/m Plate → 60/m Shells` · `12 MW`
   - **Tech Assembler** — `24/m Plate + 12/m Salvage → 12/m Tech Pack` · `12 MW`

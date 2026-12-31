@@ -133,12 +133,14 @@ Lock the simulation core to **60 TPS** (`3,600 ticks/min`) with **zero floats** 
   |---|---|---|
   | `240/m` | `15` | T3 Mag-Track Pallet Rail |
   | `120/m` | `30` | T2 Reinforced Alloy Trough |
-  | `60/m` | `60` | T1 Quarry Steel-Apron Conveyor, Ore Miner, Ordnance Press |
+  | `60/m` | `60` | T1 Quarry Steel-Apron Conveyor, Ore Miner at full coverage, Ordnance Press |
   | `30/m` | `120` | Blast Smelter, Coal Boiler fuel, 2-way T1 split |
   | `24/m` | `150` | Tech Assembler plate input |
   | `20/m` | `180` | 3-way T1 split (`60 → 20+20+20`) |
   | `15/m` | `240` | Twin Autocannon (4× per full T1 line) |
   | `12/m` | `300` | Tech Assembler output/salvage, Twin Autocannon (5× per T1 line) |
+
+- **[Miner coverage](machine-interaction.md#choose-miner-coverage)** — Multiply the full cycle length in ticks by four before dividing by the covered resource tile count. Keep the [configured rate](../sim/balance.blood) in quarter items per minute for the preview. Preserve progress through power interruptions and rate changes.
 
 - **Sub-Tile Belt Coordinates (`240` units/tile):**
   - Define `TILE_UNITS = 240` (`2⁴ × 3 × 5`, cleanly divisible by `2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 24, 30, 60`).
@@ -152,7 +154,7 @@ Lock the simulation core to **60 TPS** (`3,600 ticks/min`) with **zero floats** 
 
 **Two busy smelters deliver 60 plates in the second minute**
 
-- Generate seed 0 at 128×96 with default rates. Run east from miner (48,41) through splitter (50,41) and smelter A (53,41) to (56,41). Branch south at the splitter to (50,44), then east through smelter B (53,44) to (56,44). Both east-facing smelters occupy columns 53 and 54. Each sends plates through one belt in column 55. Run south down column 56 from row 41 through the merge at row 44 to the Core pad (56,46).
+- Generate seed 0 at 128×96 with default rates. Cover iron in columns 47–48 and rows 40–41. Mirror the east-facing miner so its outlet sits at (48,41). Run east through splitter (50,41) and smelter A (53,41) to (56,41). Branch south at the splitter to (50,44), then east through smelter B (53,44) to (56,44). Both east-facing smelters occupy columns 53 and 54. Each sends plates through one belt in column 55. Run south down column 56 from row 41 through the merge at row 44 to the Core pad (56,46).
 - With everything placed before tick 1, the first minute yields 60 ore, 41 plates made and 28 delivered. In the second minute no belt cargo waits.
 - Add belt (51,41) just before tick 1,440 instead. The first minute yields 60 ore, 32 plates made and 18 delivered. In the second minute each of the five lower belts from (50,42) around the bend to (52,44) has at least one stationary item for 1,800 ticks in total. The belt at (56,43) records 1,740 such ticks.
 - Over ticks 3,601–7,200 both runs mine 60 ore, make 30 plates per smelter at full utilization and deliver 60 plates at 60-tick intervals. Count a wait when the same item on a tile makes no progress for a tick. A queue can persist when supply equals demand.

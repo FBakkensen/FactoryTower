@@ -21,9 +21,9 @@ Open `docs/roadmap.html` in a browser to see how playtesting shapes the plan. Fo
 
 Run `./factorytower` to start on seed 0 with a 9×9 clearing around the Core in a **128×96 world**. Two iron deposits and one coal deposit lie outside the clearing. You can reach all three by flat belt. Pan past the quarry to find more building space between the ridges.
 
-1. Look for blue-grey iron. Press **3** and point at the edge of a deposit. Use **R** to aim the [quarry miner](design/assets/quarry-crusher.md) at open ground for its first belt, then click to place it.
+1. Press **3** and aim at a grid intersection on the edge of the blue-grey iron. Cover two iron tiles and two clear ground tiles to preview **30 ore/min**, enough for one smelter at default settings. Use **R** to turn the miner and **F** to move its amber outlet to the other lane. Leave room for a belt and click to build.
 2. Press **1** to [drag an ore belt from the miner](#controls). Press **4** and aim at a grid intersection beside its last belt. Line up the smelter’s cyan intake with the belt. **R** rotates the preview and **F** moves both ports to the other lane. Click to build, then use **1** to run a belt from the amber outlet to any edge of the Core pad.
-3. Watch **IRON PLATE** for the number of plates finished in the last 60 seconds of game time. During the first minute it shows the count since the game started and the elapsed time. **Made** tracks the total for this game. At [default balance](#balance), one miner can feed two smelters through a [splitter](design/assets/quarry-junctions.md) for a total of 60 plates per minute.
+3. Watch **IRON PLATE** for the number of plates finished in the last 60 seconds of game time. During the first minute it shows the count since the game started and the elapsed time. **Made** tracks the total for this game. At [default balance](#balance), a miner covering four iron tiles can feed two smelters through a [splitter](design/assets/quarry-junctions.md) for a total of 60 plates per minute.
 
 ### Quarry demo
 
@@ -68,7 +68,7 @@ In ordinary play you start and restart empty-handed with logistics view off. Pic
 | **`1`–`5`** or **Click Build Dock** | Select Belt / Splitter / Miner / Smelter / Wall |
 | **`L`** or **Logistics** at the bottom of the last dock slot | Toggle logistics view with any tool or empty hands |
 | **`R`** or the arrow above **Logistics** | Rotate placement direction |
-| **`F`** | Mirror the 2×2 smelter preview across its direction of travel |
+| **`F`** | Mirror the miner or smelter preview to swap port lanes |
 | **`Tab`** (Core and river tests only) | Switch seeds at the same camera position and zoom. Both keep their edits until you confirm a restart or quit. |
 | **`F3`** | Open or close [Debug settings](#debug-settings). The simulation stops while the panel is open. |
 | **`Space`** · **`M`** · **`Esc`** | Pause · Mute audio · Close settings if open, otherwise quit |
@@ -77,9 +77,11 @@ In ordinary play you start and restart empty-handed with logistics view off. Pic
 
 Turn the view on manually to keep it on across tool changes. If you turn it off while routing, it stays off even when switching between belts and splitters. Choose a different tool and return to belts or splitters to open it automatically again.
 
-**Placing a smelter.** All four tiles must be clear. Green marks valid tiles and red marks obstructions. A blocked tile prevents placement and leaves the existing line and cargo untouched. Only the marked intake accepts ore. Right-click any of the four tiles to remove the entire smelter, including its stock and work in progress.
+**Placing a miner or smelter.** Both 2×2 previews snap to the nearest grid intersection. A blocked tile prevents placement and leaves the existing line and cargo untouched. A smelter needs four clear tiles and accepts ore only at its cyan intake. Right-click any foundation tile to remove the whole machine, including its stock and work in progress.
 
-**Starting a belt on a machine.** With **1** selected, point at the base of a miner or smelter until the amber output arrow appears. Hold the left mouse button on the miner or any tile of the smelter and drag out through the marked outlet before turning. If you start in the wrong direction, keep holding and move into line with the arrow.
+**Choosing a mining site.** Cover one to four tiles of iron or coal, with clear ground under the rest. Mixing resources blocks placement. Each matching tile adds [a quarter of the configured output](docs/machine-interaction.md#choose-miner-coverage). The power rating stays the same. Watch the crusher teeth to see when mining slows or stops.
+
+**Starting a belt on a machine.** Press **1** and point at any foundation tile of a miner or smelter. Hold the left mouse button and drag out through the amber outlet before turning. If you start in the wrong direction, keep holding and move into line with the arrow.
 
 **Reaching a belt behind a smelter.** With logistics view off, point at the belt’s ground tile. Structures in the way fade smoothly so you can see the outline and moving ore. Right-click to remove the outlined belt. Point at the smelter’s base to see the furnace solid again, with cyan arrows for incoming belts and amber for output.
 
@@ -94,7 +96,7 @@ On **Balance**, use **−** and **+** to tune the factory immediately. Changes s
 | Setting | Default | Choices |
 |---|---|---|
 | Belt speed (also bridges and splitters) | 60 items/min | 30, 60, 120, 180 or 240 |
-| Miner output | 60 ore/min | 15, 30, 60 or 120 |
+| Miner output (full coverage) | 60 ore/min | 15, 30, 60 or 120 |
 | Smelter output | 30 plates/min | 15, 30, 60 or 120 |
 | Smelter buffer | 2 ore | 1–8 ore |
 | Core supply | 24 MW | 1–60 MW |

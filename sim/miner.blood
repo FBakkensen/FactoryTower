@@ -1,0 +1,77 @@
+namespace sim
+
+@derive(Copy, Eq)
+pub struct MinerSite {
+    pub valid: bool = false,
+    pub mixed: bool = false,
+    pub coverage: u64 = 0,
+    pub resource: TileKind = .Ground,
+}
+
+pub fn is_resource(t: TileKind) -> bool {
+    t is .IronOre || t is .CoalOre || t is .CopperOre || t is .CrystalOre
+}
+
+// One byte keeps the map at 64 bytes per tile. The low two bits
+// store coverage minus one, with zero reserved for non-miners.
+priv fn deposit_code(resource: TileKind, coverage: u64) -> u8 {
+    let code = match resource {
+        .IronOre => 4u64,
+        .CoalOre => 8u64,
+        .CopperOre => 12u64,
+        .CrystalOre => 16u64,
+        _ => return 0,
+    }
+    (code + coverage - 1).to_u8()
+}
+
+pub fn Cell.coverage(c: Cell) -> u64 {
+    if c.deposit == 0 { 0 } else { c.deposit.to_u64() % 4 + 1 }
+}
+
+pub fn Cell.resource(c: Cell) -> TileKind {
+    match c.deposit / 4 {
+        1 => .IronOre,
+        2 => .CoalOre,
+        3 => .CopperOre,
+        4 => .CrystalOre,
+        _ => .Ground,
+    }
+}
+
+pub fn World.miner_anchor(w: World, x: u64, y: u64) -> Option<SmelterTile> {
+    let .Some(a) = w.machine_anchor(x, y) else { return .None }
+    if w.cell(a.x, a.y).build is .Miner { .Some(a) } else { .None }
+}
+
+pub fn World.can_place_miner_tile(w: World, x: u64, y: u64) -> bool {
+    if x >= w.width || y >= w.height { return false }
+    let c = w.building_cell(x, y)
+    c.build is .Empty && c.cargo_count() == 0 && (c.terrain is .Ground || c.terrain is .IronOre || c.terrain is .CoalOre)
+}
+
+/// Resolve the material independently of the anchor terrain. Keep coverage
+/// and conflicts available to the preview even when another tile is blocked.
+pub fn World.miner_site(w: World, x: u64, y: u64) -> MinerSite {
+    if x >= w.width || y >= w.height { return MinerSite {} }
+    let site = MinerSite { valid: true }
+    for row in y..=y + 1 {
+        for col in x..=x + 1 {
+            if !w.can_place_miner_tile(col, row) { site.valid = false }
+            if col >= w.width || row >= w.height { continue }
+            let t = w.cell(col, row).terrain
+            if !is_resource(t) { continue }
+            if site.coverage == 0 { site.resource = t }
+            if t != site.resource { site.mixed = true }
+            site.coverage += 1
+        }
+    }
+    site.valid = site.valid && !site.mixed && site.coverage > 0
+    site
+}
+
+pub fn World.place_miner(mut w: World, x: u64, y: u64, dir: Dir, mirrored: bool) -> bool {
+    if !w.place(x, y, .Miner, dir) { return false }
+    w.cells[cell_idx(w.width, x, y)].mirrored = mirrored
+    true
+}

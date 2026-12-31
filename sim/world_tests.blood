@@ -374,7 +374,7 @@ priv fn check_smelter_route(seed: u64, clearance: u64) needs { std.r#test.Assert
     let miner_x = iron.x + 1u64
     let miner_y = iron.y + 1u64
     assert miner_x < split_x && miner_y < upper_y
-    place_factory_part(mut w, miner_x, miner_y, .Miner, .South)
+    place_factory_part(mut w, iron.x, iron.y, .Miner, .South)
     for y in (miner_y + 1u64)..upper_y { place_factory_part(mut w, miner_x, y, .RollerTrough, .South) }
     for x in miner_x..split_x { place_factory_part(mut w, x, upper_y, .RollerTrough, .East) }
     place_factory_part(mut w, split_x, upper_y, .Splitter, .East)

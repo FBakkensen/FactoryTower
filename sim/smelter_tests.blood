@@ -96,17 +96,17 @@ test "direct ore arrives on completion and starts work next tick in either updat
         let sy = if dir is .East { 41u64 } else { 40u64 }
         for offset in [false, true] {
             let w = World.generate(WorldSettings {})
-            assert w.place(mx, 41, .Miner, dir)
+            assert w.place_miner(if dir is .East { 48 } else { 47 }, 40, dir, dir is .East)
             assert w.place_smelter(sx, sy, dir, offset)
             for _ in 0..w.balance.miner_period() { w.step_tick() }
             assert w.total_ore_mined == 1 && !w.cell(sx, sy).worked
             if offset {
-                assert w.cell(mx, 41).out_item is .IronOre
+                assert w.building_cell(mx, 41).out_item is .IronOre
                 for _ in 0..w.balance.smelter_period() { w.step_tick() }
                 assert w.cell(sx, sy).in_count == 0 && w.total_plates_smelted == 0
-                assert w.total_ore_mined == 1 && w.cell(mx, 41).out_item is .IronOre
+                assert w.total_ore_mined == 1 && w.building_cell(mx, 41).out_item is .IronOre
             } else {
-                assert w.cell(sx, sy).in_count == 1 && w.cell(mx, 41).out_item is .None
+                assert w.cell(sx, sy).in_count == 1 && w.building_cell(mx, 41).out_item is .None
                 w.step_tick()
                 assert w.cell(sx, sy).worked && w.cell(sx, sy).work_ticks == 1000
                 for _ in 1..w.balance.smelter_period() { w.step_tick() }

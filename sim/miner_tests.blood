@@ -1,0 +1,165 @@
+namespace sim
+
+// A small ordinary map for long cadence checks. Fill the deposit from
+// the far corner, leaving the anchor on ground for all partial miners.
+priv fn miner_patch(coverage: u64, resource: TileKind) -> World {
+    let w = World.generate(WorldSettings {})
+    w.core_site = .None
+    w.width = 6
+    w.height = 6
+    w.cells = Vec.filled(36, Cell {})
+    for i in 0..coverage {
+        w.cells[cell_idx(w.width, 3 - i % 2, 3 - i / 2)].terrain = resource
+    }
+    assert w.place(0, 0, .Core, .East)
+    w
+}
+
+test "miner needs a single supported deposit, ordinary ground and four unobstructed tiles" {
+    let w = miner_patch(0, .IronOre)
+    assert !w.can_place(2, 2, .Miner)
+    for bad in [TileKind.CopperOre, .CrystalOre, .River, .Ford, .Cliff, .Plateau] {
+        w.cells[21].terrain = bad
+        assert !w.can_place_miner_tile(3, 3) && !w.place(2, 2, .Miner, .East)
+        w.cells[14].terrain = .IronOre
+        assert !w.place(2, 2, .Miner, .North)
+        w.cells[14].terrain = .Ground
+    }
+    w.cells[21].terrain = .CoalOre
+    w.cells[15].terrain = .IronOre
+    assert w.miner_site(2, 2).mixed && !w.place_miner(2, 2, .East, true)
+    w.cells[35].terrain = .IronOre
+    assert !w.can_place(5, 5, .Miner) && !w.can_place(6, 6, .Miner)
+    w.cells[7].terrain = .IronOre
+    assert !w.can_place(0, 0, .Miner)
+}
+
+test "every miner corner protects cargo, resolves one machine and removes its entire footprint" {
+    for y in 2u64..=3 {
+        for x in 2u64..=3 {
+            let w = miner_patch(2, .CoalOre)
+            let terrain = w.cell(x, y).terrain
+            assert w.place(x, y, .RollerTrough, .East)
+            seed_ore(mut w, x, y)
+            let cargo = w.cell(x, y)
+            assert !w.place(2, 2, .Miner, .East) && w.cell(x, y) == cargo
+            assert w.remove(x, y)
+            assert w.place_miner(2, 2, .East, true)
+            assert w.miner_anchor(x, y) == .Some(SmelterTile { x: 2, y: 2 })
+            assert w.smelter_anchor(x, y).is_none()
+            assert w.cell(x, y).terrain == terrain
+            let miner = w.building_cell(x, y)
+            assert miner.mirrored && miner.resource() is .CoalOre && miner.coverage() == 2
+            assert w.power_demand_mw == w.balance.value(.MinerPower)
+            for tool in [BuildKind.Wall, .Splitter, .RollerTrough, .Smelter, .Miner] {
+                assert !w.place(x, y, tool, .South)
+            }
+            assert w.remove(x, y) && w.power_demand_mw == 0
+            assert w.cell(2, 2).coverage() == 0 && w.cell(x, y).terrain == terrain
+            assert w.can_place(2, 2, .Miner)
+        }
+    }
+}
+
+test "both lanes on all miner edges deliver only at the outlet, stall against a reverse belt and resume sideways" {
+    for d in [Dir.North, .East, .South, .West] {
+        for mirror in [false, true] {
+            let w = miner_patch(1, .CoalOre)
+            assert w.place_miner(2, 2, d, mirror)
+            let port = smelter_ports(2, 2, d, mirror).outlet
+            let x = (port.x.to_i64() + d.dx()).to_u64()
+            let y = (port.y.to_i64() + d.dy()).to_u64()
+            let other_x = if d.dx() == 0 { 5 - x } else { x }
+            let other_y = if d.dy() == 0 { 5 - y } else { y }
+            assert w.place(other_x, other_y, .RollerTrough, d)
+            assert w.place(x, y, .RollerTrough, d.right().right())
+            for _ in 0..240 { w.step_tick() }
+            assert w.cell(2, 2).worked && w.cell(2, 2).out_item is .Coal
+            for _ in 0..250 { w.step_tick() }
+            let idle = w.cell(2, 2)
+            assert !idle.worked && w.balance.miner_progress(idle) == 0.0
+            assert w.total_ore_mined == 1 && w.count_items_in_world() == 1
+            assert w.cell(other_x, other_y).cargo_count() == 0 && w.cell(x, y).cargo_count() == 0
+            assert w.place(x, y, .RollerTrough, d.right())
+            w.step_tick()
+            assert w.cell(x, y).cargo(0).item is .Coal && w.cell(x, y).cargo(0).entry_dir == .Some(d)
+            assert w.cell(2, 2).worked && w.cell(2, 2).work_ticks == 1000 && w.cell(2, 2).out_item is .None
+            assert w.count_items_in_world() == w.total_ore_mined
+        }
+    }
+}
+
+test "all miner rates and coverages deliver exact quarter rates over four minutes" {
+    let b = Balance.default().stepped(.MinerRate, false).stepped(.MinerRate, false)
+    for rate in [15u64, 30, 60, 120] {
+        for tiles in 1u64..=4 {
+            let w = miner_patch(tiles, .IronOre)
+            w.set_balance(b)
+            assert w.miner_site(2, 2) == MinerSite { valid: true, coverage: tiles, resource: .IronOre }
+            assert w.place(2, 2, .Miner, .East)
+            assert w.place(4, 2, .Core, .East)
+            let period = 4 * TICKS_PER_MIN / (rate * tiles)
+            assert b.miner_cycle(tiles) == period && b.miner_rate_quarters(tiles) == rate * tiles
+            assert w.power_demand_mw == b.value(.MinerPower)
+            for tick in 1u64..=(4 * TICKS_PER_MIN) {
+                w.step_tick()
+                let c = w.cell(2, 2)
+                assert c.worked && c.work_ticks == (tick % period) * 1000
+                assert w.total_ore_mined == tick / period && w.total_items_delivered == w.total_ore_mined
+                let frame = (b.miner_progress(c) * 64.0).to_u64()
+                assert frame == (tick % period) * 64 / period
+            }
+            assert w.total_ore_mined == rate * tiles && w.count_items_in_world() == 0
+        }
+        b = b.stepped(.MinerRate, true)
+    }
+}
+
+test "partial miner holds fractional work through power loss and live rate changes" {
+    let w = miner_patch(3, .IronOre)
+    assert w.place(2, 2, .Miner, .East)
+    let b = Balance { core_mw: 2 }
+    w.set_balance(b)
+    for _ in 0..121 { w.step_tick() }
+    let before = w.cell(2, 2)
+    assert before.worked && before.work_ticks == 40333 && before.work_remainder > 0
+    let phase = b.miner_progress(before)
+    assert phase > 0.5 && phase < 0.51
+    let slow = b.stepped(.MinerRate, false).stepped(.MinerRate, false)
+    w.set_balance(slow)
+    assert slow.miner_progress(w.cell(2, 2)) == phase
+    w.set_balance(b)
+    assert w.cell(2, 2) == before
+    let fast = b.stepped(.MinerRate, true)
+    w.set_balance(fast)
+    w.power_supply_mw = 0
+    for _ in 0..120 { w.step_tick() }
+    assert !w.cell(2, 2).worked && fast.miner_progress(w.cell(2, 2)) == phase
+    w.recompute_power()
+    for _ in 0..59 { w.step_tick() }
+    assert w.total_ore_mined == 0 && w.cell(2, 2).worked
+    w.step_tick()
+    assert w.total_ore_mined == 1 && w.cell(2, 2).out_item is .IronOre
+    let remainder = fast.miner_progress(w.cell(2, 2))
+    assert remainder > 0.0 && remainder < 0.01
+    w.step_tick()
+    assert !w.cell(2, 2).worked && fast.miner_progress(w.cell(2, 2)) == remainder
+}
+
+test "the edge of a starter patch mines two tiles and feeds a passing belt from the side" {
+    let settings = WorldSettings {}
+    let w = World.generate(settings)
+    let iron = starter_deposits(settings).first_iron
+    let x = iron.x + 1
+    let y = iron.y
+    assert w.miner_site(x, y) == MinerSite { valid: true, coverage: 2, resource: .IronOre }
+    assert w.place_miner(x, y, .East, true)
+    assert w.place(x + 2, y + 1, .RollerTrough, .South)
+    for _ in 0..119 { w.step_tick() }
+    assert w.total_ore_mined == 0
+    w.step_tick()
+    let belt = w.cell(x + 2, y + 1)
+    assert belt.dir is .South && belt.cargo_count() == 1
+    assert belt.cargo(0).item is .IronOre && belt.cargo(0).entry_dir == .Some(.East)
+    assert w.total_ore_mined == 1 && w.count_items_in_world() == 1
+}

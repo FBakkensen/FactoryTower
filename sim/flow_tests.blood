@@ -4,7 +4,7 @@ namespace sim
 // one southbound delivery belt from (56,44) to the north edge of the pad.
 priv fn player_line(late: bool) -> World {
     let w = World.generate(WorldSettings {})
-    assert w.place(48, 41, .Miner, .East)
+    assert w.place_miner(47, 40, .East, true)
     assert w.place(49, 41, .RollerTrough, .East)
     assert w.place(50, 41, .Splitter, .East)
     assert w.place(50, 42, .RollerTrough, .South)
@@ -38,8 +38,8 @@ priv fn check_stock(w: World, flowing: bool) {
     // All cargo is inside this rectangle. Ore in process stays in the input count.
     let ore = 0u64
     let plates = 0u64
-    for y in 41u64..46u64 {
-        for x in 48u64..57u64 {
+    for y in 40u64..46u64 {
+        for x in 47u64..57u64 {
             let c = w.cell(x, y)
             check_lane_pitch(c)
             ore += c.in_count
@@ -120,7 +120,7 @@ priv fn check_player_line(late: bool) {
         if tick > TICKS_PER_MIN {
             assert next_a.work_ticks == (a + 1000) % 120000
             assert next_b.work_ticks == (b + 1000) % 120000
-            assert next_a.worked && next_b.worked && w.cell(48, 41).worked
+            assert next_a.worked && next_b.worked && w.building_cell(48, 41).worked
         }
     }
     assert upper.count == 30 && lower.count == 30

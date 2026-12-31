@@ -16,15 +16,17 @@ If artwork hides any part of the target, preview footprint, drag path or relevan
 
 ## Place and turn a machine
 
-The [smelter](STATUS.md#smelter-placement) occupies **2×2 tiles**. The miner still occupies one tile and is planned to use the same footprint. Show valid tiles in green and obstructions in red. Never overwrite infrastructure or cargo.
+In ordinary play, **3** previews a [miner](STATUS.md#miner-placement) and **4** a [smelter](STATUS.md#smelter-placement). Both occupy **2×2 tiles** around the nearest grid intersection. Green marks resource tiles for a miner and clear tiles for a smelter. Pale outlines mark ordinary ground under a miner. Red marks obstructions or conflicting deposits. Never overwrite infrastructure or cargo.
 
 Each physical port occupies one tile along an edge. Its artwork and actual transfer point must coincide. A miner has one output. A smelter has one input and one output on opposite edges, aligned for a straight path through the same lane.
 
-**R** turns the preview 90° and **F** mirrors the smelter preview, swapping both ports to the other lane. Turning a placed machine is planned for empty hands. Artwork, ports and preview must agree in all eight orientations. Turning or mirroring a placed machine keeps the same occupied tiles, stock, progress and power state. Recompute connections immediately.
+**R** turns the preview 90° and **F** mirrors it, moving the miner’s outlet or both smelter ports to the other lane. Artwork, ports and preview must agree in all eight orientations.
+
+Turning and mirroring a placed machine with empty hands is planned. Keep the same occupied tiles, stock, progress and power state. Recompute connections immediately.
 
 ## Choose miner coverage
 
-Cover one to four tiles of a single resource. The remaining tiles must be ordinary buildable ground. Reject mixed deposits and highlight the conflicting tiles. Preview the exact production rate. Each covered resource tile contributes a quarter of the configured full rate. Apply that fraction to [production timing](decisions.md#d-031--exact-rates-and-feedback) without rounding away progress. Operating power stays at the full rating.
+Cover one to four tiles of iron or one to four tiles of coal. The rest must be clear, ordinary ground. Reject mixed deposits and highlight the conflicting tiles. Preview the exact rate at full power with room for output. Each covered resource tile contributes a quarter of the [F3 miner rate](../README.md#balance). The miner still draws its full rated power at partial coverage.
 
 **A miner rated at 60 ore/min produces 15–60 ore/min with uninterrupted work**
 
@@ -32,6 +34,12 @@ Cover one to four tiles of a single resource. The remaining tiles must be ordina
 - 2 iron tiles give 30/min, one every 120 ticks.
 - 3 iron tiles give 45/min, one every 80 ticks.
 - 4 iron tiles give 60/min, one every 60 ticks.
+
+**At the lowest F3 rate, one coal tile gives 3.75 coal/min**
+
+- Set miner output to 15/min. With full power and a clear outlet, one piece takes 960 ticks (16 seconds). Keep the fractional rate in the preview and [production timing](decisions.md#d-031--exact-rates-and-feedback).
+
+Drive the toothed drums from progress through the mining cycle. Less power or less coverage slows them down. A full output, zero power or a pause stops them. Resume from the same point when work continues.
 
 ## Connect a line
 

@@ -37,7 +37,11 @@ enum {
     FT_TEX_ALPINE_OUTCROPS = 30,
     FT_TEX_SMELTER_INNER = 31,
     FT_TEX_SMELTER_OUTER = 32,
-    FT_TEX_COUNT       = 33
+    FT_TEX_MINER_INNER = 33,
+    FT_TEX_MINER_OUTER = 34,
+    FT_TEX_MINER_REAR  = 35,
+    FT_TEX_DRUMS       = 36,
+    FT_TEX_COUNT       = 37
 };
 
 enum {

@@ -1372,7 +1372,7 @@ test "the first iron patch accepts a miner directly from the opening view" {
                 demo.step(FtInput { tool_pressed: 3, mouse_x: p.x, mouse_y: p.y, wheel_y: 1.0 }, 0.0)
                 assert qa_hover_matches(demo.ui, iron.x, iron.y)
                 qa_click(mut demo, p)
-                assert demo.world.cell(iron.x, iron.y).build is .Miner
+                assert demo.world.building_cell(iron.x, iron.y).build is .Miner
             }
         }
     }
@@ -1447,7 +1447,8 @@ test "short-window restarts leave both iron seams clickable at minimum zoom" {
                 inp.mouse_y = p.y
                 demo.step(inp, 0.0)
                 assert qa_hover_matches(demo.ui, x, y)
-                assert demo.world.cell(x, y).build is .Miner
+                assert demo.world.building_cell(x, y).build is .Miner
+                assert demo.world.remove(x, y)
             }
         }
     }
@@ -2087,11 +2088,11 @@ test "logistics distinguishes open chutes, reverse feeds and direct machine tran
 test "logistics draws a direct miner handoff once from either side while local inspection keeps the intake" {
     for dir in [sim.Dir.East, .West] {
         let w = sim.World.generate(sim.WorldSettings {})
-        let x = if dir == .East { 50u64 } else { 47u64 }
-        assert w.place(49, 41, .Miner, dir)
+        let x = if dir == .East { 50u64 } else { 46u64 }
+        assert w.place_miner(48, 41, dir, dir == .West)
         assert w.place_smelter(x, 41, dir, dir == .West)
         let ports: Vec<Port> = []
-        network_ports(w, tile_pos(49, 41), w.cell(49, 41), mut ports)
+        network_ports(w, tile_pos(48, 41), w.cell(48, 41), mut ports)
         assert ports.len() == 1 && ports[0].output && ports[0].direct && ports[0].side == dir
         let edge = port_position(ports[0])
         network_ports(w, tile_pos(x, 41), w.cell(x, 41), mut ports)
@@ -2174,17 +2175,17 @@ test "four-tile furnace snaps the preview and placement to the nearest surface c
                     let s = world_to_screen(p.x, p.y, ui.cam, 1280.0, 720.0)
                     let hover = FtInput { tool_pressed: 4, mouse_x: s.x, mouse_y: s.y }
                     step_ui_interaction(mut w, mut ui, hover, 0.12)
-                    assert ui.smelter_anchor == tile_pos(55, 42) && preview_smelter(ui, w)
+                    assert ui.machine_anchor == tile_pos(55, 42) && preview_machine(ui, w)
                     step_ui_interaction(mut w, mut ui, qa_mouse_input(s.x, s.y, 1, 1, 0), 0.12)
-                    assert w.cell(55, 42).build is .Smelter && !preview_smelter(ui, w)
-                    assert w.smelter_anchor(ui.hover_gx, ui.hover_gy) == .Some(sim.SmelterTile { x: 55, y: 42 })
+                    assert w.cell(55, 42).build is .Smelter && !preview_machine(ui, w)
+                    assert w.machine_anchor(ui.hover_gx, ui.hover_gy) == .Some(sim.SmelterTile { x: 55, y: 42 })
                     step_ui_interaction(mut w, mut ui, FtInput { mouse_x: s.x, mouse_y: s.y, mouse_right_pressed: 1 }, 0.12)
                     assert w.can_place(55, 42, .Smelter)
                 }
             }
         }
-        assert snapped_smelter(tile_to_world(56.51, 42.49)) == tile_pos(56, 41)
-        assert snapped_smelter(tile_to_world(0.10, 0.05)) == TilePos { x: -1, y: -1 }
+        assert snapped_machine(tile_to_world(56.51, 42.49)) == tile_pos(56, 41)
+        assert snapped_machine(tile_to_world(0.10, 0.05)) == TilePos { x: -1, y: -1 }
     }
 }
 
@@ -2203,12 +2204,12 @@ test "four-tile furnace preview and hover follow the real lane in all eight orie
                     rotate_pressed: if turn == 0 && !mirrored { 0 } else { 1 },
                     mirror_pressed: if turn == 0 && mirrored { 1 } else { 0 } }
                 step_ui_interaction(mut w, mut ui, action, 0.12)
-                assert ui.place_dir == dir && ui.smelter_mirrored == mirrored && ui.ports.len() == 2
+                assert ui.place_dir == dir && ui.machine_mirrored == mirrored && ui.ports.len() == 2
                 assert ui.ports[0].belt == input && !ui.ports[0].connected && !ui.ports[0].output
                 assert ui.ports[1].belt == output && !ui.ports[1].connected && ui.ports[1].output
                 // Project the near edge at deck height back onto the 512×482
                 // painting. It must meet the channel between throat and lip.
-                let art = furnace_sprite(ui.place_dir, ui.smelter_mirrored)
+                let art = furnace_sprite(ui.place_dir, ui.machine_mirrored)
                 let inner = art.tex == TEX_SMELTER_INNER
                 assert inner || art.tex == TEX_SMELTER_OUTER
                 let throat = if inner { Vec2 { x: 297.0, y: 394.0 } } else { Vec2 { x: 427.0, y: 342.0 } }
@@ -2261,4 +2262,178 @@ test "four-tile furnace starts a belt from the chosen outlet on every base tile"
             }
         }
     }
+}
+
+test "miner preview shows exact coverage at low settings and rejects conflicting or unsupported seams" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    let b = w.balance.stepped(.MinerRate, false).stepped(.MinerRate, false)
+    let labels = ["Iron  ·  1/4  ·  3.75/min", "Iron  ·  2/4  ·  7.5/min", "Iron  ·  3/4  ·  11.25/min", "Iron  ·  4/4  ·  15/min"]
+    for i in 0u64..4 {
+        w.cells[sim.cell_idx(w.width, 55 + i % 2, 42 + i / 2)].terrain = .IronOre
+        let site = w.miner_site(55, 42)
+        assert miner_hint(b, site) == labels[i]
+        assert w.place_miner(55, 42, .South, false)
+        assert w.cell(55, 42).coverage() == i + 1
+        assert w.remove(56, 43)
+    }
+    w.cells[sim.cell_idx(w.width, 56, 42)].terrain = .CoalOre
+    assert miner_hint(b, w.miner_site(55, 42)) == "Mixed deposits"
+    for i in 0u64..4 {
+        w.cells[sim.cell_idx(w.width, 55 + i % 2, 42 + i / 2)].terrain = .CrystalOre
+    }
+    assert miner_hint(b, w.miner_site(55, 42)) == "Blocked"
+}
+
+test "all eight miner lanes have one true output reachable from every tile of the base" {
+    provide { GpuHost } {
+        let w = sim.World.generate(sim.WorldSettings {})
+        let center = tile_to_world(49.0, 42.0)
+        let cam = Camera25D { x: center.x, y: center.y, zoom: 1.0 }
+        for mirrored in [false, true] {
+            for dir in [sim.Dir.East, .South, .West, .North] {
+                let ui = UiState { cam: cam, tool: .Miner, place_dir: dir, machine_mirrored: !mirrored }
+                step_ui_interaction(mut w, mut ui, FtInput { mouse_x: 640.0, mouse_y: 360.0, mirror_pressed: 1 }, 0.1)
+                let lane = sim.smelter_ports(48, 41, dir, mirrored).outlet
+                let output = TilePos { x: lane.x.to_i64() + dir.dx(), y: lane.y.to_i64() + dir.dy() }
+                assert ui.machine_anchor == tile_pos(48, 41) && ui.machine_mirrored == mirrored
+                assert ui.ports.len() == 1 && ui.ports[0].output && ui.ports[0].belt == output
+                step_ui_interaction(mut w, mut ui, qa_mouse_input(640.0, 360.0, 1, 1, 0), 0.1)
+                assert w.cell(48, 41).build is .Miner && has_feeder(w, output.x, output.y, dir)
+                let opposite = sim.smelter_ports(48, 41, dir, !mirrored).outlet
+                assert !has_feeder(w, opposite.x.to_i64() + dir.dx(), opposite.y.to_i64() + dir.dy(), dir)
+                let art = miner_sprite(dir, mirrored)
+                if dir == .West || dir == .North { assert art.tex == TEX_MINER_REAR }
+                else if lane.x == 49 && lane.y == 42 { assert art.tex == TEX_MINER_INNER }
+                else { assert art.tex == TEX_MINER_OUTER }
+                for x in 48u64..=49 {
+                    for y in 41u64..=42 {
+                        let drag = UiState { cam: cam }
+                        let start = qa_tile_center(x, y, cam, 1280.0, 720.0)
+                        step_ui_interaction(mut w, mut drag, qa_mouse_input(start.x, start.y, 1, 1, 0), 0.1)
+                        assert drag.drag_prev_x == lane.x.to_i64() && drag.drag_prev_y == lane.y.to_i64()
+                        let ox = output.x.to_u64()
+                        let oy = output.y.to_u64()
+                        let next = qa_tile_center(ox, oy, cam, 1280.0, 720.0)
+                        step_ui_interaction(mut w, mut drag, qa_mouse_input(next.x, next.y, 1, 0, 0), 0.1)
+                        assert w.cell(ox, oy).build is .RollerTrough && w.cell(ox, oy).dir == dir
+                        assert w.remove(ox, oy)
+                    }
+                }
+                assert w.remove(49, 42)
+            }
+        }
+    }
+}
+
+test "crusher motion follows accumulated work and stops on a blocked outlet" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    assert w.place_miner(48, 41, .East, false)
+    let period = w.balance.miner_cycle(w.cell(48, 41).coverage())
+    for _ in 0..period / 8 { w.step_tick() }
+    let working = w.cell(48, 41)
+    assert working.worked && drum_frame(w.balance, working) > 0
+    assert cycle_percent(w.balance, working) >= 10 && cycle_percent(w.balance, working) <= 13
+    for _ in 0..period { w.step_tick() }
+    let stopped = w.cell(48, 41)
+    assert !stopped.worked && stopped.out_item is .IronOre
+    for _ in 0..15 {
+        w.step_tick()
+        assert drum_frame(w.balance, w.cell(48, 41)) == drum_frame(w.balance, stopped)
+    }
+    assert w.place(50, 41, .RollerTrough, .East)
+    for _ in 0..period / 8 { w.step_tick() }
+    assert drum_frame(w.balance, w.cell(48, 41)) == drum_frame(w.balance, working)
+}
+
+test "logistics separates facing sockets only across the same physical edge" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    let ports: Vec<Port> = []
+    for left in [sim.BuildKind.Miner, .Smelter] {
+        for right in [sim.BuildKind.Miner, .Smelter] {
+            for aligned in [true, false] {
+                assert w.place(46, 40, left, .East)
+                if right is .Miner { assert w.place_miner(48, 40, .West, aligned) }
+                else { assert w.place_smelter(48, 40, .West, aligned) }
+                network_ports(w, tile_pos(46, 40), w.cell(46, 40), mut ports)
+                let a = ports[ports.len() - 1]
+                network_ports(w, tile_pos(48, 40), w.cell(48, 40), mut ports)
+                let b = ports[ports.len() - 1]
+                assert a.facing_machine == aligned && b.facing_machine == aligned
+                assert !a.connected && !b.connected
+                let p = port_position(a)
+                let q = port_position(b)
+                let dx = p.x - q.x
+                let dy = p.y - q.y
+                assert dx * dx + dy * dy > 2.0 * 23.0 * 23.0
+                ports.clear()
+                machine_ports(w, tile_pos(46, 40), .East, false, left is .Miner, true, mut ports)
+                let preview = port_position(ports[ports.len() - 1])
+                let center = tile_to_world(48.0, 40.5)
+                assert preview.x == center.x && preview.y == center.y
+                assert w.remove(46, 40) && w.remove(48, 40)
+            }
+        }
+    }
+}
+
+test "logistics separates incompatible machine sockets including two intakes" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    let ports: Vec<Port> = []
+    for dir in [sim.Dir.West, .East] {
+        assert w.place_smelter(46, 40, dir, dir == .West)
+        assert w.place_smelter(48, 40, .East, false)
+        network_ports(w, tile_pos(46, 40), w.cell(46, 40), mut ports)
+        let a = if dir == .West { ports[0] } else { ports[1] }
+        network_ports(w, tile_pos(48, 40), w.cell(48, 40), mut ports)
+        let b = ports[0]
+        assert a.facing_machine && b.facing_machine && !a.connected && !b.connected
+        assert port_position(a).x != port_position(b).x
+        assert w.remove(46, 40) && w.remove(48, 40)
+    }
+}
+
+test "a fractional miner rate under reduced power never rounds above its rating or down to false zero" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    w.set_balance(w.balance.stepped(.MinerRate, false).stepped(.MinerRate, false))
+    assert w.place_miner(46, 39, .East, false)
+    let c = w.cell(46, 39)
+    assert c.coverage() == 1
+    w.power_supply_mw = 23
+    w.power_demand_mw = 24
+    assert building_spec(w, c).starts_with("3.59/m of 3.75/m")
+    assert miner_estimate(15, sim.POWER_SCALE - 1) == "3.75/m"
+    assert miner_estimate(15, sim.POWER_SCALE / 100) == "0.04/m"
+    assert miner_estimate(15, 1) == "<0.01/m"
+    assert miner_estimate(15, 0) == "0/m"
+    assert miner_estimate(30, sim.POWER_SCALE / 2) == "3.75/m"
+    assert miner_estimate(45, sim.POWER_SCALE / 2) == "5.63/m"
+    w.set_balance(sim.Balance.default().stepped(.MinerRate, true))
+    w.power_supply_mw = 23
+    w.power_demand_mw = 24
+    assert building_spec(w, c).starts_with("28.75/m of 30/m")
+    w.set_balance(sim.Balance.default())
+    w.power_supply_mw = 12
+    w.power_demand_mw = 24
+    assert building_spec(w, c).starts_with("7.5/m of 15/m")
+}
+
+test "miner cycle percent uses exact millitick boundaries through completion" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    assert w.place_miner(48, 41, .East, false)
+    let period = w.balance.miner_cycle(w.cell(48, 41).coverage())
+    assert period == 60
+    for tick in 0u64..period {
+        let c = w.cell(48, 41)
+        assert cycle_percent(w.balance, c) == tick * 100 / period
+        w.step_tick()
+    }
+    assert cycle_percent(w.balance, w.cell(48, 41)) == 0
+    let c = w.cell(48, 41)
+    c.work_ticks = 5999
+    c.work_remainder = 1
+    assert cycle_percent(w.balance, c) == 9
+    c.work_ticks = 6000
+    assert cycle_percent(w.balance, c) == 10
+    c.work_ticks = 59999
+    assert cycle_percent(w.balance, c) == 99
 }

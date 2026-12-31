@@ -223,20 +223,21 @@ pub fn World.is_core_pad(world: World, x: u64, y: u64) -> bool {
 
 priv fn building_index(world: World, x: u64, y: u64) -> u64 {
     if world.core_pad_at(x, y) is .Some(site) { return cell_idx(world.width, site.x, site.y) }
-    if world.smelter_anchor(x, y) is .Some(a) { return cell_idx(world.width, a.x, a.y) }
+    if world.machine_anchor(x, y) is .Some(a) { return cell_idx(world.width, a.x, a.y) }
     cell_idx(world.width, x, y)
 }
 
-/// Resolve a Core pad or a smelter footprint to the one powered machine.
+/// Resolve a Core pad or a machine footprint to the one powered machine.
 pub fn World.building_cell(world: World, x: u64, y: u64) -> Cell {
     world.cells[building_index(world, x, y)]
 }
 
 pub fn World.can_place(world: World, x: u64, y: u64, kind: BuildKind) -> bool {
     if x >= world.width || y >= world.height { return false }
+    if kind is .Miner && !world.compact_quarry { return world.miner_site(x, y).valid }
     if kind is .Smelter && !world.compact_quarry { return smelter_fits(world, x, y) }
     let c = world.building_cell(x, y)
-    if c.build is .Smelter && !world.compact_quarry { return kind is .Empty }
+    if machine(c.build) && !world.compact_quarry { return kind is .Empty }
     if c.terrain is .Cliff { return false }
     if c.build is .Core { return false }
     if c.terrain is .Plateau { return kind is .RollerTrough || kind is .Empty }
@@ -244,7 +245,7 @@ pub fn World.can_place(world: World, x: u64, y: u64, kind: BuildKind) -> bool {
     match kind {
         .Empty => true,
         .Core => world.core_site.is_none() && c.terrain is .Ground,
-        .Miner => c.terrain is .IronOre || c.terrain is .CoalOre || c.terrain is .CopperOre || c.terrain is .CrystalOre,
+        .Miner => is_resource(c.terrain),
         .RollerTrough => true, // Auto-bridges over River tiles!
         .Splitter => !(c.terrain is .River),
         .Smelter => !(c.terrain is .River),
@@ -254,10 +255,19 @@ pub fn World.can_place(world: World, x: u64, y: u64, kind: BuildKind) -> bool {
 
 pub fn World.place(mut world: World, x: u64, y: u64, kind: BuildKind, dir: Dir) -> bool {
     if !world.can_place(x, y, kind) { return false }
-    if kind is .Empty && world.smelter_anchor(x, y).is_some() { return world.remove(x, y) }
+    if kind is .Empty && world.machine_anchor(x, y).is_some() { return world.remove(x, y) }
     let idx = cell_idx(world.width, x, y)
     let c = world.cells[idx]
     c.mirrored = false
+    c.deposit = 0
+    if kind is .Miner {
+        if world.compact_quarry {
+            c.deposit = deposit_code(c.terrain, 4)
+        } else {
+            let site = world.miner_site(x, y)
+            c.deposit = deposit_code(site.resource, site.coverage)
+        }
+    }
     c.build = kind
     c.dir = dir
     c.is_bridge = (kind is .RollerTrough) && (c.terrain is .River)
@@ -283,6 +293,7 @@ pub fn World.remove(mut world: World, x: u64, y: u64) -> bool {
     c.mirrored = false
     if c.build is .Empty { return false }
     c.build = .Empty
+    c.deposit = 0
     c.is_bridge = false
     c.clear_cargo()
     c.next_input = .North
@@ -375,9 +386,9 @@ priv fn feeds_smelter(w: World, x: u64, y: u64, dir: Dir) -> bool {
     in_bounds(w.width, w.height, nx, ny) && w.smelter_accepts(nx.to_u64(), ny.to_u64(), dir)
 }
 
-priv fn step_miner(mut world: World, idx: u64, saturation: u64) {
-    let x = idx % world.width
-    let y = idx / world.width
+priv fn step_miner(mut world: World, idx: u64, port: SmelterTile, saturation: u64) {
+    let x = port.x
+    let y = port.y
     let c = world.cells[idx]
     c.worked = false
     // Try to output previously finished item first
@@ -387,8 +398,9 @@ priv fn step_miner(mut world: World, idx: u64, saturation: u64) {
         }
     }
     if c.out_item is .None {
-        if advance_work(mut c, world.balance.miner_ticks, saturation) {
-            let produced = match c.terrain {
+        let cycle = world.balance.miner_cycle(c.coverage())
+        if advance_work(mut c, cycle, saturation) {
+            let produced = match c.resource() {
                 .IronOre => ItemKind.IronOre,
                 .CoalOre => ItemKind.Coal,
                 _ => ItemKind.IronOre,
@@ -419,20 +431,20 @@ pub fn World.step_tick(mut world: World) {
     for y in 0..h {
         for x in 0..w {
             let idx = cell_idx(w, x, y)
-            if world.cells[idx].build is .Empty { continue }
+            if !machine(world.cells[idx].build) { continue }
             let c = world.cells[idx]
             c.worked = false
+            let port = if world.compact_quarry { SmelterTile { x: x, y: y } } else { smelter_ports(x, y, c.dir, c.mirrored).outlet }
 
             if c.build is .Miner {
                 // A direct handoff is an end-of-tick delivery. Let the smelter
                 // finish its own batch first, whichever side the miner is on.
-                if !world.compact_quarry && feeds_smelter(world, x, y, c.dir) {
+                if !world.compact_quarry && feeds_smelter(world, port.x, port.y, c.dir) {
                     direct.push(idx)
                 } else {
-                    step_miner(mut world, idx, saturation)
+                    step_miner(mut world, idx, port, saturation)
                 }
             } else if c.build is .Smelter {
-                let port = if world.compact_quarry { SmelterTile { x: x, y: y } } else { smelter_ports(x, y, c.dir, c.mirrored).outlet }
                 if !(c.out_item is .None) {
                     if try_accept(mut world, c, port.x, port.y, c.dir, c.out_item) {
                         c.out_item = .None
@@ -453,7 +465,11 @@ pub fn World.step_tick(mut world: World) {
             }
         }
     }
-    for idx in direct { step_miner(mut world, idx, saturation) }
+    for idx in direct {
+        let c = world.cells[idx]
+        let port = smelter_ports(idx % w, idx / w, c.dir, c.mirrored).outlet
+        step_miner(mut world, idx, port, saturation)
+    }
 }
 
 pub fn World.count_items_in_world(world: World) -> u64 {
@@ -496,7 +512,10 @@ pub fn World.state_hash(world: World) -> u64 {
             h = (h ^ c.third) * 1099511628211u64
             h = (h ^ (c.held.to_u64() + c.following.to_u64() * 65536)) * 1099511628211u64
         }
-        if c.build is .Smelter && !world.compact_quarry {
+        if machine(c.build) && !world.compact_quarry {
+            if c.build is .Miner {
+                h = (h ^ c.deposit.to_u64()) * 1099511628211u64
+            }
             let lane = if c.mirrored { 1u64 } else { 0u64 }
             h = (h ^ (i * 8 + input_rank(Dir.North, c.dir) * 2 + lane)) * 1099511628211u64
         }
