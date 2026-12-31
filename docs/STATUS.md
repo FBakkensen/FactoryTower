@@ -10,6 +10,13 @@
 
 [F3 → World](../README.md#world-and-grid) lets you edit the seed and starting area. **Restart game** asks for confirmation. **Discard progress and restart** replaces the current game with a fresh Core and wall. **Cancel** keeps all progress. Close the panel to discard the draft and restore the previous pause state.
 
+## Two-smelter flow
+
+**Four belts wait while both smelters keep working · 2026-12-31.** [Seed 0 simulation trace](simulation-research.md#42-logistics-checks) at default rates, measured in the second minute.
+
+- Connect both branches before startup and no cargo waits at a belt exit. Connect the upper input just before tick 1440 and four belts on the lower bend wait together for 60 of every 120 ticks.
+- In both runs each smelter works every tick and makes 30 plates. The Core receives 60. [D-030](decisions.md#d-030--read-the-line-by-watching-it) sets the goal for making these waits and the continuing furnace work visible in play.
+
 ## Factory balance
 
 Open [F3 → Balance](../README.md#balance) to tune transport capacity, miner and smelter rates, Core supply, each machine’s power draw and the smelter input buffer. Balance and **Global grid** changes take effect immediately, survive restarts and reset on quit.

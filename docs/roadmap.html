@@ -116,14 +116,14 @@
       font-size: 15px; text-align: center; padding-block: 6px; align-self: start;
       border: 1px solid #62563d; border-radius: 4px;
     }
-    .steps li:first-child {
+    .steps li.current {
       padding: 18px; border: 1px solid #836639; border-radius: 6px;
       background: linear-gradient(115deg, #353125, #252928 66%);
       grid-template-columns: 38px 1fr;
     }
-    .steps li:first-child::before { background: var(--brass); color: var(--iron) }
-    .steps li:first-child p { max-width: 86ch }
-    .steps :where(li:first-child) > .check { grid-column: 2 }
+    .steps li.current::before { background: var(--brass); color: var(--iron) }
+    .steps li.current p { max-width: 86ch }
+    .steps :where(li.current) > .check { grid-column: 2 }
     .steps li:last-child { border-bottom: none }
     .checks { grid-column: 2; display: grid; grid-template-columns: 1fr 1fr; gap: 16px }
     .checks p, .check { border-left: 2px solid #406462; padding-left: 14px; align-self: start }
@@ -184,8 +184,8 @@
       .spine li:not(:last-child)::after { left: 15px; top: 36px; width: 2px; height: calc(100% - 32px) }
       .spine li:first-child::after { background: linear-gradient(var(--water), var(--brass)) }
       .status { font-size: 11px }
-      .steps li, .steps li:first-child { grid-template-columns: 32px 1fr; gap: 12px }
-      .steps li:first-child { padding: 13px }
+      .steps li, .steps li.current { grid-template-columns: 32px 1fr; gap: 12px }
+      .steps li.current { padding: 13px }
       .steps .check { grid-column: 2 }
       .checks { grid-column: 1 / -1 }
       .stage { display: block }
@@ -219,8 +219,8 @@
       .brand svg { display: none }
       .links { gap: 9px }
       .spine a { gap: 8px }
-      .steps li:first-child { padding: 12px }
-      .steps li, .steps li:first-child { gap: 10px }
+      .steps li.current { padding: 12px }
+      .steps li, .steps li.current { gap: 10px }
       .steps li > div:first-child { display: contents }
       .steps h3 { align-self: center; margin: 0 }
       .steps li > div:first-child p, .steps .check { grid-column: 1 / -1 }
@@ -272,7 +272,7 @@
       </a></li>
       <li class="upcoming"><a href="#next">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 17 10 4l5 8 3-5 4 8M7 9l3 2 3-2M2 21q3-3 6-1t6 0 8-1"/></svg>
-        <span class="status">In progress</span><strong>1.5 Terrain</strong>
+        <span class="status">Next</span><strong>Iron logistics</strong>
       </a></li>
       <li><a href="#production">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V9l3-6 3 6v11zm0-11h6m-6 8h6m4 3V9l3-6 3 6v11zm0-11h6m-6 8h6"/></svg>
@@ -293,17 +293,49 @@
     </ol>
   </nav>
 
-  <section id="next" aria-labelledby="terrain">
+  <section id="next" aria-labelledby="logistics">
+    <div class="split">
+      <p class="label">Next · Logistics</p>
+      <a href="#terrain">Terrain and first delivery ↓</a>
+    </div>
+    <h2 id="logistics">Follow the iron through two smelters</h2>
+    <p>Before adding more machines or combat, make it possible to tell where cargo goes and when a furnace actually stops.</p>
+    <ol class="steps" role="list">
+      <li class="current">
+        <div>
+          <h3>Show the route each item takes</h3>
+          <p>First reproduce the seed 0 line in a headless test. Compare starting with both branches connected and adding the upper input just before tick 1440. Record each handoff and every tick of furnace work. Use those events to check the animation.</p>
+        </div>
+        <p class="check"><strong>Watch the split and merge</strong>Split one miner’s ore between two smelters and join both outputs on the way to the Core. Follow ore onto the branch it takes and plates into the shared belt from either side. Both furnaces should stay lit between consecutive batches.</p>
+      </li>
+      <li>
+        <div>
+          <h3>Let queues form and clear naturally</h3>
+          <p>Once the routes are visible, keep space between items as they catch up to stopped cargo. Give competing inputs and open branches fair turns.</p>
+        </div>
+        <p class="check"><strong>Block and reopen a branch</strong>Watch the queue grow back from the blockage. The free branch keeps moving. Reconnect and see both smelters feed the merge again.</p>
+      </li>
+      <li>
+        <div>
+          <h3>Measure what the line carries</h3>
+          <p>Count actual transfers over time. Show belt capacity and the share of time each smelter spends working separately.</p>
+        </div>
+        <p class="check"><strong>Slow the miner in F3</strong>After the buffers drain, throughput and furnace utilization should fall while belt capacity stays the same.</p>
+      </li>
+    </ol>
+  </section>
+
+  <section aria-labelledby="terrain">
     <div class="split">
       <p class="label">In progress · Milestone 1.5</p>
       <a href="#overview">All milestones ↑</a>
     </div>
     <h2 id="terrain">Plan the first iron line by sight</h2>
-    <p>The <a href="#outside-corner">outside bends</a>, <a href="#river-cliff">river ridge</a> and <a href="#ledge-base">flat-topped ledge</a> are approved in play. Now check whether you can read the ground along a working supply line.</p>
+    <p>The <a href="#outside-corner">outside bends</a>, <a href="#river-cliff">river ridge</a> and <a href="#ledge-base">flat-topped ledge</a> are approved in play. After the logistics checks, see whether you can read the ground along a working supply line.</p>
     <ol class="steps" role="list">
       <li>
         <div>
-          <h3 id="short-tip">Try first · Deliver an iron plate to the Core</h3>
+          <h3 id="short-tip">Deliver an iron plate to the Core</h3>
           <p>On seed 0 with the grid off, find the blue-grey iron beside the short ridge. Before hovering, pick a spot for one miner and one smelter, then trace a flat belt route to the edge of the Core pad.</p>
         </div>
         <p class="check"><strong>Can you build the route you picked?</strong>Place the machines and belts. Watch the first plate reach the Core and the next leave the smelter. If rock blocks a tile that looked clear, revisit that edge first.</p>
@@ -443,8 +475,8 @@
   </section>
 
   <aside aria-labelledby="review">
-    <h2 id="review">Why build an iron line next?</h2>
-    <p>With the cliff bases and bends approved, the next decision is whether any remaining edge needs work. Following ore from the mine and plates to the Core reveals where the terrain forces an unexpected detour. If the route works as planned, move on to the wider quarry.</p>
+    <h2 id="review">Why put logistics first?</h2>
+    <p>On seed 0, connecting the upper branch late can leave four belts waiting together for a second every two seconds. Both smelters still work continuously and the Core receives 60 plates in the second minute. Players need to see the difference between a queue and an idle furnace before they have to diagnose an empty gun.</p>
   </aside>
   <footer>
     <time datetime="2026-12-31">Reviewed 31 Dec 2026</time>

@@ -19,10 +19,10 @@ Automation is what carries the player smoothly across three scales within a run 
 - **Build Advantage:** Our first playable milestone only needs **Phase 1** (one pocket + wave engine) to be complete and fun; expansion layers cleanly on top of the exact same wave/pathing core.
 
 ### Logistics & Ratio Math
-- **Steady Continuous Flow:** Belt-style continuous logistics (NOT bursty/erratic shuttle-only flow) so throughput, saturation, and bottlenecks are immediately visible.
+- **[Read the line by watching it](decisions.md#d-030--read-the-line-by-watching-it)** — Follow cargo around a bend and through a split. See gaps close behind a blocked machine and open as it clears. A busy smelter with ore waiting should look different from one waiting for ore or holding a plate it cannot send.
 - **Deterministic Calculable Numbers:** Exact, clean integer rates (`items/min`) so players can calculate and align miners, smelters, assemblers, belts, and turret fire rates cleanly.
 - **In-Place Belt Tier Upgrade (`1× / 2× / 4×`):**
-  - **Tier 1 — Heavy Steel Roller-Trough (`60/min`):** Rugged gunmetal rollers + warm amber rail edge.
+  - **Tier 1 — Quarry Steel-Apron Conveyor (`60/min` default):** Heavy steel plates built for outdoor quarry routes.
   - **Tier 2 — Reinforced Alloy Trough (`120/min`):** Faster twin-drive steel channel.
   - **Tier 3 — Mag-Track Pallet Rail (`240/min`):** Dark ceramic rail + cyan mag-guide carrying color-coded pallets for high-readability late-game buses.
 

@@ -157,3 +157,15 @@ There is one active game. Both ordinary launch and a confirmed **Restart game** 
 Edits to the seed and starting area (clearance around the Core) stay in a draft on **F3 → World**. Confirming **Restart game** replaces the current game and discards its progress. **Cancel** keeps the game and all progress. Closing the panel discards the draft. A confirmed restart also ends any diagnostic comparison and clears both layouts. Keep both world settings in `sim.WorldSettings` and use the same deterministic `World.generate` in headless tests and in play.
 
 Grid visibility and [balance changes](../README.md#balance) apply immediately without disturbing cargo or work in progress. Both survive game restarts and reset on quit. Keep grid visibility in the view.
+
+## D-030 · Read the line by watching it
+
+[Design goal](game-design.md#logistics--ratio-math) for every scale of play. A player should be able to follow a delivery and tell where work slows and why, even with the HUD hidden.
+
+- A balanced line with sufficient power, steady inputs and room for its output must sustain its rated throughput after warm-up, regardless of construction order or orientation.
+- Move cargo continuously along its actual route through turns, junctions and machine ports. Preserve order and minimum spacing along each lane. A queue grows locally as gaps close behind stopped cargo. Release it as space opens downstream.
+- Share transfers fairly among available inputs and outputs. Skip blocked destinations and empty sources. Map coordinates and iteration order must give no branch priority.
+- Give machines finite input and output buffers to absorb timing differences. Show actual work, input starvation and output blockage. Uninterrupted work must never flash idle, even for one tick between cycles. Render simulated routes, spacing and waits faithfully, including between ticks.
+- Distinguish **capacity** (maximum rate at current settings), **throughput** (actual transfers at a named point over a stated interval) and **utilization** (share of time a machine works). A queue alone cannot establish lost production.
+
+Keep [F3 tuning](#d-029--reuse-settings-from-debugging-to-gameplay), deterministic 60 TPS and 240 units per tile. [Test flow and conservation headlessly](simulation-research.md#42-logistics-checks), then check readability in motion separately. Choose data structures by measuring larger factories against the same behavior.

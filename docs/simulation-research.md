@@ -11,7 +11,7 @@
 Top factory games completely decouple simulation time from render frame rate and lock game logic to a **fixed tick rate** (typically **60 TPS / UPS**):
 
 - **Factorio (FFF #50, #52, #55):** Runs a strict **60 UPS** lockstep simulation. Early on, Wube expected IEEE-754 floating-point math to be the primary cause of desyncs; in practice, the worst culprits were **non-deterministic iteration/sorting order** (unstable sorts on equal keys, hash-map iteration) and **platform-specific transcendental math** (`sin`/`cos`/`atan2`). Wube eliminated these via custom deterministic math routines, strict tie-breaking comparators, and **1/256-tile fixed-point integers** for world/belt coordinates.
-- **Why pure integer / fixed-point wins for factory math:** Even when floats stay deterministic on one CPU, accumulating `0.1` or `1/60` per tick introduces fractional rounding drift over thousands of ticks (causing "59.98 items/min" or flickering throughput readouts). Using integer tick counters and integer sub-tile coordinates guarantees **exact conservation and exact long-run ratios** across 10,000+ ticks and across native + WASM targets.
+- **Why pure integer / fixed-point wins for factory math:** Even when floats stay deterministic on one CPU, accumulating `0.1` or `1/60` per tick introduces fractional rounding drift over thousands of ticks (causing "59.98 items/min" or flickering throughput readouts). Integer ticks and sub-tile coordinates avoid floating-point drift. Verify conservation and long-run ratios separately.
 - **Crafting Progress Carryover:** When a machine runs under variable speed (e.g., brownout scaling or speed boosts), avoid truncating leftover progress to `0` at craft completion. Carry remainder progress into the next craft cycle (`progress -= craft_cost`), and finish or preserve state cleanly on recipe changes so machines neither lose fractional throughput nor allow toggle-duplication exploits.
 
 ### 1.2 Exact `items/min` Ratios in Integer Ticks (Base-12 / Base-60 Divisibility)
@@ -33,7 +33,7 @@ Three proven belt architectures dominate the genre. Each trades implementation s
 | **Dyson Sphere Program** (`CargoPath`) | Merged belt paths backed by a flat 1D `byte[] buffer` + `Cargo` pool; `BeltComponent` stores `(segPathId, segIndex, segLength)` | Shifts compact byte slots along the contiguous path; late-game **Pile Sorters** stack up to 4× items per slot | Cache-friendly flat arrays; stacking multiplies throughput without multiplying entities | Still scans occupied buffer segments; complex splitter trees force frequent path transitions |
 | **Factorio** (FFF #176, #364) | Contiguous belts merged into logical **`TransportLine`**s storing **relative gaps** between items + head/tail terminal gaps | **Unblocked flow:** $O(1)$ — decrement head gap, increment tail gap; middle items untouched. **Blocked/backing up:** caches `last_positive_gap` index (monotonically decreasing invariant: *"once compressed, stays compressed"*) → amortized $O(1)$ | Decouples CPU cost from item count; connected components of lines update in parallel (FFF #364) without breaking determinism | More complex graph splice/split logic when placing, rotating, or deleting belts mid-line |
 
-**Key Engineering Takeaway:** Updating individual item coordinates per tile works fine for 50 buildings (Scale 1), hits cache walls around 500–2,000+ belt tiles (Scale 3). Merging straight/curved runs into contiguous **`TransportLine` segments** with **gap-distance encoding** (Factorio FFF #176) gives $O(1)$ steady-state movement regardless of belt length or item count, while keeping belt topology edits localized to segment split/merge on placement/removal.
+**Candidate for FactoryTower.** Compare per-tile updates with relative gaps on contiguous runs. Measure free flow, compression and topology edits at each scale before choosing a representation.
 
 ---
 
@@ -112,7 +112,7 @@ Track these outputs per wave in headless runs:
 
 Pair balance sweeps with **property-based & invariant assertions** (run in CI on every change):
 
-1. **Mass / Item Conservation:** $\text{Mined} + \text{Salvaged} = \text{InTransitOnBelts} + \text{InMachineBuffers} + \text{FiredAsAmmo} + \text{ConsumedInLab}$ (no items duplicated or silently deleted on belt merges, upgrades, or removals).
+1. **Item conservation.** Balance each item type separately, including recipe inputs, outputs and changes in stock (§4.2). Account explicitly for cargo on upgrades and removals.
 2. **Energy Conservation:** $\text{Generated} + \text{CapDischarged} = \text{Consumed} + \text{CapCharged} + \text{Curtailed}$ (within exact integer bounds).
 3. **No Deadlocks / Livelocks:** Closed belt loops, splitters with one blocked output, and back-pressured mergers never freeze unblocked branches or lose round-robin fairness.
 4. **Determinism / Replay CRC:** Running the same seed + input log twice (or across save/load mid-run) yields an identical state hash every tick (Factorio FFF #62).
@@ -133,7 +133,7 @@ Lock the simulation core to **60 TPS** (`3,600 ticks/min`) with **zero floats** 
   |---|---|---|
   | `240/m` | `15` | T3 Mag-Track Pallet Rail |
   | `120/m` | `30` | T2 Reinforced Alloy Trough |
-  | `60/m` | `60` | T1 Roller-Trough, Ore Miner, Ordnance Press |
+  | `60/m` | `60` | T1 Quarry Steel-Apron Conveyor, Ore Miner, Ordnance Press |
   | `30/m` | `120` | Blast Smelter, Coal Boiler fuel, 2-way T1 split |
   | `24/m` | `150` | Tech Assembler plate input |
   | `20/m` | `180` | 3-way T1 split (`60 → 20+20+20`) |
@@ -142,23 +142,35 @@ Lock the simulation core to **60 TPS** (`3,600 ticks/min`) with **zero floats** 
 
 - **Sub-Tile Belt Coordinates (`240` units/tile):**
   - Define `TILE_UNITS = 240` (`2⁴ × 3 × 5`, cleanly divisible by `2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 24, 30, 60`).
-  - With **1 item/pallet per tile** (`ITEM_LEN = 240`, crisp readability in 2.5D Roller-Troughs & Mag-Tracks):
+  - With **1 item/pallet per tile** (`ITEM_LEN = 240`, illustrative minimum spacing along a path):
     - **T1 (`60/m`):** `4 units/tick` → `1.0 tile/sec` (`240 / 4 = 60 ticks/item`)
     - **T2 (`120/m`):** `8 units/tick` → `2.0 tiles/sec` (`240 / 8 = 30 ticks/item`)
     - **T3 (`240/m`):** `16 units/tick` → `4.0 tiles/sec` (`240 / 16 = 15 ticks/item`)
-  - *(If tighter visual packing is desired later, `ITEM_LEN = 120` gives 2 items/tile at speeds `2 / 4 / 8 units/tick` with identical exact rates.)*
-  - **In-place belt upgrade (`1× → 2× → 4×`)** simply changes the segment's integer `speed` field without changing tile coordinates or dropping items.
+  - Use the simulation’s F3 settings for actual rates. Changing speed must preserve cargo, spacing and work in progress.
 
-### 4.2 Scale 1 → 3 Belt Architecture (`TransportLine` Segments on a 90° Grid)
+### 4.2 Logistics checks
 
-Because FactoryTower uses a **90° orthogonal logical grid** `(x, y, elevation)` with auto-bridges (treated identically to straight tiles in logic):
+[Design targets for D-030](decisions.md#d-030--read-the-line-by-watching-it). Use normal placement and ticks, starting empty. The seed 0 measurements below record current startup timings. Future designs may warm up differently.
 
-1. Merge contiguous non-branching belt tiles of the same tier into a **`BeltSegment`** (Factorio FFF #176 style):
-   - Stores `tiles: Vec<GridPos>`, `speed: u16`, `head_gap: u32`, `tail_gap: u32`, a deque/ring of `(item_id, gap_after)` pairs, and `first_positive_gap_idx: usize`.
-   - **Free flow:** `O(1)` per segment (`head_gap -= speed; tail_gap += speed`).
-   - **Backed up:** decrement only the first positive gap from the front; cache its index so compression stays amortized `O(1)`.
-2. Splitters/Mergers sit as lightweight **junction nodes** between `BeltSegment` endpoints using deterministic round-robin port indices (no random tie-breaking).
-3. **2.5D rendering** reads `BeltSegment` gaps and interpolates `(x, y, elevation)` into isometric screen space only for segments inside the camera frustum — keeping Scale 3 megabases (hundreds of buildings, thousands of belt tiles) well within 60 FPS.
+**Two busy smelters deliver 60 plates in the second minute**
+
+- Generate seed 0 at 128×96 with default rates. Run east from miner (48,41) through splitter (50,41) and smelter A (53,41) to (56,41). Branch south at the splitter to (50,44), then east through smelter B (53,44) to (56,44). Run south down column 56 from row 41 through the merge at row 44 to the Core pad (56,46).
+- With everything placed before tick 1, ticks 1–3,600 yield 60 ore, 52 plates made and 47 delivered. Account for the remaining eight ore and five plates in the line.
+- Over ticks 3,601–7,200 expect 60 ore mined, 30 plates per smelter at full utilization and 60 Core arrivals spaced 60 ticks apart.
+
+**A full delivery rate can hide stop-and-go motion**
+
+- Repeat with belt (51,41) missing until immediately before tick 1,440. The same second-minute totals coexist with four lower belts from (50,43) around the bend to (52,44) stopping together for 60 of every 120 ticks.
+- At the end of tick 3,719 smelter A completes a plate with zero work ticks and zero ore remaining. At tick 3,720 it has one ore and one work tick. Verify uninterrupted work and no idle flash on the completion tick.
+- Check that each wait follows from actual clearance or a full buffer. Gaps should close locally. A backlog can persist when supply equals demand. Reduce supply below available downstream capacity in F3 and verify the excess drains.
+
+**Checks across layouts and scales**
+
+- Each tick, reconcile opening stock plus production against closing stock plus consumption and deliveries per item type. Include cargo in transit, buffered and in process exactly once.
+- Rotate the balanced line and vary construction order. With adequate power, continuous supply and room for output, verify each layout sustains its rated throughput after warm-up (60 plates/min at default rates).
+- Mirror junctions and vary placement order. With two continuously eligible peers, transfer counts should differ by at most one. Block and reopen each branch and verify the other keeps moving and fair sharing resumes.
+- Replay identical inputs at default and changed rates. Compare state across runs and measure tick cost on longer lines and larger networks. Contiguous runs with relative gaps are one candidate from §1.3.
+- Separately, watch normal-speed gameplay at play zoom without overlays. Follow cargo through turns and junctions. Compare visible queues, handoffs and machine activity with the tick trace.
 
 ### 4.3 Power Grid & Power-as-Ammo Brownout Model
 
@@ -187,12 +199,12 @@ Leverage Blood's native **`blood test`**, **`provide` service injection**, **pro
 
 1. **Pure Simulation Core (`sim/`):** Zero calls to wall clocks, GPU/UI, or OS randomness. Inject a deterministic seeded PRNG and event sink via Blood's `provide` mechanism so identical seeds + player command logs produce bit-identical state hashes every run.
 2. **Fast Unit & Exact-Ratio Tests (`blood test`):**
-   - Run a `1 Miner → 2 Smelters → 1 Press → 4 Autocannons` chain for `3,600` ticks (1 simulated minute) and assert **exact** integer counts (`60` ore mined, `60` plates smelted, `60` shells pressed, `0` leaked/duplicated items).
+   - Run a `1 Miner → 2 Smelters → 1 Press → 4 Autocannons` chain at default rates for `3,600` ticks after reaching steady state and assert **exact** integer counts (`60` ore mined, `60` plates smelted, `60` shells pressed, `0` leaked/duplicated items).
    - Verify Capacitor drain under `2× Arc Pylon` spike (`+48 MW` firing vs `+36 MW` cap discharge + Core/Boiler supply) matches analytical tick duration to the exact tick.
 3. **Property-Based Invariants:**
    - Generate random valid 90° belt graphs (mergers, splitters, loops, tier upgrades `T1→T2→T3`, mid-flow deletions) and assert:
      - **Strict item conservation** on every tick.
-     - **Zero negative gaps / overlapping items** inside any `BeltSegment`.
+     - **Zero negative gaps / overlapping items** along each route, including handoffs.
      - **Progress/no-deadlock** on unblocked downstream paths.
      - **Strict energy conservation** and no simultaneous capacitor charge+discharge in the same tick.
 4. **Headless Phase 1 Wave Balance Suite (Waves 1–5):**
