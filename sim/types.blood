@@ -129,10 +129,16 @@ pub struct Cell {
     pub item: ItemKind = .None,
     pub progress: u64 = 0u64,
     pub moved_tick: u64 = 0u64,
+    // Travel direction across the incoming edge. Hand-seeded items have no source.
+    pub entry_dir: Option<Dir> = .None,
+    // A splitter hands off at its center once the actual branch is known.
+    pub from_splitter: bool = false,
 
     // Machine state
     pub in_item: ItemKind = .None,
     pub in_count: u64 = 0u64,
+    // True on every tick of actual production, including the last tick of a batch.
+    pub worked: bool = false,
     pub work_ticks: u64 = 0u64, // thousandths of a tick at the current rate
     pub work_remainder: u64 = 0u64, // sub-millitick work in common cycle units
     pub out_item: ItemKind = .None,

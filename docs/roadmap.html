@@ -303,17 +303,24 @@
     <ol class="steps" role="list">
       <li class="current">
         <div>
-          <h3>Show the route each item takes</h3>
-          <p>First reproduce the seed 0 line in a headless test. Compare starting with both branches connected and adding the upper input just before tick 1440. Record each handoff and every tick of furnace work. Use those events to check the animation.</p>
+          <h3>Keep ore moving through an open splitter</h3>
+          <p>Approved in play · Ore reaches the correct branch, plates enter the merge from the side that delivered them and busy furnaces stay lit between batches. The slowdown inside the splitter still looks like a stall.</p>
         </div>
-        <p class="check"><strong>Watch the split and merge</strong>Split one miner’s ore between two smelters and join both outputs on the way to the Core. Follow ore onto the branch it takes and plates into the shared belt from either side. Both furnaces should stay lit between consecutive batches.</p>
+        <p class="check"><strong>Watch two pieces of ore</strong>Feed two smelters from one miner with both branches clear. Follow one piece straight through and the next around the turn. Neither should hesitate or speed up to catch up.</p>
       </li>
       <li>
         <div>
           <h3>Let queues form and clear naturally</h3>
-          <p>Once the routes are visible, keep space between items as they catch up to stopped cargo. Give competing inputs and open branches fair turns.</p>
+          <p>Keep a minimum gap between items. Let each item catch up to the queue and move again as space opens ahead.</p>
         </div>
-        <p class="check"><strong>Block and reopen a branch</strong>Watch the queue grow back from the blockage. The free branch keeps moving. Reconnect and see both smelters feed the merge again.</p>
+        <p class="check"><strong>Block and reopen one smelter’s output belt</strong>Watch the queue grow back from the blockage and drain from the front when the belt opens.</p>
+      </li>
+      <li>
+        <div>
+          <h3>Give competing belts fair turns</h3>
+          <p>Once spacing determines when the next item fits, share each opening fairly among ready inputs. Skip blocked branches at the splitter.</p>
+        </div>
+        <p class="check"><strong>Watch a crowded merge</strong>With plates waiting on both sides, the two inputs should take turns. If one runs dry, the other should use every opening.</p>
       </li>
       <li>
         <div>
@@ -475,8 +482,8 @@
   </section>
 
   <aside aria-labelledby="review">
-    <h2 id="review">Why put logistics first?</h2>
-    <p>On seed 0, connecting the upper branch late can leave four belts waiting together for a second every two seconds. Both smelters still work continuously and the Core receives 60 plates in the second minute. Players need to see the difference between a queue and an idle furnace before they have to diagnose an empty gun.</p>
+    <h2 id="review">Why steady the splitter first?</h2>
+    <p>On seed 0, connecting the upper branch late can leave four belts waiting together for a second every two seconds. Both smelters still work continuously and the Core receives 60 plates in the second minute. Make free movement easy to recognize before changing how real queues close their gaps. Then check which input gets the next opening at a busy merge.</p>
   </aside>
   <footer>
     <time datetime="2026-12-31">Reviewed 31 Dec 2026</time>

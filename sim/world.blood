@@ -254,6 +254,9 @@ pub fn World.place(mut world: World, x: u64, y: u64, kind: BuildKind, dir: Dir) 
     c.is_bridge = (kind is .RollerTrough) && (c.terrain is .River)
     c.item = .None
     c.progress = 0u64
+    c.entry_dir = .None
+    c.from_splitter = false
+    c.worked = false
     c.moved_tick = 0u64
     c.in_item = .None
     c.in_count = 0u64
@@ -275,6 +278,9 @@ pub fn World.remove(mut world: World, x: u64, y: u64) -> bool {
     c.is_bridge = false
     c.item = .None
     c.progress = 0u64
+    c.entry_dir = .None
+    c.from_splitter = false
+    c.worked = false
     c.in_item = .None
     c.in_count = 0u64
     c.work_ticks = 0u64
@@ -319,8 +325,10 @@ pub fn same_transport_level(a: Cell, b: Cell) -> bool {
     (a.terrain is .Plateau) == (b.terrain is .Plateau)
 }
 
-/// Try to insert `item` from `src` into target cell `(nx, ny)`.
-priv fn World.try_accept(mut world: World, src: Cell, nx: i64, ny: i64, item: ItemKind) -> bool {
+/// Use the actual transfer direction for both routing and the receiving item's path.
+priv fn World.try_accept(mut world: World, src: Cell, x: u64, y: u64, dir: Dir, item: ItemKind) -> bool {
+    let nx = x.to_i64() + dir.dx()
+    let ny = y.to_i64() + dir.dy()
     if !in_bounds(world.width, world.height, nx, ny) { return false }
     let idx = world.building_index(nx.to_u64(), ny.to_u64())
     let dst = world.cells[idx]
@@ -331,6 +339,8 @@ priv fn World.try_accept(mut world: World, src: Cell, nx: i64, ny: i64, item: It
                 dst.item = item
                 dst.progress = 0u64
                 dst.moved_tick = world.tick
+                dst.entry_dir = .Some(dir)
+                dst.from_splitter = src.build is .Splitter
                 world.cells[idx] = dst
                 true
             } else {
@@ -394,30 +404,24 @@ pub fn World.step_tick(mut world: World) {
 
                 let handed = false
                 if c.build is .RollerTrough {
-                    let nx = x.to_i64() + c.dir.dx()
-                    let ny = y.to_i64() + c.dir.dy()
-                    handed = world.try_accept(c, nx, ny, c.item)
+                    handed = world.try_accept(c, x, y, c.dir, c.item)
                 } else {
                     // Splitter: alternates Straight (c.dir) and Right (c.dir.right())
                     let d_first = if c.split_toggle { c.dir.right() } else { c.dir }
                     let d_second = if c.split_toggle { c.dir } else { c.dir.right() }
-                    if world.try_accept(c, x.to_i64() + d_first.dx(), y.to_i64() + d_first.dy(), c.item) {
-                        handed = true
-                        let sc = world.cells[idx]
-                        sc.split_toggle = !c.split_toggle
-                        world.cells[idx] = sc
-                    } else if world.try_accept(c, x.to_i64() + d_second.dx(), y.to_i64() + d_second.dy(), c.item) {
-                        handed = true
-                        let sc = world.cells[idx]
-                        sc.split_toggle = !c.split_toggle
-                        world.cells[idx] = sc
+                    handed = world.try_accept(c, x, y, d_first, c.item)
+                    if !handed {
+                        handed = world.try_accept(c, x, y, d_second, c.item)
                     }
                 }
 
                 if handed {
                     let sc = world.cells[idx]
+                    if sc.build is .Splitter { sc.split_toggle = !c.split_toggle }
                     sc.item = .None
                     sc.progress = 0u64
+                    sc.entry_dir = .None
+                    sc.from_splitter = false
                     world.cells[idx] = sc
                     progressed[idx] = true
                     changed = true
@@ -434,13 +438,12 @@ pub fn World.step_tick(mut world: World) {
             let idx = cell_idx(w, x, y)
             if world.cells[idx].build is .Empty { continue }
             let c = world.cells[idx]
+            c.worked = false
 
             if c.build is .Miner {
                 // Try to output previously finished item first
                 if !(c.out_item is .None) {
-                    let nx = x.to_i64() + c.dir.dx()
-                    let ny = y.to_i64() + c.dir.dy()
-                    if world.try_accept(c, nx, ny, c.out_item) {
+                    if world.try_accept(c, x, y, c.dir, c.out_item) {
                         c.out_item = .None
                     }
                 }
@@ -452,9 +455,7 @@ pub fn World.step_tick(mut world: World) {
                             _ => ItemKind.IronOre,
                         }
                         world.total_ore_mined += 1u64
-                        let nx = x.to_i64() + c.dir.dx()
-                        let ny = y.to_i64() + c.dir.dy()
-                        if !world.try_accept(c, nx, ny, produced) {
+                        if !world.try_accept(c, x, y, c.dir, produced) {
                             c.out_item = produced
                         }
                     }
@@ -462,9 +463,7 @@ pub fn World.step_tick(mut world: World) {
                 world.cells[idx] = c
             } else if c.build is .Smelter {
                 if !(c.out_item is .None) {
-                    let nx = x.to_i64() + c.dir.dx()
-                    let ny = y.to_i64() + c.dir.dy()
-                    if world.try_accept(c, nx, ny, c.out_item) {
+                    if world.try_accept(c, x, y, c.dir, c.out_item) {
                         c.out_item = .None
                     }
                 }
@@ -473,9 +472,7 @@ pub fn World.step_tick(mut world: World) {
                         c.in_count -= 1u64
                         if c.in_count == 0u64 { c.in_item = .None }
                         world.total_plates_smelted += 1u64
-                        let nx = x.to_i64() + c.dir.dx()
-                        let ny = y.to_i64() + c.dir.dy()
-                        if !world.try_accept(c, nx, ny, .IronPlate) {
+                        if !world.try_accept(c, x, y, c.dir, .IronPlate) {
                             c.out_item = .IronPlate
                         }
                     }

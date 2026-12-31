@@ -1033,10 +1033,8 @@ pub fn is_belt_corner(w: sim.World, x: u64, y: u64, out_dir: sim.Dir) -> bool {
 pub fn belt_item_world_pos(w: sim.World, x: u64, y: u64) -> Vec2 {
     let c = w.cell(x, y)
     let t = clamp_f32(c.progress.to_f32() / sim.TILE_UNITS.to_f32(), 0.0, 1.0)
-    let in_dir = match belt_incoming_dir(w, x, y, c.dir) {
-        .Some(d) => d,
-        .None => c.dir,
-    }
+    // Only hand-seeded items lack a recorded handoff.
+    let in_dir = c.entry_dir ?? (belt_incoming_dir(w, x, y, c.dir) ?? c.dir)
     // Quadratic Bezier: P0 = incoming edge (-0.5*in_dir), P1 = center (0,0), P2 = outgoing edge (+0.5*out_dir)
     let u = 1.0 - t
     let p0x = -in_dir.dx().to_f32() * 0.5
@@ -1938,8 +1936,7 @@ pub fn submit_world_25d(
             let c = w.cells[i]
             let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
             if c.build is .Smelter {
-                let active = (c.out_item is .None) && c.in_count > 0u64
-                if active {
+                if c.worked {
                     let flick = 0.88 + 0.12 * std.f32.sin(time_sec * 6.4 + x.to_f32() * 1.9 + y.to_f32() * 1.1)
                     let fx_sign: f32 = if dir_flip_x(c.dir) == 0 { -1.0 } else { 1.0 }
                     // Warm molten orange furnace spill onto rocky ground right in front of the arched firebox!
@@ -1991,8 +1988,7 @@ pub fn submit_world_25d(
                 draw_building_sprite(c.build, c.dir, false, false, p.x, p.y, 1.0, 1.0, 1.0, 1.0)
                 // Local additive glow accents directly over firebox grate & Core reactor!
                 if c.build is .Smelter {
-                    let active = (c.out_item is .None) && c.in_count > 0u64
-                    if active {
+                    if c.worked {
                         let flick = 0.85 + 0.15 * std.f32.sin(time_sec * 7.8 + x.to_f32() * 2.3)
                         let fx_sign: f32 = if dir_flip_x(c.dir) == 0 { -1.0 } else { 1.0 }
                         draw_world_sprite(TEX_GLOW, BLEND_ADDITIVE, p.x + fx_sign * 52.0, p.y - 24.0, 106.0, 96.0, 0, 1.0, 0.48, 0.10, 0.52 * flick)
@@ -2014,8 +2010,7 @@ pub fn submit_world_25d(
             let c = w.cells[i]
             let p = tile_to_world(x.to_f32() + 0.5, y.to_f32() + 0.5)
             if c.build is .Smelter {
-                let active = (c.out_item is .None) && c.in_count > 0u64
-                if active {
+                if c.worked {
                     let inner = chimney_offset(c.dir, false)
                     let outer = chimney_offset(c.dir, true)
                     draw_smoke_plume(p.x + inner.x, p.y + inner.y, time_sec, hash_unit(x, y, 13u64), 0.98, 0.90)
@@ -2136,6 +2131,7 @@ priv struct SmelterStats {
     total: u64,
     running: u64,
     blocked: u64,
+    unpowered: bool,
 }
 
 priv fn submit_hud_text(x: f32, y: f32, px_size: f32, r: f32, g: f32, b: f32, a: f32, s: str) needs { GpuHost } {
@@ -2171,18 +2167,21 @@ priv fn compute_smelter_stats(w: sim.World) -> SmelterStats {
     let total: u64 = 0u64
     let running: u64 = 0u64
     let blocked: u64 = 0u64
+    let unpowered = false
     for i in 0..w.cells.len() {
         let c = w.cells[i]
         if c.build is .Smelter {
             total += 1u64
-            if !(c.out_item is .None) {
-                blocked += 1u64
-            } else if c.in_count > 0u64 {
+            if c.worked {
                 running += 1u64
+            } else if !(c.out_item is .None) {
+                blocked += 1u64
+            } else if c.in_count > 0u64 && w.power_saturation() == 0u64 {
+                unpowered = true
             }
         }
     }
-    SmelterStats { total: total, running: running, blocked: blocked }
+    SmelterStats { total: total, running: running, blocked: blocked, unpowered: unpowered }
 }
 
 // Estimate the current production pace, rounding after summing running machines.
@@ -2207,7 +2206,7 @@ priv fn building_spec(w: sim.World, c: sim.Cell) -> str {
         }
         .Smelter => {
             let rated = b.value(.SmelterRate)
-            let sat = if c.out_item is .None && c.in_count > 0u64 { w.power_saturation() } else { 0u64 }
+            let sat = if c.worked { w.power_saturation() } else { 0u64 }
             let rate = if sat == sim.POWER_SCALE { "${rated}/m Ore → ${rated}/m Plate" } else { "${estimated_rate(rated, sat)} of ${rated}/m" }
             "$rate · ${b.value(.SmelterPower)} MW · Ore ${c.in_count}/${b.value(.SmelterBuffer)}"
         }
@@ -2552,7 +2551,7 @@ priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
     if sm.blocked > 0u64 && sm.running == 0u64 {
         let sub_str = "${sm.blocked}× blocked · ${w.total_plates_smelted} made"
         submit_hud_text(ix + 12.0, gy + 48.0, 10.5, 1.0, 0.58, 0.36, 0.96, sub_str)
-    } else if sm.running > 0u64 && saturation == 0u64 {
+    } else if sm.unpowered {
         submit_hud_text(ix + 12.0, gy + 48.0, 10.5, 1.0, 0.58, 0.36, 0.96, "No power · ${w.total_plates_smelted} made")
     } else if sm.blocked > 0u64 && sm.running > 0u64 {
         let sub_str = "${sm.running} run · ${sm.blocked} blocked"
@@ -2582,14 +2581,14 @@ priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
             let px = vw - pw - 20.0
             let py = if px < ix + iw + 10.0 { gy + gh + 10.0 } else { gy }
 
-            let smelter_blocked = (hc.build is .Smelter) && !(hc.out_item is .None)
+            let smelter_blocked = (hc.build is .Smelter) && !hc.worked && !(hc.out_item is .None)
             let miner_blocked = (hc.build is .Miner) && !(hc.out_item is .None)
             let is_blocked = smelter_blocked || miner_blocked
-            let smelter_running = (hc.build is .Smelter) && (hc.out_item is .None) && hc.in_count > 0u64
+            let smelter_unpowered = saturation == 0u64 && hc.in_count > 0u64
 
             // Status mode: 0 = IDLE, 1 = ACTIVE/ONLINE, 2 = LOW PWR/OVERLOAD, 3 = BLOCKED
             let st_mode: i32 = match hc.build {
-                .Smelter => if smelter_blocked { 3 } else if smelter_running { if power_ok { 1 } else { 2 } } else { 0 },
+                .Smelter => if smelter_blocked { 3 } else if hc.worked || smelter_unpowered { if power_ok { 1 } else { 2 } } else { 0 },
                 .Miner => if miner_blocked { 3 } else if power_ok { 1 } else { 2 },
                 .Core => if power_ok { 1 } else { 2 },
                 .Wall => 1,

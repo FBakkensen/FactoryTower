@@ -759,6 +759,39 @@ priv fn set_belt_progress(mut w: sim.World, x: u64, y: u64, progress: u64) {
     w.cells[idx] = c
 }
 
+test "smelter stays active on completion and reports a real stop on the following tick" {
+    for blocked in [false, true] {
+        let w = sim.World.new_zone1_empty()
+        assert w.place(14u64, 15u64, .RollerTrough, .East)
+        assert w.place(15u64, 15u64, .Smelter, .East)
+        if !blocked { assert w.place(16u64, 15u64, .RollerTrough, .East) }
+        set_belt_progress(mut w, 14u64, 15u64, sim.TILE_UNITS)
+        for _ in 0..w.balance.smelter_period() {
+            w.step_tick()
+            let stats = compute_smelter_stats(w)
+            assert stats.running == 1u64 && stats.blocked == 0u64
+        }
+        let done = w.cell(15u64, 15u64)
+        assert done.worked && done.in_count == 0u64 && (done.out_item is .IronPlate) == blocked
+        assert building_spec(w, done).starts_with("30/m Ore")
+        w.step_tick()
+        let stats = compute_smelter_stats(w)
+        assert stats.running == 0u64 && (stats.blocked == 1u64) == blocked
+        assert building_spec(w, w.cell(15u64, 15u64)).starts_with("0/m of 30/m")
+    }
+}
+
+test "an unpowered smelter with ore reports no power without counting as running" {
+    let w = sim.World.new_zone1_empty()
+    assert w.place(14u64, 15u64, .RollerTrough, .East)
+    assert w.place(15u64, 15u64, .Smelter, .East)
+    set_belt_progress(mut w, 14u64, 15u64, sim.TILE_UNITS)
+    w.power_supply_mw = 0u64
+    w.step_tick()
+    let stats = compute_smelter_stats(w)
+    assert stats.unpowered && stats.running == 0u64 && stats.blocked == 0u64
+}
+
 test "belt_item_world_pos maintains handoff continuity, Bezier corner curve, and bridge lift" {
     let w = sim.World.new_zone1_empty()
 
@@ -1388,6 +1421,7 @@ test "inspector shows current production, buffer, transport limits and cycle und
     let sm = w.cell(16u64, 9u64)
     assert cycle_percent(b, sm) == 50u64
     assert building_spec(w, sm) == "30/m of 60/m · 7 MW · Ore 1/3"
+    sm.worked = false
     sm.out_item = .IronPlate
     assert building_spec(w, sm).starts_with("0/m of 60/m")
     assert building_spec(w, w.cell(11u64, 9u64)).starts_with("180/m max")

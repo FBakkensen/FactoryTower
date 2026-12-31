@@ -1,0 +1,157 @@
+namespace sim
+
+// Seed 0 player route in simulation-research §4.2. The two branches share
+// one southbound delivery belt from (56,44) to the north edge of the pad.
+priv fn player_line(late: bool) -> World {
+    let w = World.generate(WorldSettings {})
+    assert w.place(48, 41, .Miner, .East)
+    assert w.place(49, 41, .RollerTrough, .East)
+    assert w.place(50, 41, .Splitter, .East)
+    assert w.place(50, 42, .RollerTrough, .South)
+    assert w.place(50, 43, .RollerTrough, .South)
+    assert w.place(50, 44, .RollerTrough, .East)
+    for y in [41u64, 44u64] {
+        if !late || y == 44 { assert w.place(51, y, .RollerTrough, .East) }
+        assert w.place(52, y, .RollerTrough, .East)
+        assert w.place(53, y, .Smelter, .East)
+        assert w.place(54, y, .RollerTrough, .East)
+        assert w.place(55, y, .RollerTrough, .East)
+    }
+    for y in 41u64..46u64 { assert w.place(56, y, .RollerTrough, .South) }
+    w
+}
+
+priv fn check_stock(w: World) {
+    // All cargo is inside this rectangle. Ore in process stays in the input count.
+    let ore = 0u64
+    let plates = 0u64
+    for y in 41u64..46u64 {
+        for x in 48u64..57u64 {
+            let c = w.cell(x, y)
+            ore += c.in_count
+            if c.item is .IronOre { ore += 1 }
+            if c.out_item is .IronOre { ore += 1 }
+            if c.item is .IronPlate { plates += 1 }
+            if c.out_item is .IronPlate { plates += 1 }
+        }
+    }
+    assert w.total_ore_mined == w.total_plates_smelted + ore
+    assert w.total_plates_smelted == w.total_items_delivered + plates
+}
+
+@derive(Copy)
+priv struct Cadence {
+    priv last: u64 = 0,
+    priv count: u64 = 0,
+}
+
+priv fn Cadence.record(mut events: Cadence, tick: u64, period: u64) {
+    if tick > TICKS_PER_MIN {
+        assert tick - events.last == period
+        events.count += 1
+    }
+    events.last = tick
+}
+
+priv fn check_player_line(late: bool) {
+    let w = player_line(late)
+    let upper = Cadence {}
+    let lower = Cadence {}
+    let merge = Cadence {}
+    let core = Cadence {}
+    let miner = Cadence {}
+    for tick in 1u64..=(2u64 * TICKS_PER_MIN) {
+        if late && tick == 1440 { assert w.place(51, 41, .RollerTrough, .East) }
+        let a = w.cell(53, 41).work_ticks
+        let b = w.cell(53, 44).work_ticks
+        let mined = w.total_ore_mined
+        let delivered = w.total_items_delivered
+        let terminal = w.cell(56, 45).item
+        let north = w.cell(56, 43)
+        let west = w.cell(55, 44)
+        w.step_tick()
+        check_stock(w)
+
+        let next_a = w.cell(53, 41)
+        let next_b = w.cell(53, 44)
+        if next_a.work_ticks < a { upper.record(tick, 120) }
+        if next_b.work_ticks < b { lower.record(tick, 120) }
+        let junction = w.cell(56, 44)
+        if junction.moved_tick == tick {
+            assert junction.item is .IronPlate && !junction.from_splitter
+            let from_north = north.item is .IronPlate && w.cell(56, 43).item is .None
+            let from_west = west.item is .IronPlate && w.cell(55, 44).item is .None
+            assert from_north != from_west
+            assert junction.entry_dir == .Some(if from_north { Dir.South } else { Dir.East })
+            merge.record(tick, 60)
+        }
+        if w.total_ore_mined > mined { miner.record(tick, 60) }
+        if w.total_items_delivered > delivered {
+            assert terminal is .IronPlate && w.total_items_delivered == delivered + 1
+            core.record(tick, 60)
+        }
+        if tick > TICKS_PER_MIN {
+            assert next_a.work_ticks == (a + 1000) % 120000
+            assert next_b.work_ticks == (b + 1000) % 120000
+            assert next_a.worked && next_b.worked && w.cell(48, 41).worked
+        }
+    }
+    assert upper.count == 30 && lower.count == 30
+    assert miner.count == 60 && merge.count == 60 && core.count == 60
+}
+
+test "seed 0 cold line keeps both smelters working and delivers every second" {
+    check_player_line(false)
+}
+
+test "seed 0 late upper branch keeps both smelters working and delivers every second" {
+    check_player_line(true)
+}
+
+test "a smelter works through completion, stops on a held plate and restarts on release" {
+    let w = World.new_zone1_empty()
+    assert w.place(10, 9, .Miner, .East)
+    assert w.place(11, 9, .Smelter, .East)
+    w.step_tick()
+    assert w.cell(10, 9).worked && !w.cell(11, 9).worked
+    for _ in 0u64..240u64 {
+        w.step_tick()
+        if w.total_plates_smelted == 1 { break }
+    }
+    let done = w.cell(11, 9)
+    assert done.worked && done.out_item is .IronPlate && done.in_count > 0
+    w.step_tick()
+    assert !w.cell(11, 9).worked && w.cell(11, 9).work_ticks == 0
+    assert w.place(12, 9, .RollerTrough, .East)
+    w.step_tick()
+    assert w.cell(11, 9).worked && w.cell(11, 9).work_ticks == 1000
+    assert w.cell(12, 9).item is .IronPlate && w.cell(12, 9).entry_dir == .Some(.East)
+
+    // Let the remaining ore run out with a clear output.
+    assert w.remove(10, 9)
+    assert w.place(13, 9, .Core, .East)
+    for _ in 0u64..240u64 {
+        w.step_tick()
+        if w.cell(11, 9).in_count == 0 { break }
+    }
+    let last = w.cell(11, 9)
+    assert last.worked && last.in_count == 0 && last.out_item is .None
+    w.step_tick()
+    assert !w.cell(11, 9).worked
+}
+
+test "a westbound splitter records the actual northward fallback when straight is full" {
+    let w = World.new_zone1_empty()
+    assert w.place(10, 9, .Miner, .West)
+    assert w.place(9, 9, .Splitter, .West)
+    assert w.place(8, 9, .RollerTrough, .West)
+    assert w.place(9, 8, .RollerTrough, .West)
+    assert w.place(8, 8, .RollerTrough, .West)
+    for _ in 0u64..300u64 { w.step_tick() }
+    let straight = w.cell(8, 9)
+    let turn = w.cell(9, 8)
+    let exit = w.cell(8, 8)
+    assert straight.from_splitter && straight.entry_dir == .Some(.West)
+    assert turn.from_splitter && turn.entry_dir == .Some(.North)
+    assert !exit.from_splitter && exit.entry_dir == .Some(.West)
+}

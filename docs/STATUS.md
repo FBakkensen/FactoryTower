@@ -12,10 +12,12 @@
 
 ## Two-smelter flow
 
+**[Partly approved in play](roadmap.html#logistics) · 2026-12-31.** Plates enter the merge from the belt that delivered them. Furnace glow tracks work through the tick that finishes each plate. The splitter sends ore to the correct branch, but the slowdown makes a successful handoff look like a stall. Steady motion through an open splitter is next.
+
 **Four belts wait while both smelters keep working · 2026-12-31.** [Seed 0 simulation trace](simulation-research.md#42-logistics-checks) at default rates, measured in the second minute.
 
 - Connect both branches before startup and no cargo waits at a belt exit. Connect the upper input just before tick 1440 and four belts on the lower bend wait together for 60 of every 120 ticks.
-- In both runs each smelter works every tick and makes 30 plates. The Core receives 60. [D-030](decisions.md#d-030--read-the-line-by-watching-it) sets the goal for making these waits and the continuing furnace work visible in play.
+- The [flow tests](../sim/flow_tests.blood) check both build orders. Each smelter works every tick and makes 30 plates. The Core receives one per second. [Queue spacing, fair turns and measured rates](decisions.md#d-030--read-the-line-by-watching-it) remain open.
 
 ## Factory balance
 

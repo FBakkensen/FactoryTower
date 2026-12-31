@@ -86,6 +86,7 @@ priv fn rescale_work(mut c: Cell, before: u64, after: u64) {
 }
 
 priv fn advance_work(mut c: Cell, period: u64, saturation: u64) -> bool {
+    c.worked = saturation > 0u64
     let speed = LONGEST_PERIOD / period
     let work = c.work_remainder + saturation * speed
     let scale = speed * UNITS_PER_MILLI
