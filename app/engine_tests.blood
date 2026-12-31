@@ -637,7 +637,7 @@ test "cargo crosses the plateau at normal belt height and stops before the cliff
     let dir: sim.Dir = .East
     assert(!apply_belt_drag_step(mut w, 14, 4, 14, 6, mut dir))
     assert(dir == .East && w.cell(14u64, 4u64).dir == .South)
-    set_belt_progress(mut w, 13u64, 4u64, sim.TILE_UNITS / 2u64)
+    set_belt_progress(mut w, 13u64, 4u64, sim.TILE_UNITS)
     let ore = belt_item_world_pos(w, 13u64, 4u64)
     let center = tile_to_world(13.5, 4.5)
     assert(abs_f32(ore.x - center.x) < 0.1 && abs_f32(ore.y - (center.y - 34.0 - 10.0)) < 0.1)
@@ -645,8 +645,8 @@ test "cargo crosses the plateau at normal belt height and stops before the cliff
     assert(w.cell(14u64, 4u64).item is .IronOre && w.cell(14u64, 4u64).progress == sim.TILE_UNITS)
     assert(w.cell(14u64, 6u64).item is .None)
     let stopped = belt_item_world_pos(w, 14u64, 4u64)
-    let edge = tile_to_world(14.5, 5.0)
-    assert(abs_f32(stopped.x - edge.x) < 0.1 && abs_f32(stopped.y - (edge.y - 34.0 - 10.0)) < 0.1)
+    let stop = tile_to_world(14.5 - 0.125, 4.5 + 0.125)
+    assert(abs_f32(stopped.x - stop.x) < 0.1 && abs_f32(stopped.y - (stop.y - 34.0 - 10.0)) < 0.1)
 }
 
 test "cursor-centered zoom preserves exact world point under mouse cursor" {
@@ -759,6 +759,187 @@ priv fn set_belt_progress(mut w: sim.World, x: u64, y: u64, progress: u64) {
     w.cells[idx] = c
 }
 
+test "each belt rate keeps a steady stride through a splitter including a last-tick fallback" {
+    let balance = sim.Balance.default().stepped(.BeltRate, false)
+    for _ in 0..5u64 {
+        let ticks = sim.TICKS_PER_MIN / balance.value(.BeltRate)
+        for right in [false, true] {
+            let w = sim.World.new_zone1_empty()
+            w.set_balance(balance)
+            assert w.place(13u64, 15u64, .RollerTrough, .East)
+            assert w.place(14u64, 15u64, .RollerTrough, .East)
+            assert w.place(15u64, 15u64, .Splitter, .East)
+            assert w.place(16u64, 15u64, .RollerTrough, .East)
+            assert w.place(15u64, 16u64, .RollerTrough, .South)
+            set_belt_progress(mut w, 13u64, 15u64, sim.TILE_UNITS)
+            let previous = belt_item_world_pos(w, 13u64, 15u64)
+            for tick in 0..=(3u64 * ticks) {
+                if right && tick + 1u64 == 2u64 * ticks { assert w.remove(16u64, 15u64) }
+                w.step_tick()
+                let x = if tick < ticks { 14u64 } else if tick < 2u64 * ticks || right { 15u64 } else { 16u64 }
+                let y = if tick >= 2u64 * ticks && right { 16u64 } else { 15u64 }
+                assert w.cell(x, y).item is .IronOre
+                let pos = belt_item_world_pos(w, x, y)
+                if tick > 0u64 {
+                    let dx = if right && tick > 2u64 * ticks { -HALF_W } else { HALF_W }
+                    assert abs_f32(pos.x - previous.x - dx / ticks.to_f32()) < 0.01
+                    assert abs_f32(pos.y - previous.y - HALF_H / ticks.to_f32()) < 0.01
+                }
+                previous = pos
+            }
+        }
+        balance = balance.stepped(.BeltRate, true)
+    }
+}
+
+test "a miner discharges at its chute and feeds the splitter at a steady pace" {
+    let w = sim.World.new_zone1_empty()
+    assert w.place(10u64, 9u64, .Miner, .East)
+    assert w.place(11u64, 9u64, .Splitter, .East)
+    assert w.place(12u64, 9u64, .RollerTrough, .East)
+    for _ in 0..w.balance.miner_period() { w.step_tick() }
+    let ticks = sim.TILE_UNITS / sim.T1_BELT_SPEED
+    for tick in 0..=ticks {
+        let x = if tick < ticks { 11u64 } else { 12u64 }
+        assert w.cell(x, 9u64).item is .IronOre
+        let pos = belt_item_world_pos(w, x, 9u64)
+        let expected = tile_to_world(11.0 + 0.5 * tick.to_f32() / ticks.to_f32(), 9.5)
+        assert abs_f32(pos.x - expected.x) < 0.01 && abs_f32(pos.y - expected.y + 10.0) < 0.01
+        w.step_tick()
+    }
+}
+
+test "a single westbound belt runs steadily from the miner chute to the smelter intake" {
+    let w = sim.World.new_zone1_empty()
+    assert w.place(10u64, 9u64, .Miner, .West)
+    assert w.place(9u64, 9u64, .RollerTrough, .West)
+    assert w.place(8u64, 9u64, .Smelter, .West)
+    for _ in 0..w.balance.miner_period() { w.step_tick() }
+    let ticks = sim.TILE_UNITS / sim.T1_BELT_SPEED
+    for tick in 0..ticks {
+        let pos = belt_item_world_pos(w, 9u64, 9u64)
+        let expected = tile_to_world(10.0 - tick.to_f32() / ticks.to_f32(), 9.5)
+        assert abs_f32(pos.x - expected.x) < 0.01 && abs_f32(pos.y - expected.y + 10.0) < 0.01
+        w.step_tick()
+    }
+    assert w.cell(8u64, 9u64).in_count == 1u64
+}
+
+test "a final belt finishes the splitter at normal speed then carries cargo to the Core" {
+    let w = sim.World.new_zone1_empty()
+    assert w.place(6u64, 15u64, .Splitter, .West)
+    assert w.place(5u64, 15u64, .RollerTrough, .West)
+    set_belt_progress(mut w, 6u64, 15u64, sim.TILE_UNITS)
+    let ticks = sim.TILE_UNITS / sim.T1_BELT_SPEED
+    for tick in 0..ticks {
+        w.step_tick()
+        let pos = belt_item_world_pos(w, 5u64, 15u64)
+        let t = tick.to_f32() / ticks.to_f32()
+        let x = if t < 0.5 { 6.5 - t } else { 6.0 - (2.0 * t - 1.0) }
+        let expected = tile_to_world(x, 15.5)
+        assert abs_f32(pos.x - expected.x) < 0.01 && abs_f32(pos.y - expected.y + 10.0) < 0.01
+    }
+    w.step_tick()
+    assert w.total_items_delivered == 1u64
+}
+
+test "replacing an intake keeps cargo at the shared edge when the new belt accepts it" {
+    let w = sim.World.new_zone1_empty()
+    assert w.place(10u64, 9u64, .Miner, .West)
+    assert w.place(9u64, 9u64, .RollerTrough, .West)
+    assert w.place(8u64, 9u64, .Smelter, .West)
+    let ticks = sim.TILE_UNITS / sim.T1_BELT_SPEED
+    for _ in 0..(w.balance.miner_period() + ticks / 2u64) { w.step_tick() }
+    let before = belt_item_world_pos(w, 9u64, 9u64)
+    assert w.remove(8u64, 9u64)
+    assert belt_item_world_pos(w, 9u64, 9u64).x == before.x
+    for _ in 0..ticks { w.step_tick() }
+    let waiting = belt_item_world_pos(w, 9u64, 9u64)
+    assert abs_f32(waiting.x - tile_to_world(9.0, 9.5).x) < 0.01
+    assert w.place(8u64, 9u64, .RollerTrough, .West)
+    w.step_tick()
+    assert w.cell(8u64, 9u64).item is .IronOre
+    assert belt_item_world_pos(w, 8u64, 9u64).x == waiting.x
+}
+
+test "a blocked splitter waits at the pivot until an exit opens" {
+    let w = sim.World.new_zone1_empty()
+    assert w.place(15u64, 15u64, .Splitter, .East)
+    set_belt_progress(mut w, 15u64, 15u64, sim.TILE_UNITS)
+    let center = tile_to_world(15.5, 15.5)
+    for _ in 0..60u64 {
+        w.step_tick()
+        let p = belt_item_world_pos(w, 15u64, 15u64)
+        assert abs_f32(p.x - center.x) < 0.01 && abs_f32(p.y - center.y + 10.0) < 0.01
+    }
+    assert w.place(15u64, 16u64, .RollerTrough, .South)
+    w.step_tick()
+    assert w.cell(15u64, 16u64).item is .IronOre
+    let exit = belt_item_world_pos(w, 15u64, 16u64)
+    assert abs_f32(exit.x - center.x) < 0.01 && abs_f32(exit.y - center.y + 10.0) < 0.01
+    w.step_tick()
+    assert belt_item_world_pos(w, 15u64, 16u64).x < exit.x
+}
+
+test "cargo follows the chosen splitter exit and enters the merge from the belt that delivered it" {
+    let ticks = sim.TILE_UNITS / sim.T1_BELT_SPEED
+    for right in [false, true] {
+        let w = sim.World.new_zone1_empty()
+        assert w.place(14u64, 15u64, .RollerTrough, .East)
+        assert w.place(15u64, 15u64, .Splitter, .East)
+        assert w.place(16u64, 15u64, .RollerTrough, .South)
+        assert w.place(15u64, 16u64, .RollerTrough, .East)
+        assert w.place(16u64, 16u64, .RollerTrough, .East)
+        set_belt_progress(mut w, 14u64, 15u64, sim.TILE_UNITS - sim.T1_BELT_SPEED)
+        let prev = belt_item_world_pos(w, 14u64, 15u64)
+        let bx = if right { 15u64 } else { 16u64 }
+        let by = if right { 16u64 } else { 15u64 }
+        for tick in 0..(3u64 * ticks) {
+            // Close the preferred port just before the handoff, forcing fallback.
+            if right && tick + 1u64 == ticks { assert w.remove(16u64, 15u64) }
+            w.step_tick()
+            let x = if tick < ticks { 15u64 } else if tick < 2u64 * ticks { bx } else { 16u64 }
+            let y = if tick < ticks { 15u64 } else if tick < 2u64 * ticks { by } else { 16u64 }
+            assert w.cell(x, y).item is .IronOre
+            let pos = belt_item_world_pos(w, x, y)
+            assert abs_f32(pos.x - prev.x) < 1.0 && abs_f32(pos.y - prev.y) < 0.55
+            if tick == ticks {
+                let center = tile_to_world(15.5, 15.5)
+                assert abs_f32(pos.x - center.x) < 0.1 && abs_f32(pos.y - center.y + 10.0) < 0.1
+                assert w.remove(15u64, 15u64)
+            }
+            if tick == 2u64 * ticks { assert w.remove(bx, by) }
+            if tick == 2u64 * ticks + ticks / 2u64 {
+                let edge = if right { tile_to_world(16.0, 16.5) } else { tile_to_world(16.5, 16.0) }
+                assert abs_f32(pos.x - edge.x) < 0.1 && abs_f32(pos.y - edge.y + 10.0) < 0.1
+            }
+            prev = pos
+        }
+    }
+}
+
+test "cargo leaves a splitter at deck height and climbs smoothly onto a bridge" {
+    let w = sim.World.new_zone1_empty()
+    assert w.place(31u64, 11u64, .Splitter, .East)
+    assert w.place(32u64, 11u64, .RollerTrough, .East)
+    assert w.cell(32u64, 11u64).is_bridge
+    set_belt_progress(mut w, 31u64, 11u64, sim.TILE_UNITS - sim.T1_BELT_SPEED)
+    let previous = belt_item_world_pos(w, 31u64, 11u64)
+    let center = tile_to_world(31.5, 11.5)
+    let ticks = sim.TILE_UNITS / sim.T1_BELT_SPEED
+    for tick in 0..=ticks {
+        w.step_tick()
+        let p = belt_item_world_pos(w, 32u64, 11u64)
+        assert p.y >= previous.y && p.y - previous.y < 0.9
+        if tick == 0 { assert abs_f32(p.y - center.y + 10.0) < 0.1 }
+        if tick == ticks {
+            let end = tile_to_world(32.5, 11.5)
+            assert abs_f32(p.y - end.y + 13.0) < 0.1
+        }
+        previous = p
+    }
+}
+
 test "smelter stays active on completion and reports a real stop on the following tick" {
     for blocked in [false, true] {
         let w = sim.World.new_zone1_empty()
@@ -803,16 +984,16 @@ test "belt_item_world_pos maintains handoff continuity, Bezier corner curve, and
     set_belt_progress(mut w, 10u64, 15u64, sim.TILE_UNITS)
     let p10_end = belt_item_world_pos(w, 10u64, 15u64)
 
-    set_belt_progress(mut w, 11u64, 15u64, 0u64)
+    w.step_tick()
     let p11_start = belt_item_world_pos(w, 11u64, 15u64)
     set_belt_progress(mut w, 11u64, 15u64, sim.TILE_UNITS / 2u64)
     let p11_mid = belt_item_world_pos(w, 11u64, 15u64)
     set_belt_progress(mut w, 11u64, 15u64, sim.TILE_UNITS)
     let p11_end = belt_item_world_pos(w, 11u64, 15u64)
 
-    let b_in = tile_to_world(11.0, 15.5)
-    let b_mid = tile_to_world(11.5, 15.5)
-    let b_out = tile_to_world(12.0, 15.5)
+    let b_in = tile_to_world(10.5, 15.5)
+    let b_mid = tile_to_world(11.0, 15.5)
+    let b_out = tile_to_world(11.5, 15.5)
 
     // Handoff continuity: t=1.0 on (10,15) equals t=0.0 on (11,15) within < 0.5 px
     assert(abs_f32(p10_end.x - p11_start.x) < 0.5)
@@ -835,27 +1016,28 @@ test "belt_item_world_pos maintains handoff continuity, Bezier corner curve, and
     set_belt_progress(mut w, 14u64, 15u64, sim.TILE_UNITS)
     let c_in_prev = belt_item_world_pos(w, 14u64, 15u64)
 
-    set_belt_progress(mut w, 15u64, 15u64, 0u64)
+    w.step_tick()
     let c_start = belt_item_world_pos(w, 15u64, 15u64)
     set_belt_progress(mut w, 15u64, 15u64, sim.TILE_UNITS / 2u64)
-    let c_mid = belt_item_world_pos(w, 15u64, 15u64)
+    let entry_edge = belt_item_world_pos(w, 15u64, 15u64)
     set_belt_progress(mut w, 15u64, 15u64, sim.TILE_UNITS)
-    let c_end = belt_item_world_pos(w, 15u64, 15u64)
-
-    set_belt_progress(mut w, 15u64, 16u64, 0u64)
+    let c_mid = belt_item_world_pos(w, 15u64, 15u64)
+    w.step_tick()
     let c_out_next = belt_item_world_pos(w, 15u64, 16u64)
+    set_belt_progress(mut w, 15u64, 16u64, sim.TILE_UNITS / 2u64)
+    let exit_edge = belt_item_world_pos(w, 15u64, 16u64)
 
     // Corner entry & exit handoffs match adjacent tiles within < 0.5 px
     assert(abs_f32(c_in_prev.x - c_start.x) < 0.5)
     assert(abs_f32(c_in_prev.y - c_start.y) < 0.5)
-    assert(abs_f32(c_end.x - c_out_next.x) < 0.5)
-    assert(abs_f32(c_end.y - c_out_next.y) < 0.5)
+    assert(abs_f32(c_mid.x - c_out_next.x) < 0.5)
+    assert(abs_f32(c_mid.y - c_out_next.y) < 0.5)
 
     // Midpoint follows quadratic Bezier (ox = -0.125, oy = +0.125), NOT straight chord (-0.25, +0.25)
     let bez_mid = tile_to_world(15.5 - 0.125, 15.5 + 0.125)
     let chord_mid = Vec2 {
-        x: (c_start.x + c_end.x) * 0.5,
-        y: (c_start.y + c_end.y) * 0.5,
+        x: (entry_edge.x + exit_edge.x) * 0.5,
+        y: (entry_edge.y + exit_edge.y) * 0.5,
     }
     assert(abs_f32(c_mid.x - bez_mid.x) < 0.5)
     assert(abs_f32(c_mid.y - (bez_mid.y - ground_lift)) < 0.5)
@@ -864,7 +1046,7 @@ test "belt_item_world_pos maintains handoff continuity, Bezier corner curve, and
     // 3. Auto-bridge lift strictly exceeds ground belt lift
     assert(w.place(33u64, 11u64, .RollerTrough, .East))
     assert(w.cell(33u64, 11u64).is_bridge)
-    set_belt_progress(mut w, 33u64, 11u64, sim.TILE_UNITS / 2u64)
+    set_belt_progress(mut w, 33u64, 11u64, sim.TILE_UNITS)
     let br_mid = belt_item_world_pos(w, 33u64, 11u64)
     let br_base = tile_to_world(33.5, 11.5)
     let bridge_lift = br_base.y - br_mid.y
@@ -1429,4 +1611,22 @@ test "inspector shows current production, buffer, transport limits and cycle und
     assert building_spec(w, w.cell(13u64, 9u64)).starts_with("180/m max · 90/m + 90/m balanced")
     assert world_without_belt_items(w).balance == b
     assert estimated_rate(15u64, 10u64) == "<1/m"
+}
+
+test "hover tracks ore leaving a belt and incoming at the receiver until the shared edge" {
+    let w = sim.World.new_zone1_empty()
+    for x in 13u64..=15u64 { assert w.place(x, 15, .RollerTrough, .East) }
+    set_belt_progress(mut w, 14, 15, sim.TILE_UNITS)
+    w.step_tick()
+    for _ in 0u64..15u64 { w.step_tick() }
+    assert cargo_status(w.cell(14, 15), leaving_cargo(w, 14, 15)) == "Leaving: Iron Ore"
+    assert cargo_status(w.cell(15, 15), leaving_cargo(w, 15, 15)) == "Incoming: Iron Ore"
+    // A following plate has entered the source before the ore clears it.
+    set_belt_progress(mut w, 13, 15, sim.TILE_UNITS)
+    w.cells[sim.cell_idx(w.width, 13, 15)].item = .IronPlate
+    w.step_tick()
+    assert cargo_status(w.cell(14, 15), leaving_cargo(w, 14, 15)) == "Leaving: Iron Ore · Incoming: Iron Plate"
+    for _ in 0u64..14u64 { w.step_tick() }
+    assert cargo_status(w.cell(14, 15), leaving_cargo(w, 14, 15)) == "Incoming: Iron Plate"
+    assert cargo_status(w.cell(15, 15), leaving_cargo(w, 15, 15)) == "Cargo: Iron Ore"
 }

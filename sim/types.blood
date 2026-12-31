@@ -131,8 +131,14 @@ pub struct Cell {
     pub moved_tick: u64 = 0u64,
     // Travel direction across the incoming edge. Hand-seeded items have no source.
     pub entry_dir: Option<Dir> = .None,
+    // Retain the previous belt's bend and deck even if the player edits it.
+    // Machines and splitters have no incoming belt curve to finish.
+    pub source_entry_dir: Option<Dir> = .None,
+    pub from_bridge: bool = false,
     // A splitter hands off at its center once the actual branch is known.
     pub from_splitter: bool = false,
+    // Keep this item's endpoint stable if its intake is removed or replaced.
+    pub ends_at_intake: bool = false,
 
     // Machine state
     pub in_item: ItemKind = .None,

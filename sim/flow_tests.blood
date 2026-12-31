@@ -154,4 +154,26 @@ test "a westbound splitter records the actual northward fallback when straight i
     assert straight.from_splitter && straight.entry_dir == .Some(.West)
     assert turn.from_splitter && turn.entry_dir == .Some(.North)
     assert !exit.from_splitter && exit.entry_dir == .Some(.West)
+    assert turn.source_entry_dir is .None && exit.source_entry_dir == .Some(.North)
+    assert w.remove(9, 8)
+    assert w.cell(8, 8) == exit
+}
+
+test "bridge handoff retains the previous deck through speed changes and source removal" {
+    let w = World.new_zone1_empty()
+    for x in 32u64..35u64 { assert w.place(x, 11, .RollerTrough, .East) }
+    assert w.cell(33, 11).is_bridge
+    seed_ore(mut w, 32, 11)
+    for _ in 0u64..120u64 { w.step_tick() }
+    let item = w.cell(34, 11)
+    assert item.item is .IronOre && item.progress == 0 && item.from_bridge
+    assert item.source_entry_dir == .Some(.East)
+    assert w.remove(33, 11)
+    w.set_balance(w.balance.stepped(.BeltRate, true))
+    assert w.cell(34, 11) == item
+    w.step_tick()
+    assert w.cell(34, 11).progress == 8
+    assert w.remove(34, 11)
+    let empty = w.cell(34, 11)
+    assert !empty.from_bridge && empty.source_entry_dir is .None
 }

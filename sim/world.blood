@@ -245,6 +245,16 @@ pub fn World.can_place(world: World, x: u64, y: u64, kind: BuildKind) -> bool {
     }
 }
 
+priv fn clear_cargo(mut c: Cell) {
+    c.item = .None
+    c.progress = 0u64
+    c.entry_dir = .None
+    c.source_entry_dir = .None
+    c.from_bridge = false
+    c.from_splitter = false
+    c.ends_at_intake = false
+}
+
 pub fn World.place(mut world: World, x: u64, y: u64, kind: BuildKind, dir: Dir) -> bool {
     if !world.can_place(x, y, kind) { return false }
     let idx = cell_idx(world.width, x, y)
@@ -252,10 +262,7 @@ pub fn World.place(mut world: World, x: u64, y: u64, kind: BuildKind, dir: Dir) 
     c.build = kind
     c.dir = dir
     c.is_bridge = (kind is .RollerTrough) && (c.terrain is .River)
-    c.item = .None
-    c.progress = 0u64
-    c.entry_dir = .None
-    c.from_splitter = false
+    clear_cargo(mut c)
     c.worked = false
     c.moved_tick = 0u64
     c.in_item = .None
@@ -276,10 +283,7 @@ pub fn World.remove(mut world: World, x: u64, y: u64) -> bool {
     if c.build is .Empty { return false }
     c.build = .Empty
     c.is_bridge = false
-    c.item = .None
-    c.progress = 0u64
-    c.entry_dir = .None
-    c.from_splitter = false
+    clear_cargo(mut c)
     c.worked = false
     c.in_item = .None
     c.in_count = 0u64
@@ -325,6 +329,16 @@ pub fn same_transport_level(a: Cell, b: Cell) -> bool {
     (a.terrain is .Plateau) == (b.terrain is .Plateau)
 }
 
+/// Only fixed belt outlets have a known intake. A full buffer still has a chute.
+priv fn World.faces_intake(world: World, belt: Cell, x: i64, y: i64) -> bool {
+    if !(belt.build is .RollerTrough) { return false }
+    let nx = x + belt.dir.dx()
+    let ny = y + belt.dir.dy()
+    if !in_bounds(world.width, world.height, nx, ny) { return false }
+    let dst = world.building_cell(nx.to_u64(), ny.to_u64())
+    same_transport_level(belt, dst) && (dst.build is .Core || (dst.build is .Smelter && belt.item is .IronOre))
+}
+
 /// Use the actual transfer direction for both routing and the receiving item's path.
 priv fn World.try_accept(mut world: World, src: Cell, x: u64, y: u64, dir: Dir, item: ItemKind) -> bool {
     let nx = x.to_i64() + dir.dx()
@@ -340,7 +354,12 @@ priv fn World.try_accept(mut world: World, src: Cell, x: u64, y: u64, dir: Dir, 
                 dst.progress = 0u64
                 dst.moved_tick = world.tick
                 dst.entry_dir = .Some(dir)
+                // Replacing an intake with a belt starts the transfer at the
+                // shared edge. The previous item has already crossed its belt.
+                dst.source_entry_dir = if src.build is .RollerTrough && !src.ends_at_intake { .Some(src.entry_dir ?? dir) } else { .None }
+                dst.from_bridge = src.is_bridge
                 dst.from_splitter = src.build is .Splitter
+                dst.ends_at_intake = world.faces_intake(dst, nx, ny)
                 world.cells[idx] = dst
                 true
             } else {
@@ -418,10 +437,7 @@ pub fn World.step_tick(mut world: World) {
                 if handed {
                     let sc = world.cells[idx]
                     if sc.build is .Splitter { sc.split_toggle = !c.split_toggle }
-                    sc.item = .None
-                    sc.progress = 0u64
-                    sc.entry_dir = .None
-                    sc.from_splitter = false
+                    clear_cargo(mut sc)
                     world.cells[idx] = sc
                     progressed[idx] = true
                     changed = true

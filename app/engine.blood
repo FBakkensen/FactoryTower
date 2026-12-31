@@ -1028,24 +1028,43 @@ pub fn is_belt_corner(w: sim.World, x: u64, y: u64, out_dir: sim.Dir) -> bool {
     has_feeder(w, xi, yi, out_dir.ccw()) || has_feeder(w, xi, yi, out_dir.cw())
 }
 
-/// Exact world-space render position (including quadratic Bezier curve & belt slat lift)
-/// of the cargo item currently sitting on belt/splitter tile `(x, y)`.
+/// Quadratic Bezier from the incoming edge through the tile center to the
+/// outgoing edge. Equal directions give a straight path at constant speed.
+priv fn cargo_offset(incoming: sim.Dir, outgoing: sim.Dir, t: f32) -> Vec2 {
+    let u = 1.0 - t
+    let back = 0.5 * u * u
+    let ahead = 0.5 * t * t
+    Vec2 {
+        x: ahead * outgoing.dx().to_f32() - back * incoming.dx().to_f32(),
+        y: ahead * outgoing.dy().to_f32() - back * incoming.dy().to_f32(),
+    }
+}
+
+priv fn cargo_on_source(c: sim.Cell) -> bool {
+    (c.from_splitter || c.source_entry_dir.is_some()) && c.progress < sim.TILE_UNITS / 2u64
+}
+
 pub fn belt_item_world_pos(w: sim.World, x: u64, y: u64) -> Vec2 {
     let c = w.cell(x, y)
     let t = clamp_f32(c.progress.to_f32() / sim.TILE_UNITS.to_f32(), 0.0, 1.0)
-    // Only hand-seeded items lack a recorded handoff.
-    let in_dir = c.entry_dir ?? (belt_incoming_dir(w, x, y, c.dir) ?? c.dir)
-    // Quadratic Bezier: P0 = incoming edge (-0.5*in_dir), P1 = center (0,0), P2 = outgoing edge (+0.5*out_dir)
-    let u = 1.0 - t
-    let p0x = -in_dir.dx().to_f32() * 0.5
-    let p0y = -in_dir.dy().to_f32() * 0.5
-    let p2x = c.dir.dx().to_f32() * 0.5
-    let p2y = c.dir.dy().to_f32() * 0.5
-    let ox = u * u * p0x + t * t * p2x
-    let oy = u * u * p0y + t * t * p2y
-
-    let ip = surface_to_world(w, x.to_f32() + 0.5 + ox, y.to_f32() + 0.5 + oy)
-    let lift: f32 = if c.is_bridge { 13.0 } else { 10.0 }
+    let incoming = c.entry_dir ?? (belt_incoming_dir(w, x, y, c.dir) ?? c.dir)
+    // Each transport handoff runs from the middle of one path to the
+    // middle of the next. A splitter pivots at its center only once the
+    // receiver is known. Never infer a previous bend from today's feeders.
+    let offset = if cargo_on_source(c) {
+        let prev = cargo_offset(c.source_entry_dir ?? incoming, incoming, t + 0.5)
+        Vec2 { x: prev.x - incoming.dx().to_f32(), y: prev.y - incoming.dy().to_f32() }
+    } else {
+        // A machine port is at the shared edge. Only the final belt runs
+        // all the way to its far edge before the item is consumed.
+        let local = if c.from_splitter || c.source_entry_dir.is_some() { 2.0 * t - 1.0 } else { t }
+        let phase = if c.ends_at_intake { local } else { local * 0.5 }
+        cargo_offset(incoming, if c.build is .Splitter { incoming } else { c.dir }, phase)
+    }
+    let ip = surface_to_world(w, x.to_f32() + 0.5 + offset.x, y.to_f32() + 0.5 + offset.y)
+    let start_lift: f32 = if c.from_bridge { 13.0 } else { 10.0 }
+    let end_lift: f32 = if c.is_bridge { 13.0 } else { 10.0 }
+    let lift = start_lift + (end_lift - start_lift) * t * t * (3.0 - 2.0 * t)
     Vec2 { x: ip.x, y: ip.y - lift }
 }
 
@@ -2581,6 +2600,9 @@ priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
             let px = vw - pw - 20.0
             let py = if px < ix + iw + 10.0 { gy + gh + 10.0 } else { gy }
 
+            let leaving = if hc.build is .RollerTrough || hc.build is .Splitter {
+                leaving_cargo(w, hs.hover_gx, hs.hover_gy)
+            } else { sim.ItemKind.None }
             let smelter_blocked = (hc.build is .Smelter) && !hc.worked && !(hc.out_item is .None)
             let miner_blocked = (hc.build is .Miner) && !(hc.out_item is .None)
             let is_blocked = smelter_blocked || miner_blocked
@@ -2592,7 +2614,7 @@ priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
                 .Miner => if miner_blocked { 3 } else if power_ok { 1 } else { 2 },
                 .Core => if power_ok { 1 } else { 2 },
                 .Wall => 1,
-                .RollerTrough | .Splitter => if !(hc.item is .None) { 1 } else { 0 },
+                .RollerTrough | .Splitter => if hc.item is .None && leaving is .None { 0 } else { 1 },
                 .Empty => 0,
             }
 
@@ -2708,12 +2730,7 @@ priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
             } else {
                 let status = match hc.build {
                     .Core => if power_ok { "Grid Online · Mined ${w.total_ore_mined} Ore" } else { "Grid Overload · Mined ${w.total_ore_mined} Ore" },
-                    .RollerTrough | .Splitter => match hc.item {
-                        .IronOre => "Cargo: Iron Ore",
-                        .IronPlate => "Cargo: Iron Plate",
-                        .Coal => "Cargo: Coal",
-                        .None => "Cargo: Clear",
-                    },
+                    .RollerTrough | .Splitter => cargo_status(hc, leaving),
                     .Wall => "Armor: Intact",
                     _ => "",
                 }
@@ -2721,6 +2738,37 @@ priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
             }
         }
     }
+}
+
+// A handoff already belongs to the receiver while it finishes crossing
+// the source. Follow recorded entries, even if the player rotated the belt.
+priv fn leaving_cargo(w: sim.World, x: u64, y: u64) -> sim.ItemKind {
+    for d in [sim.Dir.North, sim.Dir.East, sim.Dir.South, sim.Dir.West] {
+        let nx = x.to_i64() + d.dx()
+        let ny = y.to_i64() + d.dy()
+        if !sim.in_bounds(w.width, w.height, nx, ny) { continue }
+        let dst = w.cell(nx.to_u64(), ny.to_u64())
+        if dst.entry_dir == .Some(d) && cargo_on_source(dst) && !(dst.item is .None) {
+            return dst.item
+        }
+    }
+    .None
+}
+
+priv fn cargo_name(item: sim.ItemKind) -> str {
+    match item {
+        .IronOre => "Iron Ore",
+        .IronPlate => "Iron Plate",
+        .Coal => "Coal",
+        .None => "Clear",
+    }
+}
+
+priv fn cargo_status(c: sim.Cell, leaving: sim.ItemKind) -> str {
+    let label = if cargo_on_source(c) { "Incoming" } else { "Cargo" }
+    if leaving is .None { return "$label: ${cargo_name(c.item)}" }
+    if c.item is .None { return "Leaving: ${cargo_name(leaving)}" }
+    "Leaving: ${cargo_name(leaving)} · $label: ${cargo_name(c.item)}"
 }
 
 pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {

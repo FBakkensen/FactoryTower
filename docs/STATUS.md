@@ -12,7 +12,20 @@
 
 ## Two-smelter flow
 
-**[Partly approved in play](roadmap.html#logistics) · 2026-12-31.** Plates enter the merge from the belt that delivered them. Furnace glow tracks work through the tick that finishes each plate. The splitter sends ore to the correct branch, but the slowdown makes a successful handoff look like a stall. Steady motion through an open splitter is next.
+**[Approved routing and furnace activity](roadmap.html#logistics) · 2026-12-31.** Plates enter the merge from the belt that delivered them. Furnace glow tracks work through the tick that finishes each plate. The splitter sends ore to the correct branch.
+
+**Steady splitter motion approved in play · 2026-12-31.** Ore travels at belt speed through an open, belt-fed splitter, straight ahead or around the turn. When neither exit can accept it, the ore waits at the centre until space opens.
+
+During a belt handoff, hover shows **Leaving** on the source and **Incoming** on the receiving belt until cargo crosses the shared edge.
+
+**Machine-port timing remains open.**
+
+- When one belt connects a chute to a compatible intake, cargo crosses the full tile in one belt period. This applies to ore entering a smelter and cargo entering the Core.
+- On a longer line, cargo takes one period to reach the first tile’s centre. That first straight half-tile runs at half speed, even when a splitter touches the miner.
+- Cargo finishes the preceding half-tile at normal speed, then crosses the final ordinary belt in half a period. On a straight belt that doubles its speed to reach the port on the intake tick.
+- If you add a smelter after ore has entered the last belt, that piece can disappear at the belt centre when the smelter accepts it. The next piece travels to the intake.
+
+**[Belt storage remains open](roadmap.html#next).** Each belt tile holds at most one item. A blocked line can look almost empty even when it cannot take another piece of ore. A moving line can deliver its full rated throughput with gaps between items.
 
 **Four belts wait while both smelters keep working · 2026-12-31.** [Seed 0 simulation trace](simulation-research.md#42-logistics-checks) at default rates, measured in the second minute.
 
