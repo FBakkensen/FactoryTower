@@ -1,0 +1,66 @@
+# Building and inspecting machines
+
+**Agreed design · [D-032](decisions.md#d-032--building-and-inspecting-machines).** See [current controls](../README.md#controls) and [build status](STATUS.md) for what you can play today.
+
+Keep ordinary play simple. Start with what players can see on the ground, at the ports and in the moving cargo. Test what they can infer while building a real line before adding indicators or controls.
+
+## Choose a tool and aim
+
+Start empty-handed. **Q** picks up the build tool for the object under the pointer if you aren't already holding that type. Copy its orientation, mirror state, belt direction, recipe, filters and other configuration as applicable. Leave the original untouched. The copy gets no inventory or work in progress. Press **Q** over the same type or empty ground to clear your hand.
+
+The ground tile under the pointer and the tool in hand determine every action, including **right-click** to remove. A tall machine can never claim a tile behind its foundation. For every building, the visible foundation, occupied tiles, collision, selection and placement must agree.
+
+Outline the exact target subtly. Show the whole footprint for a machine or placement preview. Snap even-sized footprints to the nearest grid intersection and odd-sized ones to the nearest tile centre. The full grid stays optional in **F3**.
+
+If artwork hides any part of the target, preview footprint, drag path or relevant ports, smoothly fade **every** machine in the way to about 25% opacity. Keep outlines, belts, cargo, previews and highlights fully visible. Restore the machines when the obstruction clears. No modifier key is needed.
+
+## Place and turn a machine
+
+Miners and smelters each occupy **2×2 tiles**. Show valid tiles in green and obstructions in red. Never overwrite infrastructure or cargo.
+
+Each physical port occupies one tile along an edge. Its artwork and actual transfer point must coincide. A miner has one output. A smelter has one input and one output on opposite edges, aligned for a straight path through the same lane.
+
+**R** turns 90° and **F** mirrors. Apply them to the held tool first, otherwise to the hovered machine. Artwork, ports and preview must agree in all eight orientations. Turning or mirroring a placed machine keeps the same occupied tiles, stock, progress and power state. Recompute connections immediately.
+
+## Choose miner coverage
+
+Cover one to four tiles of a single resource. The remaining tiles must be ordinary buildable ground. Reject mixed deposits and highlight the conflicting tiles. Preview the exact production rate. Each covered resource tile contributes a quarter of the configured full rate. Apply that fraction to [production timing](decisions.md#d-031--exact-rates-and-feedback) without rounding away progress. Operating power stays at the full rating.
+
+**A miner rated at 60 ore/min produces 15–60 ore/min with uninterrupted work**
+
+- 1 iron tile gives 15/min, one ore every 240 ticks.
+- 2 iron tiles give 30/min, one every 120 ticks.
+- 3 iron tiles give 45/min, one every 80 ticks.
+- 4 iron tiles give 60/min, one every 60 ticks.
+
+## Connect a line
+
+Drag belts from anywhere. Position and belt direction determine connections automatically. A machine output can feed a compatible belt from the side. A belt pointing directly against the output cannot receive from it. Never redirect a belt to make a connection.
+
+Show relevant ports during hover, inspection, placement, connection and when seeing through a machine. Holding a belt or splitter near a port also reveals it. Cyan arrows point inward and amber arrows point outward. Hollow arrows mean disconnected and solid arrows mean connected. Show whether a proposed connection is compatible while building.
+
+Adjacent compatible ports can pass items directly. Respect capacity and backpressure. When there is room, transfer the item at the tick boundary when production completes. The receiver can start work on the next tick regardless of which machine updates first.
+
+## Inspect without interrupting play
+
+Hover for a quick reading. With empty hands, **left-click** a machine or belt to highlight it and inspect it. Show live production, inventory, power, connections, [throughput and utilization](decisions.md#d-030--read-the-line-by-watching-it) where applicable. Let players change its configuration here. Use an industrial-style panel on the right and adjust the viewport to keep the factory in view.
+
+Keep the selection and panel open while building. With empty hands, click another machine or belt to switch or empty ground to close. **Esc** also closes the panel.
+
+Keep the inspected machine solid by default. Draw obscured ports and immediately connected belt segments over it. Aiming at a hidden tile still fades the machine.
+
+Toggle **logistics view** to trace the whole line. Keep the same camera, simulation and interactions. Make machines transparent, outline their footprints and show all ports, belt directions and moving cargo. Make blockages and disconnected ports visible. Hover for exact numbers. Extend this view as more types of logistics become playable.
+
+## Open question · When would a warning help?
+
+Research separately how and when to warn about a disconnected port, a full output or an incompatible feed. First compare these situations in ordinary play with the existing visuals and readings.
+
+**A queue can coexist with full production**
+
+- Feed one 30 plates/min smelter from a 60 iron ore/min miner. Keep the plate belt moving. Iron can queue while the smelter continues making 30 plates/min.
+
+**A missing belt can stop production**
+
+- Remove the route out of the same smelter, leaving no direct receiver. Once the output fills, the smelter cannot continue. Iron can queue here too.
+
+Check whether players can identify what is still working, where flow stops and what to change. Warning behavior remains undecided.

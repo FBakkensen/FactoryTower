@@ -189,3 +189,9 @@ Design requirement across the game. The simulation owns [configured rates](#d-02
 - If ammunition, a target or required power is missing, show the actual state and count only shots fired. A muzzle flash requires a shot event. This example sets no weapon balance value.
 
 Apply [the same checks](simulation-research.md#42-logistics-checks) to steady flow and interruptions on the [two-smelter line](STATUS.md#two-smelter-flow).
+
+## D-032 · Building and inspecting machines
+
+Use the [machine interaction design](machine-interaction.md) for placement, connections and inspection. Players should be able to trust the ground tile under the pointer even behind tall machinery. Match foundations to occupied tiles and physical ports to transfer points. Miners and smelters occupy 2×2 tiles. Miner output scales with resource coverage.
+
+Keep ordinary play simple. Test what players can infer from the machines, cargo and existing readings before adding indicators or controls. [When and how to warn about a line](machine-interaction.md#open-question--when-would-a-warning-help) remains open.

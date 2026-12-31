@@ -298,22 +298,50 @@
       <p class="label">Next · Logistics</p>
       <a href="#terrain">Terrain and first delivery ↓</a>
     </div>
-    <h2 id="logistics">Discuss belts hidden behind machines</h2>
-    <p>Open design question · How can players see where a belt connects and still reach the tiles behind the machine? No change to visibility or selection has been chosen.</p>
+    <h2 id="logistics">Reach the belt behind a smelter</h2>
+    <p>Start with the existing iron line. The <a href="machine-interaction.md">machine interaction plan</a> keeps each action on the tile under the pointer, even when a furnace covers it.</p>
     <ol class="steps" role="list">
       <li class="current">
         <div>
-          <h3>Trace the connection</h3>
-          <p>On seed 0, follow ore from the miner to a smelter with the grid off. Look where the incoming belt passes behind the furnace.</p>
+          <h3>First play check · Remove and replace one belt</h3>
+          <p>On seed 0 with the grid off, point at the last belt behind a running smelter. All artwork in the way should fade automatically. The belt and moving ore should stay clear.</p>
         </div>
-        <p class="check"><strong>Find the last belt before the intake</strong>Can you tell which tile feeds the smelter and see whether ore reaches it?</p>
+        <p class="check"><strong>Only the belt comes out</strong>Right-click the belt and rebuild it. Ore should flow again. Inspect the smelter from its base. The furnace should stay solid while its hidden ports and immediately connected belts show through.</p>
       </li>
       <li>
         <div>
-          <h3>Check access to the same tile</h3>
-          <p>Consider how to reach a belt behind a machine alongside the <a href="#machine-base">approved drag from its base</a>.</p>
+          <h3>Fit miners and smelters to four tiles each</h3>
+          <p>Match the miner and smelter artwork, placement preview and occupied ground to the same 2×2 square. Match each port to one tile on the edge. Align the smelter’s intake and output across the same lane.</p>
         </div>
-        <p class="check"><strong>Point behind the smelter</strong>Can you predict whether a click will act on the machine or the belt you want to edit?</p>
+        <p class="check"><strong>Line up the output</strong>Press R to rotate 90° or F to mirror the preview. With empty hands, try both on a placed machine. <a href="#machine-base">Drag a belt from its base</a> and check where it starts.</p>
+      </li>
+      <li>
+        <div>
+          <h3>Predict ore flow before building</h3>
+          <p>Preview a quarter of the miner’s full rate per iron tile covered. Let adjacent machines pass items directly between aligned, compatible ports.</p>
+        </div>
+        <p class="check"><strong>Feed a smelter directly</strong>Compare partial and full ore coverage. Try two smelter placements, one facing the miner’s output and one offset by a tile. Only the aligned pair should transfer ore.</p>
+      </li>
+      <li>
+        <div>
+          <h3>Inspect and copy a working line</h3>
+          <p>Click a machine or belt empty-handed to open a live panel that stays visible while building. Press Q to copy a different type with its settings and direction, leaving the original working.</p>
+        </div>
+        <p class="check"><strong>Check the copy</strong>Compare the preview with the running machine. Press Q over the same type or empty ground to clear your hand. Watch the panel update as cargo passes.</p>
+      </li>
+      <li>
+        <div>
+          <h3>Follow the whole network</h3>
+          <p>Extend the local view with a dedicated logistics hotkey. Make machines transparent, outline their footprints and show ports, belt directions and moving cargo.</p>
+        </div>
+        <p class="check"><strong>Keep building in this view</strong>Trace ore through both smelters, hover for exact readings and reroute a belt without leaving the view.</p>
+      </li>
+      <li>
+        <div>
+          <h3>Research · Does a stopped line need a warning?</h3>
+          <p>In ordinary play, compare a working smelter with ore queued at its intake against one missing its output belt. Then try an incompatible feed. See what players can diagnose from cargo, ports and inspection alone.</p>
+        </div>
+        <p class="check"><strong>Can you tell which line needs fixing?</strong>Leave the productive queue alone. Repair the broken link and watch deliveries resume. Only consider an extra cue if the causes still look alike. No warning design is approved.</p>
       </li>
     </ol>
   </section>
@@ -477,8 +505,8 @@
   </section>
 
   <aside aria-labelledby="review">
-    <h2 id="review">Why discuss visibility and access together?</h2>
-    <p>A tall machine can hide the belt feeding it. Expanding the area that selects the machine could make that belt harder to reach. How players see the connection and edit the hidden tile needs resolving first.</p>
+    <h2 id="review">Why start with one hidden belt?</h2>
+    <p>We moved from discussing visibility to testing a specific edit. Players need to see the ore and reach its belt without removing the furnace. We can check that on today’s iron line before changing machine sizes or building a network view.</p>
     <p>Two saturated belts already take turns at a belt merge in the <a href="simulation-research.md#42-logistics-checks">simulation tests</a>. Use measured transfers to check fair turns at machine ports and after interruptions.</p>
   </aside>
   <footer>
