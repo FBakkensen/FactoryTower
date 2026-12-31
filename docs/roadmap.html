@@ -304,9 +304,9 @@
       <li class="current">
         <div>
           <h3>Make a full belt look full</h3>
-          <p>Store more actual ore on a blocked belt. Let pieces close the gaps one by one until they nearly touch without overlapping. Choose the spacing at play zoom. How closely to space moving cargo at the rated throughput remains open.</p>
+          <p>Approved design · Awaiting implementation. Pack a belt moving at its rated throughput as tightly as a fully backed-up belt. Every piece counts in the simulation. Choose the smallest clear gap at play zoom without overlap. Longer travel is acceptable if configured rates and production ratios hold after warm-up.</p>
         </div>
-        <p class="check"><strong>Compare flowing, full and draining at play zoom</strong>On seed 0, connect the upper smelter late and watch the lower bend. Block the lower output until ore packs tightly behind the smelter. Reopen it and watch each piece restart as space opens. Once both branches settle, the Core should still receive 60 plates per minute at default rates.</p>
+        <p class="check"><strong>Watch the split and merge on seed 0</strong>At default rates after warm-up, ore before the split and plates after the merge should nearly touch at 60 items per minute. Each 30-per-minute branch should have wider gaps. Block the shared output until it stops. Only the motion should change on the packed belt. Reopen it and watch each piece restart as space opens.</p>
       </li>
       <li>
         <div>
@@ -475,8 +475,8 @@
   </section>
 
   <aside aria-labelledby="review">
-    <h2 id="review">Why pack stopped belts more tightly?</h2>
-    <p>A belt that cannot accept another item still looks almost empty. The open splitter now moves smoothly, so the next priority is to make a real backlog visible. Keep the configured transfer rate as storage increases. Then check which input gets the next opening at a busy merge.</p>
+    <h2 id="review">Why pack moving and stopped belts equally?</h2>
+    <p>A full belt still looks almost empty. Close spacing should tell you the belt is full, and motion should tell you whether it is delivering. Check the lower bend with the upper smelter connected late, then check which input gets the next opening at a busy merge.</p>
     <p>Machine-port speeds and the last piece of ore already on a belt when a new intake is built <a href="STATUS.md#two-smelter-flow">remain open</a>.</p>
   </aside>
   <footer>

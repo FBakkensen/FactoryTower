@@ -25,7 +25,7 @@ During a belt handoff, hover shows **Leaving** on the source and **Incoming** on
 - Cargo finishes the preceding half-tile at normal speed, then crosses the final ordinary belt in half a period. On a straight belt that doubles its speed to reach the port on the intake tick.
 - If you add a smelter after ore has entered the last belt, that piece can disappear at the belt centre when the smelter accepts it. The next piece travels to the intake.
 
-**[Belt storage remains open](roadmap.html#next).** Each belt tile holds at most one item. A blocked line can look almost empty even when it cannot take another piece of ore. A moving line can deliver its full rated throughput with gaps between items.
+**[Belt density approved, implementation pending](roadmap.html#next).** Today each tile holds at most one item, so a full belt can look almost empty. The [approved spacing](decisions.md#d-030--read-the-line-by-watching-it) puts items equally close together at rated throughput and in a fully stopped queue.
 
 **Four belts wait while both smelters keep working · 2026-12-31.** [Seed 0 simulation trace](simulation-research.md#42-logistics-checks) at default rates, measured in the second minute.
 

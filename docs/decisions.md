@@ -163,6 +163,8 @@ Grid visibility and [balance changes](../README.md#balance) apply immediately wi
 [Design goal](game-design.md#logistics--ratio-math) for every scale of play. A player should be able to follow a delivery and tell where work slows and why, even with the HUD hidden.
 
 - A balanced line with sufficient power, steady inputs and room for its output must sustain its rated throughput after warm-up, regardless of construction order or orientation.
+- Pack a belt moving at its rated throughput as tightly as a fully backed-up belt. In both cases adjacent items nearly touch without overlapping. Motion distinguishes the two. A freely moving half-rate branch has larger gaps.
+- Every visible piece must correspond to an actual item in the simulation. Carry more items in transit and allow a longer journey while preserving configured rates and production ratios after warm-up. Choose the exact spacing at gameplay zoom.
 - Move cargo continuously along its actual route through turns, junctions and machine ports. Preserve order and minimum spacing along each lane. A queue grows locally as gaps close behind stopped cargo. Release it as space opens downstream.
 - Share transfers fairly among available inputs and outputs. Skip blocked destinations and empty sources. Map coordinates and iteration order must give no branch priority.
 - Give machines finite input and output buffers to absorb timing differences. Show actual work, input starvation and output blockage. Uninterrupted work must never flash idle, even for one tick between cycles. Render simulated routes, spacing and waits faithfully, including between ticks.
