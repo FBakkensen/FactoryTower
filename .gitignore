@@ -7,6 +7,9 @@
 target/
 build/
 
+# Private Superpowers sessions and diagnostics
+/.superpowers/
+
 # Regenerable raw QA frame dumps (keep stitched sheet_*.png & gameplay_clip.mp4!)
 design/qa/clip/
 design/qa/0*.png
