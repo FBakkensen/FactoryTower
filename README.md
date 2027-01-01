@@ -57,7 +57,7 @@ blood build --dev app.main -o factorytower
 
 ### Controls
 
-In ordinary play you start and restart empty-handed with logistics view off. Pick a tool with a number key or the build dock.
+In ordinary play you start and restart empty-handed with logistics view off. Pick a tool with a number key, the build dock or **Q** over an existing building or belt.
 
 | Input | Action |
 |---|---|
@@ -66,12 +66,15 @@ In ordinary play you start and restart empty-handed with logistics view off. Pic
 | **Middle-drag** or **`WASD` / Arrows** | Pan camera |
 | **Mouse Wheel** or **`+` / `-`** | Cursor-centered zoom |
 | **`1`–`5`** or **Click Build Dock** | Select Belt / Splitter / Miner / Smelter / Wall |
+| **`Q`** | Copy the tool and direction under the pointer. Over the same type or empty terrain, put the tool away. |
 | **`L`** or **Logistics** at the bottom of the last dock slot | Toggle logistics view with any tool or empty hands |
 | **`R`** or the arrow above **Logistics** | Rotate placement direction |
 | **`F`** | Mirror the miner or smelter preview to swap port lanes |
 | **`Tab`** (Core and river tests only) | Switch seeds at the same camera position and zoom. Both keep their edits until you confirm a restart or quit. |
 | **`F3`** | Open or close [Debug settings](#debug-settings). The simulation stops while the panel is open. |
 | **`Space`** · **`M`** · **`Esc`** | Pause · Mute audio · Close settings if open, otherwise quit |
+
+**Copying with Q.** Point at a belt, splitter, wall or any foundation tile of a miner or smelter. The preview keeps the direction and machine lane. The original keeps running with its stock and progress. Click elsewhere to build an empty copy. Q over the Core leaves your tool unchanged.
 
 **Logistics view.** Select a belt (**1**) or splitter (**2**) to see belts and moving cargo behind machines before you click and throughout a drag. Pale chevrons show belt direction and both splitter exits. Cyan arrows mark inputs and amber arrows mark outputs. A dark centre means the port is disconnected. A cyan centre on an amber arrow marks a direct handoff to another machine or the Core.
 

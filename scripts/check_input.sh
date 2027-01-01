@@ -37,6 +37,15 @@ int main(void) {
     SDL_Event toggle = {.key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_L}};
     SDL_Event down = {.button = {.type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = SDL_BUTTON_LEFT, .x = 63, .y = 665}};
     SDL_Event up = {.button = {.type = SDL_EVENT_MOUSE_BUTTON_UP, .button = SDL_BUTTON_LEFT, .x = 640, .y = 360}};
+    // Each Q uses the pointer at that key press. Holding it must not clear
+    // the tool again, and the next tool selection gets a separate poll.
+    SDL_Event pick = {.key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_Q}};
+    push((SDL_Event){.motion = {.type = SDL_EVENT_MOUSE_MOTION, .x = 410, .y = 330}});
+    push(pick);
+    push((SDL_Event){.key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_Q, .repeat = true}});
+    push((SDL_Event){.motion = {.type = SDL_EVENT_MOUSE_MOTION, .x = 530, .y = 350}});
+    push(pick);
+    push((SDL_Event){.key = {.type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_4}});
     push((SDL_Event){.motion = {.type = SDL_EVENT_MOUSE_MOTION, .x = 300, .y = 250}});
     push(toggle);
     push(down);
@@ -50,6 +59,12 @@ int main(void) {
     push(down);
     push((SDL_Event){.type = SDL_EVENT_WINDOW_FOCUS_LOST});
 
+    FtInput first = poll_input();
+    assert(first.pick_pressed && first.mouse_x == 410 && first.mouse_y == 330);
+    FtInput second = poll_input();
+    assert(second.pick_pressed && second.mouse_x == 530 && second.mouse_y == 350);
+    FtInput tool = poll_input();
+    assert(tool.tool_pressed == 4 && !tool.pick_pressed);
     FtInput a = poll_input();
     assert(a.logistics_pressed && !a.mouse_left_down && a.mouse_x == 300 && a.mouse_y == 250);
     FtInput b = poll_input();

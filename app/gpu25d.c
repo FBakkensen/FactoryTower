@@ -2155,6 +2155,7 @@ int32_t ft_poll_input(FtInput *out) {
                         case SDL_SCANCODE_L: out->logistics_pressed = 1; break;
                         case SDL_SCANCODE_R: out->rotate_pressed = 1; break;
                         case SDL_SCANCODE_F: out->mirror_pressed = 1; break;
+                        case SDL_SCANCODE_Q: out->pick_pressed = 1; break;
                         case SDL_SCANCODE_X: out->remove_pressed = 1; break;
                         case SDL_SCANCODE_SPACE: out->pause_pressed = 1; break;
                         case SDL_SCANCODE_M: out->mute_pressed = 1; break;
@@ -2170,7 +2171,7 @@ int32_t ft_poll_input(FtInput *out) {
            later events queued until the next input step. */
         if (out->mouse_left_pressed || out->mouse_right_pressed || out->remove_pressed ||
             out->digit_pressed >= 0 || out->backspace_pressed || out->logistics_pressed ||
-            out->rotate_pressed || out->mirror_pressed ||
+            out->rotate_pressed || out->mirror_pressed || out->pick_pressed ||
             out->debug_pressed || out->escape_pressed) {
             drained = false;
             break;

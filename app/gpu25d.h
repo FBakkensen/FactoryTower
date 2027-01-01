@@ -80,6 +80,7 @@ typedef struct FtInput {
     int32_t logistics_pressed;
     int32_t rotate_pressed;
     int32_t mirror_pressed;
+    int32_t pick_pressed;
     int32_t remove_pressed;
     int32_t pause_pressed;
     int32_t mute_pressed;

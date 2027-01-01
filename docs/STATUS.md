@@ -14,6 +14,10 @@
 
 **[Logistics view approved in play](roadmap.html#network) · 2026-12-31.** Ordinary games start and restart empty-handed. Select a belt or splitter to see the network behind machines before and during a drag. **[L](../README.md#controls)** toggles the view independently.
 
+## Copying with Q
+
+**[Q shortcut approved in play](roadmap.html#copy-tool) · 2027-01-01.** Press **Q** over a different buildable type to select its [tool, direction and lane](machine-interaction.md#choose-a-tool-and-aim). The original stays in place and keeps working. A new copy starts empty. Press **Q** over the same type or empty terrain to clear your hand. The Core leaves the selection unchanged.
+
 ## Direct iron transfer
 
 **[Direct connection preview approved in play](roadmap.html#direct-iron) · 2026-12-31.** Aim the smelter’s intake at an adjacent iron miner. At the shared edge, two hollow arrows mark different lanes. Press **F** to line them up. One amber arrow with a cyan centre means ore can pass directly into the smelter. The preview works with **L** on or off.

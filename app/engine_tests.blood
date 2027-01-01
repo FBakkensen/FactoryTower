@@ -2544,3 +2544,205 @@ test "a blocked footprint or coal seam cannot light a direct iron connection" {
         }
     }
 }
+
+priv fn pick_at(ui: UiState, x: u64, y: u64) -> FtInput {
+    let p = qa_tile_center(x, y, ui.cam, 1280.0, 720.0)
+    FtInput { mouse_x: p.x, mouse_y: p.y, pick_pressed: 1 }
+}
+
+test "Q copies either machine from all four tiles without carrying work or inventory" {
+    provide { GpuHost } {
+        let w = sim.World.generate(sim.WorldSettings {})
+        assert w.place_miner(48, 41, .East, true)
+        assert w.place_smelter(50, 41, .East, true)
+        for _ in 0..90 { w.step_tick() }
+        assert w.cell(50, 41).worked && w.cell(48, 41).worked
+        let before = w.state_hash()
+        let center = tile_to_world(50.0, 42.0)
+        let ui = UiState { cam: Camera25D { x: center.x, y: center.y, zoom: 1.0 }, tool: .Empty }
+        for x in 48u64..=51 {
+            for y in 41u64..=42 {
+                let key = pick_at(ui, x, y)
+                step_ui_interaction(mut w, mut ui, key, 0.1)
+                assert ui.tool == w.building_cell(x, y).build && ui.machine_mirrored && ui.place_dir == .East
+                step_ui_interaction(mut w, mut ui, key, 0.1)
+                assert ui.tool is .Empty && !ui.machine_mirrored
+            }
+        }
+        let source = pick_at(ui, 51, 42)
+        step_ui_interaction(mut w, mut ui, source, 0.1)
+        assert ui.tool is .Smelter && w.state_hash() == before
+        let target = tile_to_world(54.0, 42.0)
+        let p = world_to_screen(target.x, target.y, ui.cam, 1280.0, 720.0)
+        let original = w.cell(50, 41)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(p.x, p.y, 1, 1, 0), 0.1)
+        let copy = w.cell(53, 41)
+        assert copy.build is .Smelter && copy.dir == original.dir && copy.mirrored
+        assert copy.in_count == 0 && copy.out_item is .None && copy.work_ticks == 0 && !copy.worked
+        assert w.cell(50, 41) == original
+    }
+}
+
+test "Q copies a loaded belt direction for the first gap then resumes automatic routing" {
+    provide { GpuHost } {
+        let w = sim.World.new_zone1_empty()
+        assert w.place(16, 15, .RollerTrough, .South)
+        assert w.place(16, 16, .RollerTrough, .West)
+        assert w.place(15, 16, .RollerTrough, .North)
+        set_belt_progress(mut w, 15, 16, 72)
+        let ui = UiState { cam: Camera25D { x: 146.0, y: 912.0, zoom: 0.99 }, tool: .Empty }
+        let source = pick_at(ui, 15, 16)
+        let before = w.cell(15, 16)
+        step_ui_interaction(mut w, mut ui, source, 0.1)
+        assert ui.tool is .RollerTrough && ui.logistics_active()
+        let gap = qa_tile_center(15, 15, ui.cam, 1280.0, 720.0)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(gap.x, gap.y, 0, 0, 0), 0.1)
+        assert ui.preview_dir(w) == .North
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(gap.x, gap.y, 1, 1, 0), 0.1)
+        assert w.cell(15, 15).dir == .North && w.cell(15, 15).cargo_count() == 0
+        assert w.cell(15, 16) == before && w.remove(15, 15)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(gap.x, gap.y, 0, 0, 1), 0.1)
+        assert ui.preview_dir(w) == .East
+        step_ui_interaction(mut w, mut ui, source, 0.1)
+        assert ui.tool is .Empty && !ui.logistics_active()
+    }
+}
+
+test "Q targets a belt behind a machine and keeps explicit logistics choices across tool changes" {
+    provide { GpuHost } {
+        let w = sim.World.generate(sim.WorldSettings {})
+        assert w.place_smelter(55, 42, .South, false)
+        assert w.place(56, 41, .RollerTrough, .South)
+        assert w.place(55, 41, .Splitter, .West)
+        assert w.place(54, 41, .Wall, .North)
+        let center = tile_to_world(56.0, 43.0)
+        let ui = UiState { cam: Camera25D { x: center.x, y: center.y, zoom: 1.0 }, tool: .Miner }
+        let before = w.state_hash()
+        let belt = pick_at(ui, 56, 41)
+        let splitter = pick_at(ui, 55, 41)
+        let wall = pick_at(ui, 54, 41)
+        let ground = pick_at(ui, 54, 42)
+        step_ui_interaction(mut w, mut ui, belt, 0.2)
+        assert ui.tool is .RollerTrough && ui.place_dir == .South && ui.logistics_active()
+        step_ui_interaction(mut w, mut ui, FtInput { logistics_pressed: 1 }, 0.1)
+        step_ui_interaction(mut w, mut ui, splitter, 0.1)
+        assert ui.tool is .Splitter && ui.place_dir == .West && !ui.logistics_active()
+        step_ui_interaction(mut w, mut ui, wall, 0.1)
+        assert ui.tool is .Wall && ui.place_dir == .North && !ui.logistics_active()
+        step_ui_interaction(mut w, mut ui, belt, 0.1)
+        assert ui.logistics_active()
+        step_ui_interaction(mut w, mut ui, ground, 0.1)
+        assert ui.tool is .Empty && !ui.belt_rotated && !ui.logistics_active()
+        step_ui_interaction(mut w, mut ui, FtInput { logistics_pressed: 1 }, 0.1)
+        step_ui_interaction(mut w, mut ui, wall, 0.1)
+        step_ui_interaction(mut w, mut ui, ground, 0.1)
+        assert ui.tool is .Empty && ui.logistics_active() && w.state_hash() == before
+    }
+}
+
+test "Q ignores the Core, offscreen positions, HUD and settings" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.None)
+        let site = sim.zone1_core_site(0)
+        demo.step(FtInput { tool_pressed: 3 }, 0.1)
+        let key = pick_at(demo.ui, site.x + 1, site.y)
+        demo.step(key, 0.1)
+        assert demo.ui.hover_active && demo.ui.tool is .Miner
+        for p in [dock_slot_center(1, 1280.0, 720.0), Vec2 { x: 65.0, y: 40.0 }, Vec2 { x: -1.0, y: 320.0 }] {
+            demo.step(FtInput { mouse_x: p.x, mouse_y: p.y, pick_pressed: 1 }, 0.1)
+            assert demo.ui.tool is .Miner
+        }
+        demo.step(FtInput { debug_pressed: 1 }, 0.1)
+        demo.step(FtInput { mouse_x: 640.0, mouse_y: 360.0, pick_pressed: 1 }, 0.1)
+        assert demo.ui.settings_panel.open && demo.ui.tool is .Miner
+    }
+}
+
+test "Q ends held build and erase gestures without editing until release" {
+    provide { GpuHost } {
+        for erase in [false, true] {
+            let w = sim.World.new_zone1_empty()
+            let ui = UiState.new_default()
+            ui.cam = Camera25D { x: 0.0, y: 930.0, zoom: 1.0 }
+            assert w.place(15, 15, .Wall, .West)
+            let start = qa_tile_center(14, 15, ui.cam, 1280.0, 720.0)
+            let key = pick_at(ui, 15, 15)
+            if erase {
+                key.mouse_right_down = 1
+                step_ui_interaction(mut w, mut ui, FtInput { mouse_x: start.x, mouse_y: start.y, mouse_right_down: 1 }, 0.1)
+            } else {
+                key.mouse_left_down = 1
+                step_ui_interaction(mut w, mut ui, qa_mouse_input(start.x, start.y, 1, 1, 0), 0.1)
+            }
+            let before = w.state_hash()
+            step_ui_interaction(mut w, mut ui, key, 0.1)
+            assert ui.tool is .Wall && !ui.drag_has_prev && ui.drag_tiles.is_empty() && ui.remove_origin.is_none()
+            key.pick_pressed = 0
+            let next = qa_tile_center(16, 15, ui.cam, 1280.0, 720.0)
+            if !erase {
+                key.mouse_x = next.x
+                key.mouse_y = next.y
+            }
+            step_ui_interaction(mut w, mut ui, key, 0.1)
+            assert w.state_hash() == before
+            step_ui_interaction(mut w, mut ui, FtInput {}, 0.1)
+            step_ui_interaction(mut w, mut ui, qa_mouse_input(next.x, next.y, 1, 1, 0), 0.1)
+            assert w.cell(16, 15).build is .Wall
+        }
+    }
+}
+
+test "Q during erase allows a fresh build immediately after right release in the same poll" {
+    provide { GpuHost } {
+        let w = sim.World.new_zone1_empty()
+        let ui = UiState { cam: Camera25D { x: 0.0, y: 930.0, zoom: 1.0 }, tool: .Empty }
+        assert w.place(15, 15, .Wall, .West)
+        let pick = pick_at(ui, 15, 15)
+        pick.mouse_right_down = 1
+        step_ui_interaction(mut w, mut ui, pick, 0.1)
+        let p = qa_tile_center(16, 15, ui.cam, 1280.0, 720.0)
+        step_ui_interaction(mut w, mut ui, qa_mouse_input(p.x, p.y, 1, 1, 0), 0.1)
+        assert w.cell(16, 15).build is .Wall && w.cell(15, 15).build is .Wall
+    }
+}
+
+test "Q during a stroke allows another Q in the release poll" {
+    provide { GpuHost } {
+        let w = sim.World.new_zone1_empty()
+        let ui = UiState { cam: Camera25D { x: 0.0, y: 930.0, zoom: 1.0 } }
+        assert w.place(15, 15, .Wall, .West)
+        let pick = pick_at(ui, 15, 15)
+        pick.mouse_left_down = 1
+        step_ui_interaction(mut w, mut ui, pick, 0.1)
+        assert ui.tool is .Wall
+        pick.mouse_left_down = 0
+        pick.mouse_left_released = 1
+        step_ui_interaction(mut w, mut ui, pick, 0.1)
+        assert ui.tool is .Empty && w.cell(15, 15).build is .Wall
+    }
+}
+
+test "Q suppresses a new erase while the original build is held and accepts a fresh erase after release" {
+    provide { GpuHost } {
+        let w = sim.World.new_zone1_empty()
+        let ui = UiState { cam: Camera25D { x: 0.0, y: 930.0, zoom: 1.0 } }
+        assert w.place(15, 15, .Wall, .West)
+        let input = pick_at(ui, 15, 15)
+        input.mouse_left_down = 1
+        step_ui_interaction(mut w, mut ui, input, 0.1)
+        input.pick_pressed = 0
+        input.mouse_right_pressed = 1
+        input.mouse_right_down = 1
+        step_ui_interaction(mut w, mut ui, input, 0.1)
+        assert w.cell(15, 15).build is .Wall
+        input.mouse_left_down = 0
+        input.mouse_left_released = 1
+        input.mouse_right_pressed = 0
+        step_ui_interaction(mut w, mut ui, input, 0.1)
+        assert w.cell(15, 15).build is .Wall
+        input.mouse_left_released = 0
+        input.mouse_right_pressed = 1
+        step_ui_interaction(mut w, mut ui, input, 0.1)
+        assert w.cell(15, 15).build is .Empty
+    }
+}

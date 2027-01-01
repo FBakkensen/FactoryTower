@@ -93,6 +93,7 @@ pub struct FtInput {
     pub logistics_pressed: i32 = 0,
     pub rotate_pressed: i32 = 0,
     pub mirror_pressed: i32 = 0,
+    pub pick_pressed: i32 = 0,
     pub remove_pressed: i32 = 0,
     pub pause_pressed: i32 = 0,
     pub mute_pressed: i32 = 0,
@@ -996,7 +997,7 @@ pub fn UiState.logistics_active(ui: UiState) -> bool {
 }
 
 priv fn UiState.select_tool(mut ui: UiState, slot: i32) needs { GpuHost } {
-    ui.tool = match slot {
+    let tool: sim.BuildKind = match slot {
         1 => .RollerTrough,
         2 => .Splitter,
         3 => .Miner,
@@ -1004,11 +1005,34 @@ priv fn UiState.select_tool(mut ui: UiState, slot: i32) needs { GpuHost } {
         5 => .Wall,
         _ => return,
     }
+    ui.hold_tool(tool)
+}
+
+priv fn UiState.hold_tool(mut ui: UiState, tool: sim.BuildKind) needs { GpuHost } {
+    ui.tool = tool
     ui.routing_view = ui.tool is .RollerTrough || ui.tool is .Splitter
     // Turning the overlay off lasts for this routing session. Explicitly
     // turning it on keeps it available while switching to machine tools.
     if !ui.routing_view && ui.manual_view == .Some(false) { ui.manual_view = .None }
     GpuHost.audio_sfx(SFX_CLICK)
+}
+
+priv fn UiState.pick_tool(mut ui: UiState, c: sim.Cell) needs { GpuHost } {
+    if c.build is .Core { return }
+    if c.build is .Empty || c.build == ui.tool {
+        if ui.tool is .Empty { return }
+        ui.hold_tool(.Empty)
+        ui.place_dir = .East
+        ui.machine_mirrored = false
+        ui.belt_rotated = false
+        return
+    }
+    ui.hold_tool(c.build)
+    ui.place_dir = c.dir
+    ui.machine_mirrored = belt_source(c) && c.mirrored
+    // As with R, prefer the chosen direction over automatic loop closure
+    // on the first click. Subsequent drag steps route normally.
+    ui.belt_rotated = c.build is .RollerTrough
 }
 
 priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput, dt: f32) needs { GpuHost } {
@@ -1091,12 +1115,20 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
 
     // A held button alone can start a stroke. After Tab or crossing the hint,
     // keep the camera and tools live but require a release before editing.
-    // SDL can deliver the previous release and the next press together.
+    // SDL ends a poll at a fresh press, which can follow either button's
+    // release. Only a button down without a press carries an old gesture.
     // A Tab switch in this same poll still owns the new gesture.
-    if left_pressed && inp.mouse_left_released != 0 && inp.mouse_right_down == 0 && inp.tab_pressed == 0 {
+    let held_left = left_down && !left_pressed
+    let held_right = inp.mouse_right_down != 0 && inp.mouse_right_pressed == 0
+    if !held_left && !held_right && inp.tab_pressed == 0 {
         ui.wait_for_release = false
     }
-    if ui.wait_for_release || over_status {
+    // Picking ends a stroke. Never let a held button stamp the new tool
+    // or erase the source while the player is moving to the next site.
+    if inp.pick_pressed != 0 && hover_active && !ui.wait_for_release {
+        ui.pick_tool(world.building_cell(hover_ux, hover_uy))
+    }
+    if ui.wait_for_release || over_status || inp.pick_pressed != 0 {
         ui.wait_for_release = left_down || inp.mouse_right_down != 0
         if ui.wait_for_release { ui.hover_active = false }
         ui.drag_has_prev = false

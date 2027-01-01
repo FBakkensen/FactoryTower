@@ -6,7 +6,9 @@ Keep ordinary play simple. Start with what players can see on the ground, at the
 
 ## Choose a tool and aim
 
-Start and restart empty-handed. The planned **Q** shortcut picks up the build tool for the object under the pointer if you aren't already holding that type. Copy its orientation, mirror state, belt direction, recipe, filters and other configuration as applicable. Leave the original untouched. The copy gets no inventory or work in progress. Press **Q** over the same type or empty ground to clear your hand.
+Start and restart empty-handed. Press **[Q](STATUS.md#copying-with-q)** over a belt, splitter, wall, miner or smelter to select its tool. If you already hold that type, or point at empty terrain, **Q** clears your hand. The Core leaves your selection unchanged.
+
+Copy the direction and, for machines, the port lane from any tile of the foundation. The original keeps its position, inventory and work in progress. A new placement starts empty. When recipes and filters become configurable, copy those settings too.
 
 The ground tile under the pointer and the tool in hand determine every action, including **right-click** to remove. A tall machine can never claim a tile behind its foundation. For every building, the visible foundation, occupied tiles, collision, selection and placement must agree.
 

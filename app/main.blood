@@ -1201,6 +1201,64 @@ priv fn check_play_miner(
     capture_play(demo, "${out_dir}/ux_miner_behind.png", mut pixels)
 }
 
+// Copy from a non-anchor tile while the original is processing ore.
+// Hold time still during the copy so any source change is a failure.
+priv fn check_pick_tool(out_dir: str, mut pixels: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    let demo = DemoSession.new(.None)
+    let vw = INIT_W.to_f32()
+    let vh = INIT_H.to_f32()
+    qa_pan_to(mut demo, tile_to_world(49.5, 42.5))
+    for _ in 0..2 {
+        demo.step(FtInput { wheel_y: 3.0, mouse_x: vw * 0.5, mouse_y: vh * 0.5 }, 0.0)
+    }
+    let cam = demo.ui.cam
+    let source = tile_screen_center(47, 43, cam, vw, vh)
+    let belt = tile_screen_center(47, 44, cam, vw, vh)
+    let target = machine_aim(51, 42, cam, vw, vh)
+    demo.step(FtInput { tool_pressed: 3 }, 0.0)
+    demo.step(FtInput { rotate_pressed: 1 }, 0.0)
+    demo.step(FtInput { mirror_pressed: 1 }, 0.0)
+    qa_click(mut demo, machine_aim(47, 40, cam, vw, vh))
+    demo.step(FtInput { tool_pressed: 4 }, 0.0)
+    qa_click(mut demo, machine_aim(47, 42, cam, vw, vh))
+    demo.step(FtInput { tool_pressed: 1 }, 0.0)
+    qa_click(mut demo, belt)
+    let b = demo.world.balance
+    for _ in 0..(b.miner_period() + b.smelter_period() + 30) { demo.world.step_tick() }
+    let batch = demo.world.cell(47, 42)
+    let loaded = demo.world.cell(47, 44)
+    if !batch.worked || batch.work_ticks == 0 || batch.in_count == 0 || !batch.mirrored ||
+       !(batch.dir is .South) || !(loaded.cargo(0).item is .IronPlate) { return false }
+
+    // Deliberately give the held miner a different direction and lane.
+    demo.step(FtInput { tool_pressed: 3 }, 0.0)
+    demo.step(FtInput { rotate_pressed: 1 }, 0.0)
+    demo.step(FtInput { mirror_pressed: 1 }, 0.0)
+    let pick = FtInput { mouse_x: source.x, mouse_y: source.y, pick_pressed: 1 }
+    demo.step(pick, 0.15)
+    demo.step(make_qa_input(target.x, target.y, 0, 0, 0), 0.15)
+    if demo.world.cell(47, 42) != batch || !(demo.ui.tool is .Smelter) ||
+       demo.ui.place_dir != batch.dir || !demo.ui.machine_mirrored ||
+       !capture_play(demo, "${out_dir}/ux_pick_preview.png", mut pixels) { return false }
+    qa_click(mut demo, target)
+    let copy = demo.world.cell(51, 42)
+    if !(copy.build is .Smelter) || !copy.mirrored || copy.dir != batch.dir ||
+       copy.work_ticks != 0 || copy.work_remainder != 0 || copy.in_count != 0 || !(copy.out_item is .None) { return false }
+    demo.step(pick, 0.15)
+    if !(demo.ui.tool is .Empty) || !capture_play(demo, "${out_dir}/ux_pick_clear.png", mut pixels) { return false }
+
+    // Pick a loaded belt, place an empty one, then clear over bare ground.
+    demo.step(FtInput { mouse_x: belt.x, mouse_y: belt.y, pick_pressed: 1 }, 0.15)
+    if !(demo.ui.tool is .RollerTrough) || !demo.ui.logistics_active() || demo.ui.place_dir != loaded.dir { return false }
+    qa_click(mut demo, tile_screen_center(51, 44, cam, vw, vh))
+    let fresh = demo.world.cell(51, 44)
+    let ground = tile_screen_center(50, 44, cam, vw, vh)
+    demo.step(FtInput { mouse_x: ground.x, mouse_y: ground.y, pick_pressed: 1 }, 0.15)
+    fresh.build is .RollerTrough && fresh.dir == loaded.dir && fresh.cargo_count() == 0 &&
+    demo.ui.tool is .Empty && !demo.ui.logistics_active() &&
+    demo.world.cell(47, 42) == batch && demo.world.cell(47, 44) == loaded
+}
+
 // Compare the same two footprints before clicking. F moves only the
 // preview's port, so the existing machine must keep its own arrow.
 priv fn check_direct_preview(
@@ -1909,6 +1967,9 @@ priv fn run_qa_suite(out_dir: str, miner_clip: bool) -> u8 needs { GpuHost, std.
     let miner_ok = check_play_miner(out_dir, miner_clip, mut pixels, mut ref_pixels)
     qa_log("QA_CHECK play_miner -> ${if miner_ok { "PASS" } else { "FAIL" }}")
     if !miner_ok { all_ok = false }
+    let pick_ok = check_pick_tool(out_dir, mut pixels)
+    qa_log("QA_CHECK pick_tool -> ${if pick_ok { "PASS" } else { "FAIL" }}")
+    if !pick_ok { all_ok = false }
     let direct_ok = check_direct_ports(out_dir, mut pixels)
     qa_log("QA_CHECK direct_ports -> ${if direct_ok { "PASS" } else { "FAIL" }}")
     if !direct_ok { all_ok = false }
