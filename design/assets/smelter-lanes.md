@@ -1,20 +1,14 @@
 # Smelter lanes
 
-ChatGPT’s built-in image generation edited the [original quarry smelter](../../assets/sprites/smelter.png) twice. Each 2×2 smelter has one painted opening on the visible pipe wall. The other port is on the far wall. Changing lanes selects the other sprite. The renderer flips the sprites horizontally when the pipe wall faces left. The original sprite remains in use for the compact quarry.
+Ordinary play uses the [inner bay](../../assets/sprites/smelter_inner.png) near the front corner or the [outer bay](../../assets/sprites/smelter_outer.png) under the tank. The opposite port is on the far wall. Both views use the [same two-bay wall](smelter-bays.png) and the [same furnace body](smelter-closed.png). See the [export instructions and prompts](shared-ports.md). The renderer flips the sprites horizontally when the pipe wall faces left. The compact quarry keeps its [original smelter](../../assets/sprites/smelter.png).
 
-- [Inner lane source](smelter-inner.png) · [Runtime sprite](../../assets/sprites/smelter_inner.png) · The chute is beside the corner nearest the camera.
-- [Outer lane source](smelter-outer.png) · [Runtime sprite](../../assets/sprites/smelter_outer.png) · The chute is under the horizontal tank.
+## Earlier chute prompts
 
-## Runtime export
-
-From the repository root, resize each transparent 1293×1217 source to the same canvas as the original. Preserve straight alpha for the game’s texture loader.
+ChatGPT’s built-in image generation edited the original smelter to produce the [inner chute](smelter-inner.png) and [outer chute](smelter-outer.png). The inner chute supplied the starting point for the closed smelter. Reproduce that input at game resolution from the repository root.
 
 ```sh
-magick design/assets/smelter-inner.png -resize '512x482!' -strip PNG32:assets/sprites/smelter_inner.png
-magick design/assets/smelter-outer.png -resize '512x482!' -strip PNG32:assets/sprites/smelter_outer.png
+magick design/assets/smelter-inner.png -resize '512x482!' -strip PNG32:smelter-chute-reference.png
 ```
-
-## Edit prompts
 
 Use the following prompt once for each lane, substituting the corresponding paragraph for `{where}`. Coordinates describe the intended belt intersection on the reference canvas.
 

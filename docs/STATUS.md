@@ -52,6 +52,14 @@
 - Point at (56, 41) on the line above. Look for the belt outline and moving ore. Right-click once, then replace the belt with **1** and a left-click facing the smelter.
 - Watch for ore entering the furnace again. Turn off logistics view and hover over the base at (56, 43) to see the solid smelter and its immediately connected belts.
 
+## Core ports and recovery
+
+**[Continuous belt connections approved in play](roadmap.html#core-ports) · 2027-01-01.** The steel apron runs at full width past the motor and into a [recessed bay](visual-direction.md#belt-connections) in the Core, miner or smelter. Ore and hot plates cross the threshold between the rails.
+
+In ordinary play, the 3×3 Core has [three belt openings on each side](../design/assets/core-ports.md). Point a belt toward a port to deliver cargo. The Core still consumes ordinary deliveries. [Keeping plates in stock with an adjustable intake limit](roadmap.html#next) is the next proposal.
+
+Remove a loaded belt, splitter or machine. Hover over the Core to see how much recovered cargo is waiting. Point a belt away from any port to release that cargo as space opens. The count disappears when the queue empties. Ordinary deliveries never come back out. [Construction stock, spending and intake limits](decisions.md#d-033--central-core-storage-and-recovery) are planned.
+
 ## Two-smelter flow
 
 **[Production card approved in play](roadmap.html#production-card) · 2026-12-31.** The top-left **IRON PLATE** card counts plates as smelters finish them, even if they wait at the outlet. During the first minute it shows the count and elapsed time since the game started. After that it shows completions in the last 60 seconds of game time (3,600 ticks). The live status shows what the smelters are doing now. **Made** tracks the total for this game.

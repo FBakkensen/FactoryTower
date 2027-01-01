@@ -35,13 +35,15 @@ enum {
     FT_TEX_ALPINE_GROUND = 28, /* World-unit UVs, offset once per seed */
     FT_TEX_ALPINE_DETAILS = 29,
     FT_TEX_ALPINE_OUTCROPS = 30,
-    FT_TEX_SMELTER_INNER = 31,
-    FT_TEX_SMELTER_OUTER = 32,
+    FT_TEX_CORE_BAYS   = 31,
+    FT_TEX_MINER_REAR  = 32,
     FT_TEX_MINER_INNER = 33,
     FT_TEX_MINER_OUTER = 34,
-    FT_TEX_MINER_REAR  = 35,
-    FT_TEX_DRUMS       = 36,
-    FT_TEX_COUNT       = 37
+    FT_TEX_SMELTER_INNER = 35,
+    FT_TEX_SMELTER_OUTER = 36,
+    FT_TEX_DRUMS       = 37,
+    FT_TEX_BELT_END    = 38,
+    FT_TEX_COUNT       = 39
 };
 
 enum {

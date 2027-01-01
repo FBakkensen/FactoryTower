@@ -1,22 +1,16 @@
 # Quarry miner lanes
 
-ChatGPT’s built-in image generation edited the [original quarry miner](../../assets/sprites/miner.png) for the 2×2 footprint. The compact quarry keeps its original sprite. The hopper, flywheel and exposed teeth stay in the same positions across the three variants so the renderer can animate the crusher in place.
+Ordinary play uses the [inner bay](../../assets/sprites/miner_inner.png) by the front corner or the [outer bay](../../assets/sprites/miner_outer.png) under the far hydraulic piston. Both come from the [same two-bay wall](miner-bays.png). The [export instructions and prompts](shared-ports.md) preserve the hopper, flywheel and exposed teeth across lane changes. The compact quarry keeps its [original miner](../../assets/sprites/miner.png).
 
-- [Inner lane](miner-inner.png) · [Game sprite](../../assets/sprites/miner_inner.png) · The outlet sits beside the front corner under the railing.
-- [Outer lane](miner-outer.png) · [Game sprite](../../assets/sprites/miner_outer.png) · The outlet sits under the hydraulic piston near the far corner.
-- [Rear outlet](miner-rear.png) · [Game sprite](../../assets/sprites/miner_rear.png) · Both visible walls are closed when the outlet faces away. The same artwork serves both lanes.
-
-## Runtime export
-
-From the repository root, resize the 1341×1173 transparent sources to the original 512×448 canvas. Preserve straight alpha and the common origin.
+The [rear view](../../assets/sprites/miner_rear.png) shows two closed walls when the outlet faces away. It also supplies the machine body for both visible lanes. Resize the [transparent source](miner-rear.png) from the repository root to reproduce it.
 
 ```sh
-for lane in inner outer rear; do
-    magick "design/assets/miner-$lane.png" -resize '512x448!' -strip "PNG32:assets/sprites/miner_$lane.png"
-done
+magick design/assets/miner-rear.png -resize '512x448!' -strip PNG32:assets/sprites/miner_rear.png
 ```
 
-## Edit prompts
+## Rear view and earlier chute prompts
+
+ChatGPT’s built-in image generation edited the original miner to produce the rear view and two earlier studies with protruding chutes, [inner](miner-inner.png) and [outer](miner-outer.png).
 
 Use the original miner as input and replace `{where}` with the instructions for that variant. Coordinates refer to the game sprite.
 

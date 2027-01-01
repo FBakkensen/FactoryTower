@@ -47,6 +47,17 @@ To avoid looking like a Factorio copy (both for strong original identity and cle
   - **Close-up (Scale 1):** Razor-sharp 1:1 custom industrial detail (rivets, chipped ochre paint, glowing grated fireboxes, spinning rollers, hot→cooled iron plates).
   - **Zoomed-out (Scale 3):** Smooth GPU sprite mipmapping, crisp silhouette contrast, vivid turquoise river barriers, and glowing combat/power effects keep huge megabases legible at a glance.
 
+### Belt connections
+
+**[Approved in play](roadmap.html#core-ports) · 2027-01-01.** Use the continuous belt connections at the Core, miner and smelter as the reference for future belt openings.
+
+Build each bay into the wall around it. The [Core](../design/assets/core-ports.md) has three bays per side. The [miner and smelter](../design/assets/shared-ports.md) use the same steel framing on their selected lanes. Leave room for the belt motor outside the frame. Carry the apron at full width across the landing and into shadow, with both rails aligned and one set of supports.
+
+Check at normal and close zoom with logistics view off.
+
+- **Core.** Connect three straight belts to each visible face. Check that each deck runs inside its own bay. Then join the outer ports with a U and leave the middle landing empty.
+- **Miner and smelter.** Watch ore leave the miner and enter the furnace. Turn the smelter to see a hot plate emerge. Follow the cargo across each threshold, first with straight belts and then with a turntable against the outlet. The frame should hide the edges of cargo as it passes inside.
+
 ## Art workflow (D-024, D-025)
 
 The main agent only coordinates with the user, directs the work and verifies the results. Delegate all execution to Codex `gpt-6.3-astra` subagents. Each subagent does its own work without further delegation.

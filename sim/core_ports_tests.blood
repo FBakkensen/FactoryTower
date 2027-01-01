@@ -1,0 +1,39 @@
+namespace sim
+
+test "Core ports follow straight belts at all twelve edges and take simultaneous deliveries" {
+    let w = World.generate(WorldSettings {})
+    assert w.core_port(.North, 3).is_none()
+    for side in [Dir.North, .East, .South, .West] {
+        let inward = side.cw().cw()
+        for lane in 0u64..3u64 {
+            let p = w.core_port(side, lane).unwrap_or(CorePort { x: 0, y: 0, role: .Idle })
+            assert p.role is .Idle
+            assert w.is_core_pad((p.x.to_i64() + inward.dx()).to_u64(), (p.y.to_i64() + inward.dy()).to_u64())
+            for dir in [side.left(), side.right(), side, inward] {
+                assert w.place(p.x, p.y, .RollerTrough, dir)
+                let expected = if dir == side { CorePortRole.Recovery } else if dir == inward { CorePortRole.Input } else { CorePortRole.Idle }
+                assert w.core_port(side, lane) == .Some(CorePort { x: p.x, y: p.y, role: expected })
+            }
+            seed_ore(mut w, p.x, p.y)
+        }
+    }
+    for _ in 0..(CARGO_TILE / w.balance.cargo_speed()) { w.step_tick() }
+    assert w.total_items_delivered == 12 && w.count_items_in_world() == 0
+}
+
+test "Core ports respect both splitter arms and the actual direct machine outlet" {
+    let w = World.generate(WorldSettings {})
+    for dir in [Dir.North, .East, .South, .West] {
+        assert w.place(54, 46, .Splitter, dir)
+        let role = if dir == .North || dir == .East { CorePortRole.Input } else { CorePortRole.Idle }
+        assert w.core_port(.West, 0) == .Some(CorePort { x: 54, y: 46, role: role })
+    }
+    for mirrored in [true, false] {
+        assert w.place_smelter(53, 47, .East, mirrored)
+        for lane in 1u64..=2u64 {
+            let role = if (lane == 2) == mirrored { CorePortRole.DirectInput } else { CorePortRole.Idle }
+            assert w.core_port(.West, lane) == .Some(CorePort { x: 54, y: 46 + lane, role: role })
+        }
+        assert w.remove(53, 47)
+    }
+}

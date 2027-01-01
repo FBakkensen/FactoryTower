@@ -1352,8 +1352,7 @@ static uint64_t coverage[FT_TEX_COUNT][64];
 
 static int is_structure_sprite(int32_t tex) {
     return (tex >= FT_TEX_CORE && tex <= FT_TEX_WALL) ||
-           tex == FT_TEX_SMELTER_INNER || tex == FT_TEX_SMELTER_OUTER ||
-           (tex >= FT_TEX_MINER_INNER && tex <= FT_TEX_MINER_REAR);
+           (tex >= FT_TEX_CORE_BAYS && tex <= FT_TEX_SMELTER_OUTER);
 }
 
 int32_t ft_sprite_overlap(int32_t tex, float x, float y, float rx, float ry) {
@@ -1493,16 +1492,18 @@ static int load_disk_sprites(void) {
         { FT_TEX_CLIFF_JOIN, "assets/sprites/cliff_join.png", "tex_cliff_join" },
         { FT_TEX_CORE,    "assets/sprites/core.png",          "tex_core" },
         { FT_TEX_SMELTER, "assets/sprites/smelter.png",       "tex_smelter" },
+        { FT_TEX_CORE_BAYS, "assets/sprites/core_bays.png", "tex_core_bays" },
         { FT_TEX_SMELTER_INNER, "assets/sprites/smelter_inner.png", "tex_smelter_inner" },
         { FT_TEX_SMELTER_OUTER, "assets/sprites/smelter_outer.png", "tex_smelter_outer" },
-        { FT_TEX_MINER,   "assets/sprites/miner.png",         "tex_miner" },
         { FT_TEX_MINER_INNER, "assets/sprites/miner_inner.png", "tex_miner_inner" },
         { FT_TEX_MINER_OUTER, "assets/sprites/miner_outer.png", "tex_miner_outer" },
+        { FT_TEX_MINER,   "assets/sprites/miner.png",         "tex_miner" },
         { FT_TEX_MINER_REAR,  "assets/sprites/miner_rear.png",  "tex_miner_rear" },
         { FT_TEX_WALL,    "assets/sprites/wall.png",          "tex_wall" },
         { FT_TEX_BRIDGE,  "assets/sprites/bridge.png",        "tex_bridge" },
         { FT_TEX_CORNER,   "assets/sprites/belt_turn.png",     "tex_corner" },
         { FT_TEX_SPLITTER, "assets/sprites/splitter.png",      "tex_splitter" },
+        { FT_TEX_BELT_END, "assets/sprites/belt_end.png", "tex_belt_end" },
         { FT_TEX_BELT,    "assets/sprites/belt_apron.png",    "tex_belt" },
     };
     for (size_t i = 0; i < sizeof(list) / sizeof(list[0]); i++) {
@@ -1528,7 +1529,7 @@ static int load_disk_sprites(void) {
             if (!canvas) return 0;
             rgba = canvas;
         }
-        if (list[i].id == FT_TEX_MINER_INNER &&
+        if (list[i].id == FT_TEX_MINER_REAR &&
             (w != 512 || h != 448 || !build_crusher_atlas(rgba))) {
             free(rgba);
             return 0;

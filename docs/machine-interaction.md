@@ -22,6 +22,8 @@ In ordinary play, **3** previews a [miner](STATUS.md#miner-placement) and **4** 
 
 Each physical port occupies one tile along an edge. Its artwork and actual transfer point must coincide. A miner has one output. A smelter has one input and one output on opposite edges, aligned for a straight path through the same lane.
 
+In ordinary play, each [recessed steel bay](visual-direction.md#belt-connections) lines up with its transfer lane at the tile edge. A connected belt, turntable or splitter carries the deck into the building at full width. An empty bay stays visible. When previewing a miner beside a moving belt, the arrow shows the connection while ore continues along the existing belt. A new turntable appears only after placement.
+
 **R** turns the preview 90° and **F** mirrors it, moving the miner’s outlet or both smelter ports to the other lane. Artwork, ports and preview must agree in all eight orientations.
 
 Turning and mirroring a placed machine with empty hands is planned. Keep the same occupied tiles, stock, progress and power state. Recompute connections immediately.

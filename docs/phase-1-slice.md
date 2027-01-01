@@ -9,7 +9,7 @@ One complete, replayable **Zone 1 Starting Pocket** (Scale 1: Tight & Tactical) 
 
 ## 9A · Frontline Salvage Collection — **Settled (D-013)**
 - **Building:** **Scavenger Drone Bay** (placed behind the bastion wall).
-- **Behavior:** Dispatches flying industrial scavenger drones across a wide frontline sweep radius. Drones pick up glowing **Enemy Salvage Cores** dropped by defeated mechs, fly back over walls, and output them onto a connected **return Roller-Trough** heading back to the factory / Core Lab.
+- **Behavior:** Dispatches flying industrial scavenger drones across a wide frontline sweep radius. Drones pick up glowing **Enemy Salvage Cores** dropped by defeated mechs, fly back over walls, and output them onto a connected **return Roller-Trough** heading back to the Tech Assembler.
 - **Why in Phase 1:** Makes combat immediately lively, avoids ground-collision clutter, and gives a clean foundation for repair/construction drones in later phases.
 
 ---
@@ -26,7 +26,7 @@ One complete, replayable **Zone 1 Starting Pocket** (Scale 1: Tight & Tactical) 
   - **Ordnance Press** — `60/m Plate → 60/m Shells` · `12 MW`
   - **Tech Assembler** — `24/m Plate + 12/m Salvage → 12/m Tech Pack` · `12 MW`
 - **Power (Base-12 `MW` Grid):**
-  - **Central Core** *(pre-placed)* — `+24 MW` backup power + built-in **Core Lab**
+  - **Central Core** *(pre-placed)* — `+24 MW` backup power, built-in **Core Lab** and [construction stock with adjustable intake limits](decisions.md#d-033--central-core-storage-and-recovery). Three belt ports per side accept deliveries or return recovered cargo according to belt direction.
   - **Coal Boiler** — `30/m Coal → +72 MW` steady (`72` divides cleanly by `2, 3, 4, 6, 8, 9, 12, 18, 24, 36`!)
   - **Capacitor Bank** — stores `720 MJ`, discharges up to `+36 MW` surge (~20–30s wave buffer)
 - **Defense & Salvage:**
@@ -50,7 +50,7 @@ One complete, replayable **Zone 1 Starting Pocket** (Scale 1: Tight & Tactical) 
   1. **Wave 1 — First Contact (`8×` Skitter-Drones):** Teaches Iron → Smelter → Ammo Press → Twin Autocannon.
   2. **Wave 2 — Swarm Surge (`20×` Skitter-Drones):** Tests belt saturation, Coal Boiler (`+72 MW`), and first Scavenger Drone Bay.
   3. **Wave 3 — Shielded Push (`14×` Skitters + `4×` Shielded Striders):** Introduces shields requiring Arc Discharge Pylons → first wave-time power spike & Capacitor test.
-  4. **Wave 4 — Salvage Rush (`20×` Skitters + `8×` Shielded Striders):** Sustained dual threat; Scavenger Drones feed Enemy Salvage Cores back to the Tech Assembler + Core Lab.
+  4. **Wave 4 — Salvage Rush (`20×` Skitters + `8×` Shielded Striders):** Sustained dual threat; Drones return salvage to the Tech Assembler, which supplies Tech Packs to the Core Lab.
   5. **Wave 5 — Breacher Siege (`1×` Armored Breacher + Escort Pack):** Phase 1 climax testing sustained ammo flow, Capacitor reserve, and wall durability. Clearing Wave 5 + completing Bridge research unlocks the **Zone 2 River Bridge** (Phase 1 victory / expansion milestone!).
 
 ---
@@ -60,6 +60,6 @@ One complete, replayable **Zone 1 Starting Pocket** (Scale 1: Tight & Tactical) 
 - [ ] 90° tile placement + auto-bridging + 2.5D tilted/isometric viewport with smooth zoom
 - [ ] All 10 Phase 1 machines + T1 Roller-Troughs + Splitters + Bastion Walls working cleanly
 - [ ] Power grid + Capacitor wave-surge & brownout mechanics working visibly
-- [ ] Two-way loop: Ammo out → Scavenger Drones collect Enemy Salvage Cores → belt back to Core Lab
+- [ ] Two-way loop: Ammo out → Scavenger Drones collect Enemy Salvage Cores → Tech Assembler makes Tech Packs → belt packs to Core Lab
 - [ ] Ultra-Clean default HUD with on-demand ratio inspector popups + "Send Next Wave" button
 - [ ] Playable Wave 1–5 arc with Core loss state & Zone 2 Bridge unlock victory state

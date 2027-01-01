@@ -351,6 +351,14 @@ priv struct Transfer {
     priv cargo: Cargo,
 }
 
+// Moving lanes are indexed by tile. Values beyond the no-winner
+// sentinel identify a parked splitter arm.
+priv fn winner_direction(w: World, arms: Vec<u64>, winner: u64) -> Dir {
+    if winner < w.cells.len() { return w.cells[winner].direction() }
+    let c = w.cells[arms[winner - w.cells.len() - 1]]
+    read_slot(c, c.held.to_u64()).exit_dir ?? c.dir
+}
+
 priv fn advance_cargo(mut w: World) {
     let speed = w.balance.cargo_speed()
     let active: Vec<u64> = []
@@ -409,14 +417,8 @@ priv fn advance_cargo(mut w: World) {
         let dst = w.cells[target]
         if !dst.is_transport() || !same_transport_level(c, dst) || !accepts_direction(dst, dir) { continue }
         let old = winner[target]
-        // The index range above the no-winner sentinel identifies parked arms.
         if old != count {
-            let other = if old < count {
-                w.cells[old].direction()
-            } else {
-                let rival = w.cells[arms[old - count - 1]]
-                read_slot(rival, rival.held.to_u64()).exit_dir ?? rival.dir
-            }
+            let other = winner_direction(w, arms, old)
             if input_rank(dst.next_input, other) < input_rank(dst.next_input, dir) {
                 arm_ready[k] = false
                 continue
@@ -427,59 +429,10 @@ priv fn advance_cargo(mut w: World) {
         winner[target] = count + 1 + k
     }
 
-    // Reduce provisional movement only where a gap closes. A changed tail
-    // wakes its direct feeders, never a repeated scan of the whole map.
     let queue = active.clone()
-    let n = 0u64
-    while n < queue.len() {
-        let i = queue[n]
-        n += 1
-        let c = w.cells[i]
-        let was_crossing = crossing[i]
-        let limit = if was_crossing { CARGO_TILE + speed } else { CARGO_TILE }
-        let dir = c.direction()
-        if c.cargo(0).progress > CARGO_TILE - CARGO_PITCH {
-            if w.neighbor(i, dir) is .Some(target) {
-                let dst = w.cells[target]
-                let size = dst.lane_size()
-                if size > 0 && same_transport_level(c, dst) && accepts_direction(dst, dir) {
-                    let tail = dst.cargo(size - 1)
-                    if tail.entry_dir == .Some(dir) || tail.entry_dir.is_none() || was_crossing {
-                        let space = CARGO_TILE - CARGO_PITCH + tail.progress
-                        // A separate merge input can already be waiting at its own edge.
-                        if was_crossing && (tail.progress < CARGO_PITCH || (size == 3 && !crossing[target])) {
-                            crossing[i] = false
-                            limit = CARGO_TILE
-                        }
-                        if tail.entry_dir == .Some(dir) || tail.entry_dir.is_none() || crossing[i] {
-                            limit = std.num.min(limit, space)
-                        }
-                    }
-                }
-            }
-        }
-        let size = c.lane_size()
-        let tail = c.cargo(size - 1).progress
-        for j in 0..size {
-            let piece = c.cargo(j)
-            if piece.progress <= limit { break }
-            piece.progress = limit
-            c.set_cargo(j, piece)
-            if j + 1 < size { limit -= CARGO_PITCH }
-        }
-        w.cells[i] = c
-        if tail != c.cargo(size - 1).progress || crossing[i] != was_crossing {
-            let d = Dir.North
-            for _ in 0..4u64 {
-                if w.neighbor(i, d) is .Some(other) {
-                    let feeder = w.cells[other]
-                    if feeder.first != 0 && feeder.cargo(0).progress > CARGO_TILE - CARGO_PITCH && feeder.direction() == d.cw().cw() {
-                        queue.push(other)
-                    }
-                }
-                d = d.cw()
-            }
-        }
+    settle_crossings(mut w, mut crossing, mut queue, count)
+    if w.core_site.is_some() {
+        merge_recovery(mut w, winner, arms, mut crossing, mut arm_ready, mut queue)
     }
 
     let transfers: Vec<Transfer> = []
@@ -568,4 +521,110 @@ priv fn World.advance_arm(mut w: World, i: u64, speed: u64, ready: bool) {
         }
     }
     w.cells[i] = c
+}
+
+priv fn settle_crossings(mut w: World, mut crossing: Vec<bool>, mut queue: Vec<u64>, displaced: u64) {
+    // Reduce provisional movement only where a gap closes. A changed tail
+    // wakes its direct feeders, never a repeated scan of the whole map.
+    let speed = w.balance.cargo_speed()
+    let n = 0u64
+    while n < queue.len() {
+        let i = queue[n]
+        n += 1
+        let c = w.cells[i]
+        let was_crossing = crossing[i]
+        if i == displaced { crossing[i] = false }
+        let limit = if crossing[i] { CARGO_TILE + speed } else { CARGO_TILE }
+        let dir = c.direction()
+        if c.cargo(0).progress > CARGO_TILE - CARGO_PITCH {
+            if w.neighbor(i, dir) is .Some(target) {
+                let dst = w.cells[target]
+                let size = dst.lane_size()
+                if size > 0 && same_transport_level(c, dst) && accepts_direction(dst, dir) {
+                    let tail = dst.cargo(size - 1)
+                    if tail.entry_dir == .Some(dir) || tail.entry_dir.is_none() || was_crossing {
+                        let space = CARGO_TILE - CARGO_PITCH + tail.progress
+                        // A separate merge input can already be waiting at its own edge.
+                        if was_crossing && (tail.progress < CARGO_PITCH || (size == 3 && !crossing[target])) {
+                            crossing[i] = false
+                            limit = CARGO_TILE
+                        }
+                        if tail.entry_dir == .Some(dir) || tail.entry_dir.is_none() || crossing[i] {
+                            limit = std.num.min(limit, space)
+                        }
+                    }
+                }
+            }
+        }
+        let size = c.lane_size()
+        let tail = c.cargo(size - 1).progress
+        for j in 0..size {
+            let piece = c.cargo(j)
+            if piece.progress <= limit { break }
+            piece.progress = limit
+            c.set_cargo(j, piece)
+            if j + 1 < size { limit -= CARGO_PITCH }
+        }
+        w.cells[i] = c
+        if tail != c.cargo(size - 1).progress || crossing[i] != was_crossing {
+            let d = Dir.North
+            for _ in 0..4u64 {
+                if w.neighbor(i, d) is .Some(other) {
+                    let feeder = w.cells[other]
+                    if feeder.first != 0 && feeder.cargo(0).progress > CARGO_TILE - CARGO_PITCH && feeder.direction() == d.cw().cw() {
+                        queue.push(other)
+                    }
+                }
+                d = d.cw()
+            }
+        }
+    }
+}
+
+// A full outlet can accept a new piece on the tick its head crosses,
+// unless it belongs to a packed loop that needs the same side feed to move.
+priv fn recovery_space(w: World, target: u64, crossing: Vec<bool>, rival: u64) -> bool {
+    let dst = w.cells[target]
+    if crossing[target] { dst.remove_first() }
+    if !can_insert(dst) { return false }
+    if rival >= w.cells.len() { return true }
+    let i = target
+    for _ in 0..w.cells.len() {
+        if w.cells[i].lane_size() < 3 || !crossing[i] { return true }
+        let .Some(next) = w.neighbor(i, w.cells[i].direction()) else { return true }
+        if next == rival { return w.cells[rival].lane_size() < 3 }
+        i = next
+    }
+    false
+}
+
+// Count available pitches in the FIFO sweep's socket order. Never displace
+// a second side feed for an item already due to an earlier open outlet.
+priv fn merge_recovery(mut w: World, winner: Vec<u64>, arms: Vec<u64>, mut crossing: Vec<bool>,
+                       mut arm_ready: Vec<bool>, mut queue: Vec<u64>) {
+    let left = w.recovered_count()
+    let cursor = w.recovery.cursor
+    let count = w.cells.len()
+    for _ in 0..12 {
+        let outlet = recovery_outlet(w, cursor)
+        cursor = (cursor + 1) % 12
+        let .Some(target) = outlet else { continue }
+        let old = winner[target]
+        if left == 0 && old == count { continue }
+        let .Some(dir) = choose_outlet(w, target, left > 0).source else { continue }
+        if !recovery_space(w, target, crossing, old) { continue }
+        if old != count {
+            let other = winner_direction(w, arms, old)
+            let start = w.cells[target].next_input
+            if input_rank(start, other) < input_rank(start, dir) { continue }
+            if old < count {
+                queue.clear()
+                queue.push(old)
+                settle_crossings(mut w, mut crossing, mut queue, old)
+            } else {
+                arm_ready[old - count - 1] = false
+            }
+        }
+        if dir == w.cells[target].dir { left -= 1 }
+    }
 }

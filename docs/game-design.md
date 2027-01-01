@@ -59,9 +59,10 @@ Each turret role creates a distinct **visual projectile signature** (readable ev
 ### Progression, Unlocks & Win/Loss Loop
 - **Two-Way Hybrid Research Loop** *(see `design/diagrams/progression-loops.html`)*:
   - **Outbound:** Your factory crafts and belts **Ammo** outward to the bastion wall.
-  - **Inbound:** Defeated waves drop **Enemy Salvage / Cores** at the frontline, which can be **belted back** into your inner factory / Core Lab and combined with crafted industrial parts to research new tiers, turrets, and expansion tech.
+  - **Inbound:** Belt **Enemy Salvage Cores** from the frontline to the Tech Assembler. Combine them with plates and deliver the resulting Tech Packs to the Core Lab for research.
   - Creates a true two-way logistics network where factory production and frontline combat directly feed each other.
-- **Loss Condition:** Losing your **Central Core** ends the run. Breached walls and destroyed machines are painful setbacks, but recoverable if you hold the line and rebuild.
+- **Construction:** Spend [shared Core stock](decisions.md#d-033--central-core-storage-and-recovery) anywhere. Dismantling refunds the build cost and sends loose cargo back to the Core for outbound belts. Enemy destruction loses both.
+- **Loss Condition:** Only losing the **Central Core** triggers defeat. If supplies run out, the player decides whether to restart.
 - **Win Condition:** Clearing/securing all active frontier zones/breaches on the map (or completing the Frontier Milestone), with an option to keep expanding.
   - *Long-term vision:* Scaling this naturally into conquering an entire **globe** of selectable size (`2h` small moon → `100h` giant world) and eventually supplying new planets from conquered ones — tracked separately in [long-term-vision.md](long-term-vision.md) and **out of scope for Phase 1**.
 

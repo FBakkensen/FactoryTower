@@ -1,0 +1,331 @@
+namespace sim
+
+priv fn dismantle_load(mut w: World) {
+    assert w.place(51, 45, .RollerTrough, .East)
+    let i = cell_idx(w.width, 51, 45)
+    w.cells[i].seed_cargo(Cargo { item: .IronPlate, progress: 2 * CARGO_PITCH })
+    w.cells[i].seed_cargo(Cargo { item: .Coal, progress: CARGO_PITCH })
+    seed_ore(mut w, 51, 45)
+    assert w.remove(51, 45) && !w.remove(51, 45)
+}
+
+test "all twelve recovery outlets take one item simultaneously and follow live belt pitch" {
+    let w = World.generate(WorldSettings {})
+    for side in [Dir.North, .East, .South, .West] {
+        for lane in 0u64..3 {
+            let p = w.core_port(side, lane).unwrap_or(CorePort { x: 0, y: 0, role: .Idle })
+            assert w.place(p.x, p.y, .RollerTrough, side)
+            dismantle_load(mut w)
+        }
+    }
+    assert w.recovered_count() == 36
+    for tick in 1u64..=91 {
+        if tick == 62 { w.set_balance(w.balance.stepped(.BeltRate, true)) }
+        w.step_tick()
+        let expected = if tick < 61 { 24u64 } else if tick < 91 { 12u64 } else { 0u64 }
+        assert w.recovered_count() == expected
+    }
+    for side in [Dir.North, .East, .South, .West] {
+        for lane in 0u64..3 {
+            let p = w.core_port(side, lane).unwrap_or(CorePort { x: 0, y: 0, role: .Idle })
+            let belt = w.cell(p.x, p.y)
+            assert belt.cargo_count() == 3
+            for i in 0u64..3 {
+                let piece = belt.cargo(i)
+                assert piece.item == (if lane == 0 { ItemKind.IronPlate } else if lane == 1 { ItemKind.Coal } else { ItemKind.IronOre })
+                assert piece.entry_dir == .Some(side) && piece.progress == (2 - i) * CARGO_PITCH
+                assert piece.moved_tick == (if i == 0 { 1 } else if i == 1 { 61 } else { 91 })
+            }
+        }
+    }
+    assert w.count_items_in_world() == 36 && w.total_items_delivered == 0
+}
+
+test "recovery waits for a straight belt, skips a full lane and rotates scarce stock" {
+    let w = World.generate(WorldSettings {})
+    dismantle_load(mut w)
+    assert w.place(55, 45, .RollerTrough, .East)
+    assert w.place(56, 45, .Splitter, .North)
+    assert w.place(57, 45, .RollerTrough, .South)
+    w.step_tick()
+    assert w.recovered_count() == 3
+    assert w.place(55, 45, .RollerTrough, .North)
+    dismantle_load(mut w)
+    for _ in 0..240 { w.step_tick() }
+    assert w.recovered_count() == 3 && w.cell(55, 45).cargo_count() == 3
+    assert w.place(56, 45, .RollerTrough, .North)
+    assert w.place(57, 45, .RollerTrough, .North)
+    w.step_tick()
+    assert w.cell(56, 45).cargo(0).item is .IronPlate && w.cell(57, 45).cargo(0).item is .Coal
+    assert w.recovered_count() == 1
+    for _ in 0..60 { w.step_tick() }
+    assert w.cell(56, 45).cargo(1).item is .IronOre && w.recovered_count() == 0
+    for _ in 0..60 { w.step_tick() }
+    assert w.place(51, 45, .RollerTrough, .North)
+    seed_ore(mut w, 51, 45)
+    assert w.place(51, 45, .Wall, .East)
+    w.step_tick()
+    assert w.cell(57, 45).cargo(1).item is .IronOre && w.recovered_count() == 0
+    assert w.count_items_in_world() == 7
+}
+
+test "a side feed with priority occupies the entry first and recovery fills the next available pitch" {
+    let w = World.generate(WorldSettings {})
+    assert w.place(55, 45, .RollerTrough, .East)
+    assert w.place(56, 45, .RollerTrough, .North)
+    w.cells[cell_idx(w.width, 56, 45)].next_input = .East
+    w.cells[cell_idx(w.width, 55, 45)].seed_cargo(Cargo { item: .IronOre, progress: CARGO_TILE })
+    dismantle_load(mut w)
+    for _ in 0..60 { w.step_tick() }
+    assert w.recovered_count() == 3 && w.cell(56, 45).cargo(0).entry_dir == .Some(.East)
+    w.step_tick()
+    let belt = w.cell(56, 45)
+    assert belt.cargo(0).progress == CARGO_PITCH && belt.cargo(1).progress == 0
+    assert belt.cargo(1).item is .IronPlate && belt.cargo(1).entry_dir == .Some(.North)
+    assert w.recovered_count() == 2 && w.count_items_in_world() == 4
+}
+
+test "dismantling a splitter recovers the active lane and both parked pieces exactly once" {
+    let w = World.generate(WorldSettings {})
+    assert w.place(51, 45, .Splitter, .East)
+    let i = cell_idx(w.width, 51, 45)
+    w.cells[i].seed_cargo(Cargo { item: .Coal, progress: CARGO_TILE, exit_dir: .Some(.East) })
+    w.cells[i].seed_cargo(Cargo { item: .IronPlate, progress: CARGO_TILE - CARGO_PITCH, exit_dir: .Some(.East) })
+    seed_ore(mut w, 51, 45)
+    w.step_tick()
+    w.step_tick()
+    assert w.cells[i].held != 0 && w.cells[i].following != 0 && w.cells[i].cargo_count() == 3
+    assert w.remove(51, 45)
+    assert w.recovered_count() == 3 && w.count_items_in_world() == 3
+    assert w.place(54, 47, .RollerTrough, .West)
+    for _ in 0..121 { w.step_tick() }
+    let out = w.cell(54, 47)
+    assert out.cargo(0).item is .IronOre && out.cargo(1).item is .Coal && out.cargo(2).item is .IronPlate
+    assert w.recovered_count() == 0 && w.count_items_in_world() == 3
+}
+
+test "removing machines from a covered corner returns real stock and finished items, never partial work" {
+    let w = World.generate(WorldSettings {})
+    assert w.place_miner(47, 40, .East, true)
+    assert w.place_smelter(49, 40, .East, true)
+    for _ in 0..119 { w.step_tick() }
+    assert w.cell(49, 40).worked && w.cell(47, 40).worked
+    assert w.remove(50, 41) && w.remove(48, 41)
+    assert w.total_ore_mined == 1 && w.recovered_count() == 1
+    assert w.place_miner(47, 40, .East, true)
+    assert w.place_smelter(49, 40, .East, true)
+    for _ in 0..240 { w.step_tick() }
+    assert w.cell(49, 40).in_count == 2 && w.cell(49, 40).out_item is .IronPlate
+    assert w.cell(47, 40).out_item is .IronOre
+    assert w.remove(49, 41) && w.remove(47, 41)
+    assert w.recovered_count() == 5 && w.total_ore_mined == w.count_items_in_world()
+    assert w.place(58, 47, .RollerTrough, .East)
+    for _ in 0..61 { w.step_tick() }
+    assert w.cell(58, 47).cargo(0).item is .IronOre && w.cell(58, 47).cargo(1).item is .IronPlate
+    assert w.recovered_count() == 3 && w.total_plates_smelted == 1
+}
+
+test "normal deliveries cannot be withdrawn and a new game clears recovery" {
+    let w = World.generate(WorldSettings {})
+    let initial = w.state_hash()
+    dismantle_load(mut w)
+    assert w.state_hash() != initial
+    w = World.generate(WorldSettings {})
+    assert w.state_hash() == initial && w.recovered_count() == 0
+    assert w.place(55, 45, .RollerTrough, .South)
+    assert w.place(56, 45, .RollerTrough, .North)
+    w.cells[cell_idx(w.width, 55, 45)].seed_cargo(Cargo { item: .IronPlate })
+    for _ in 0..360 { w.step_tick() }
+    assert w.total_items_delivered == 1
+    assert w.count_items_in_world() == 0 && w.recovered_count() == 0
+
+    let demo = World.new_zone1_empty()
+    assert demo.place(11, 9, .RollerTrough, .East)
+    seed_ore(mut demo, 11, 9)
+    assert demo.remove(11, 9) && demo.recovered_count() == 0 && demo.count_items_in_world() == 0
+}
+
+test "recovery and a saturated side belt alternate every pitch for a full minute" {
+    let w = World.generate(WorldSettings {})
+    for _ in 0..20 { dismantle_load(mut w) }
+    assert w.place(55, 45, .RollerTrough, .East)
+    assert w.place(56, 45, .RollerTrough, .North)
+    assert w.place(56, 44, .RollerTrough, .East)
+    assert w.place(57, 44, .RollerTrough, .South)
+    assert w.place(57, 45, .RollerTrough, .South)
+    let feeder = cell_idx(w.width, 55, 45)
+    let stock = 0u64
+    let delivered = 0u64
+    let previous: Option<Dir> = .None
+    let arrivals = 0u64
+    for tick in 1u64..=1200 + TICKS_PER_MIN {
+        if can_insert(w.cells[feeder]) { seed_ore(mut w, 55, 45) }
+        w.step_tick()
+        if tick == 1200 {
+            stock = w.recovered_count()
+            delivered = w.total_items_delivered
+        }
+        if tick <= 1200 { continue }
+        let belt = w.cell(56, 45)
+        for i in 0..belt.cargo_count() {
+            let item = belt.cargo(i)
+            if item.moved_tick != tick { continue }
+            assert item.entry_dir != previous
+            previous = item.entry_dir
+            assert tick == 1201 + arrivals * 60
+            arrivals += 1
+        }
+    }
+    assert arrivals == 60 && stock - w.recovered_count() == 30
+    assert w.total_items_delivered - delivered == 60
+}
+
+test "one recovered item never steals another outlet's side feed" {
+    for blocked in [false, true] {
+        let w = World.generate(WorldSettings {})
+        assert w.place(55, 45, .RollerTrough, .North)
+        assert w.place(56, 45, .RollerTrough, .North)
+        assert w.place(57, 45, .RollerTrough, .West)
+        if blocked {
+            for p in [CARGO_TILE, CARGO_TILE - CARGO_PITCH, CARGO_PITCH] {
+                w.cells[cell_idx(w.width, 55, 45)].seed_cargo(Cargo { item: .Coal, progress: p })
+            }
+        }
+        w.cells[cell_idx(w.width, 57, 45)].seed_cargo(Cargo { item: .IronPlate, progress: CARGO_TILE })
+        assert w.place(51, 45, .RollerTrough, .North)
+        seed_ore(mut w, 51, 45)
+        assert w.remove(51, 45)
+        w.step_tick()
+        assert w.recovered_count() == 0 && w.cell(56, 45).cargo_count() == 1
+        if blocked {
+            assert w.cell(56, 45).cargo(0).item is .IronOre && w.cell(57, 45).cargo_count() == 1
+        } else {
+            assert w.cell(55, 45).cargo(0).item is .IronOre && w.cell(56, 45).cargo(0).item is .IronPlate
+        }
+    }
+}
+
+test "recovery leaves a packed loop circulating and can still use the next port" {
+    let w = World.generate(WorldSettings {})
+    assert w.place(55, 45, .RollerTrough, .North)
+    assert w.place(55, 44, .RollerTrough, .West)
+    assert w.place(54, 44, .RollerTrough, .South)
+    assert w.place(54, 45, .RollerTrough, .East)
+    for x in 54u64..=55 {
+        for y in 44u64..=45 {
+            for p in [CARGO_TILE, CARGO_TILE - CARGO_PITCH, CARGO_PITCH] {
+                w.cells[cell_idx(w.width, x, y)].seed_cargo(Cargo { item: .Coal, progress: p })
+            }
+        }
+    }
+    assert w.place(56, 45, .RollerTrough, .North)
+    dismantle_load(mut w)
+    for _ in 0..121 { w.step_tick() }
+    assert w.cell(55, 45).cargo(2).moved_tick == 121
+    assert w.cell(56, 45).cargo_count() == 3 && w.recovered_count() == 0
+}
+
+test "recovery shares its outlet with a parked splitter arm" {
+    let w = World.generate(WorldSettings {})
+    assert w.place(55, 45, .Splitter, .East)
+    assert w.place(56, 45, .RollerTrough, .North)
+    let i = cell_idx(w.width, 55, 45)
+    w.cells[i].held = path_record(w.cells[i], Cargo { item: .IronOre, progress: CARGO_TILE, exit_dir: .Some(.East) }).to_u16()
+    dismantle_load(mut w)
+    for _ in 0..61 { w.step_tick() }
+    let out = w.cell(56, 45)
+    assert out.cargo_count() == 2 && out.cargo(0).item is .IronPlate && out.cargo(1).item is .IronOre
+    assert w.recovered_count() == 2 && w.cells[i].held == 0
+}
+
+priv fn check_machine_merge(side_belt: bool, single: bool) {
+    let w = World.generate(WorldSettings {})
+    w.set_balance(w.balance.stepped(.SmelterRate, true))
+    assert w.place(56, 45, .RollerTrough, .North)
+    assert w.place(56, 44, .RollerTrough, .North)
+    // Route the output around the furnace and into the south face.
+    for x in 56u64..59 { assert w.place(x, 43, .RollerTrough, .East) }
+    for y in 43u64..49 { assert w.place(59, y, .RollerTrough, .South) }
+    for x in 58u64..=59 { assert w.place(x, 49, .RollerTrough, .West) }
+    assert w.place(57, 49, .RollerTrough, .North)
+    assert w.place_smelter(57, 44, .West, false)
+    let furnace = cell_idx(w.width, 57, 44)
+    let feeder = cell_idx(w.width, 55, 45)
+    if side_belt { assert w.place(55, 45, .RollerTrough, .East) }
+    let recovered = 0u64
+    let east = 0u64
+    let west = 0u64
+    let total = 0u64
+    for tick in 1u64..=1200 + TICKS_PER_MIN {
+        // Keep both feeds saturated. Add recovery only after the line fills.
+        if tick == 1201 {
+            if single {
+                assert w.place(51, 45, .RollerTrough, .North)
+                seed_ore(mut w, 51, 45)
+                assert w.remove(51, 45)
+            } else {
+                for _ in 0..12 { dismantle_load(mut w) }
+            }
+        }
+        if side_belt && can_insert(w.cells[feeder]) { seed_ore(mut w, 55, 45) }
+        w.cells[furnace].in_count = 2
+        w.cells[furnace].in_item = .IronOre
+        w.step_tick()
+        if tick <= 1200 { continue }
+        let belt = w.cell(56, 45)
+        for i in 0..belt.cargo_count() {
+            let item = belt.cargo(i)
+            if item.moved_tick != tick { continue }
+            assert tick == 1260 + total * 60
+            total += 1
+            if item.entry_dir == .Some(.North) { recovered += 1 }
+            if item.entry_dir == .Some(.East) { east += 1 }
+            if item.entry_dir == .Some(.West) { west += 1 }
+        }
+    }
+    assert total == 60
+    if single {
+        assert recovered == 1 && w.recovered_count() == 0
+        assert east >= 29 && west >= 29
+    } else if side_belt {
+        assert recovered == 20 && east == 20 && west == 20
+    } else {
+        assert recovered == 30 && west == 30
+    }
+}
+
+test "one recovered item cannot be stolen by the smelter at a three-way merge" { check_machine_merge(true, true) }
+test "recovery belt and smelter each use twenty pitches at a saturated three-way merge" { check_machine_merge(true, false) }
+test "recovery and a smelter alternate even when every plate finishes exactly on pitch" { check_machine_merge(false, false) }
+
+test "recovery shares both machine outlets without favoring the first anchor in the map" {
+    let w = World.generate(WorldSettings {})
+    assert w.place(56, 45, .RollerTrough, .North)
+    assert w.place_smelter(54, 44, .East, true)
+    assert w.place_smelter(57, 44, .West, false)
+    for x in [54u64, 57] { w.cells[cell_idx(w.width, x, 44)].out_item = .IronPlate }
+    w.cells[cell_idx(w.width, 56, 45)].next_input = .West
+    dismantle_load(mut w)
+    for _ in 0..121 { w.step_tick() }
+    let belt = w.cell(56, 45)
+    assert belt.cargo_count() == 3 && w.recovered_count() == 2
+    assert belt.cargo(0).entry_dir == .Some(.West)
+    assert belt.cargo(1).entry_dir == .Some(.North)
+    assert belt.cargo(2).entry_dir == .Some(.East)
+}
+
+test "an offset machine outlet or an unfinished batch cannot hold a recovery pitch" {
+    for mirrored in [true, false] {
+        let w = World.generate(WorldSettings {})
+        assert w.place(56, 45, .RollerTrough, .North)
+        assert w.place_smelter(57, 44, .West, mirrored)
+        let i = cell_idx(w.width, 57, 44)
+        w.cells[i].in_count = 1
+        w.cells[i].in_item = .IronOre
+        if mirrored { w.cells[i].out_item = .IronPlate }
+        w.cells[cell_idx(w.width, 56, 45)].next_input = .West
+        dismantle_load(mut w)
+        w.step_tick()
+        assert w.recovered_count() == 2 && w.cell(56, 45).cargo(0).entry_dir == .Some(.North)
+    }
+}

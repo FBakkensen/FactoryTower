@@ -22,6 +22,7 @@ pub struct World {
     pub compact_quarry: bool = false,
     pub balance: Balance = Balance {},
     pub minute: MinuteHistory = MinuteHistory {},
+    priv recovery: Recovery,
 
     // Telemetry & verification counters
     pub total_ore_mined: u64,
@@ -79,6 +80,7 @@ priv fn World.new_zone1_terrain(settings: WorldSettings, generated: bool) -> Wor
         tick: 0u64,
         cells: move cells,
         compact_quarry: !generated,
+        recovery: Recovery { items: std.VecDeque.new() },
         plateaus: [],
         total_ore_mined: 0u64,
         total_plates_smelted: 0u64,
@@ -258,6 +260,8 @@ pub fn World.place(mut world: World, x: u64, y: u64, kind: BuildKind, dir: Dir) 
     if kind is .Empty && world.machine_anchor(x, y).is_some() { return world.remove(x, y) }
     let idx = cell_idx(world.width, x, y)
     let c = world.cells[idx]
+    // Replacing an occupied belt or splitter also dismantles its old lane.
+    recover_contents(mut world, c)
     c.mirrored = false
     c.deposit = 0
     if kind is .Miner {
@@ -292,6 +296,7 @@ pub fn World.remove(mut world: World, x: u64, y: u64) -> bool {
     let c = world.cells[idx]
     c.mirrored = false
     if c.build is .Empty { return false }
+    recover_contents(mut world, c)
     c.build = .Empty
     c.deposit = 0
     c.is_bridge = false
@@ -343,6 +348,15 @@ pub fn same_transport_level(a: Cell, b: Cell) -> bool {
     (a.terrain is .Plateau) == (b.terrain is .Plateau)
 }
 
+priv fn insert_cargo(mut world: World, idx: u64, dir: Dir, item: ItemKind) -> bool {
+    let dst = world.cells[idx]
+    if !can_insert(dst) { return false }
+    dst.seed_cargo(Cargo { item: item, entry_dir: .Some(dir), moved_tick: world.tick })
+    dst.next_input = dir.cw()
+    world.cells[idx] = dst
+    true
+}
+
 /// Use the actual transfer direction for both routing and the receiving item's path.
 priv fn try_accept(mut world: World, src: Cell, x: u64, y: u64, dir: Dir, item: ItemKind) -> bool {
     let nx = x.to_i64() + dir.dx()
@@ -352,16 +366,7 @@ priv fn try_accept(mut world: World, src: Cell, x: u64, y: u64, dir: Dir, item: 
     let dst = world.cells[idx]
     if !same_transport_level(src, dst) || !accepts_direction(dst, dir) { return false }
     match dst.build {
-        .RollerTrough | .Splitter => {
-            if can_insert(dst) {
-                dst.seed_cargo(Cargo { item: item, entry_dir: .Some(dir), moved_tick: world.tick })
-                dst.next_input = dir.cw()
-                world.cells[idx] = dst
-                true
-            } else {
-                false
-            }
-        }
+        .RollerTrough | .Splitter => insert_cargo(mut world, idx, dir, item),
         .Smelter => {
             if (item is .IronOre) && dst.in_count < world.balance.smelter_buffer {
                 dst.in_item = .IronOre
@@ -386,14 +391,14 @@ priv fn feeds_smelter(w: World, x: u64, y: u64, dir: Dir) -> bool {
     in_bounds(w.width, w.height, nx, ny) && w.smelter_accepts(nx.to_u64(), ny.to_u64(), dir)
 }
 
-priv fn step_miner(mut world: World, idx: u64, port: SmelterTile, saturation: u64) {
+priv fn step_miner(mut world: World, idx: u64, port: SmelterTile, saturation: u64, blocked: bool) {
     let x = port.x
     let y = port.y
     let c = world.cells[idx]
     c.worked = false
     // Try to output previously finished item first
     if !(c.out_item is .None) {
-        if try_accept(mut world, c, x, y, c.dir, c.out_item) {
+        if !blocked && try_accept(mut world, c, x, y, c.dir, c.out_item) {
             c.out_item = .None
         }
     }
@@ -406,7 +411,7 @@ priv fn step_miner(mut world: World, idx: u64, port: SmelterTile, saturation: u6
                 _ => ItemKind.IronOre,
             }
             world.total_ore_mined += 1u64
-            if !try_accept(mut world, c, x, y, c.dir, produced) {
+            if blocked || !try_accept(mut world, c, x, y, c.dir, produced) {
                 c.out_item = produced
             }
         }
@@ -423,6 +428,8 @@ pub fn World.step_tick(mut world: World) {
     let h = world.height
 
     advance_cargo(mut world)
+    let held: Vec<u64> = []
+    step_recovery(mut world, mut held)
 
     // 2. Step Production Machines (Miners & Blast Smelters)
     let saturation = world.power_saturation()
@@ -433,6 +440,7 @@ pub fn World.step_tick(mut world: World) {
             let idx = cell_idx(w, x, y)
             if !machine(world.cells[idx].build) { continue }
             let c = world.cells[idx]
+            let blocked = held.contains(idx)
             c.worked = false
             let port = if world.compact_quarry { SmelterTile { x: x, y: y } } else { smelter_ports(x, y, c.dir, c.mirrored).outlet }
 
@@ -442,11 +450,11 @@ pub fn World.step_tick(mut world: World) {
                 if !world.compact_quarry && feeds_smelter(world, port.x, port.y, c.dir) {
                     direct.push(idx)
                 } else {
-                    step_miner(mut world, idx, port, saturation)
+                    step_miner(mut world, idx, port, saturation, blocked)
                 }
             } else if c.build is .Smelter {
                 if !(c.out_item is .None) {
-                    if try_accept(mut world, c, port.x, port.y, c.dir, c.out_item) {
+                    if !blocked && try_accept(mut world, c, port.x, port.y, c.dir, c.out_item) {
                         c.out_item = .None
                     }
                 }
@@ -455,7 +463,7 @@ pub fn World.step_tick(mut world: World) {
                         c.in_count -= 1u64
                         if c.in_count == 0u64 { c.in_item = .None }
                         world.total_plates_smelted += 1u64
-                        if !try_accept(mut world, c, port.x, port.y, c.dir, .IronPlate) {
+                        if blocked || !try_accept(mut world, c, port.x, port.y, c.dir, .IronPlate) {
                             c.out_item = .IronPlate
                         }
                     }
@@ -468,12 +476,12 @@ pub fn World.step_tick(mut world: World) {
     for idx in direct {
         let c = world.cells[idx]
         let port = smelter_ports(idx % w, idx / w, c.dir, c.mirrored).outlet
-        step_miner(mut world, idx, port, saturation)
+        step_miner(mut world, idx, port, saturation, false)
     }
 }
 
 pub fn World.count_items_in_world(world: World) -> u64 {
-    let n: u64 = 0u64
+    let n = world.recovered_count()
     for i in 0..world.cells.len() {
         let c = world.cells[i]
         n += c.cargo_count()
@@ -496,6 +504,7 @@ pub fn World.state_hash(world: World) -> u64 {
         h = (h ^ b.smelter_mw) * 1099511628211u64
         h = (h ^ b.smelter_buffer) * 1099511628211u64
     }
+    h = recovery_hash(world.recovery, h)
     h = (h ^ world.tick) * 1099511628211u64
     h = (h ^ world.total_ore_mined) * 1099511628211u64
     h = (h ^ world.total_plates_smelted) * 1099511628211u64

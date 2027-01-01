@@ -14,7 +14,7 @@ Open `docs/roadmap.html` in a browser to see how playtesting shapes the plan. Fo
 - **Steady-Flow Logistics & Base-12/60 Ratios:** Continuous Quarry Steel-Apron belts (`60 / 120 / 240 items/min`), exact integer tick math (`60 TPS`, `TILE_UNITS = 240`), and clean power steps (`6 / 12 / 24 / 36 / 72 MW`).
 - **Automation-Driven Scale Progression (`1 → 2 → 3`):** Start with a tight tactical pocket, scale into a fortified sector, and expand across frontier river gorges and chokepoints.
 - **Power-as-Ammo vs. Belt-Fed Tradeoff:** Energy turrets fire directly off the factory power grid (zero belt logistics, high wave-time brownout risk) while kinetic/ordnance turrets demand steady ammo supply lines.
-- **Two-Way Research Loop:** Ammo flows out to the frontline; **Scavenger Drones** sweep wreckage and belt enemy salvage back to the Central Core Lab.
+- **Two-Way Research Loop:** Ammo flows out to the frontline; **Scavenger Drones** sweep wreckage and belt enemy salvage to the Tech Assembler, which supplies Tech Packs to the Core Lab.
 - **100% Custom Grounded Industrial Art:** Sunlit Alpine-Canyon near-future heavy industrial style with custom-generated 2.5D sprites, additive molten glow, smoke plumes, and ultra-clean on-demand ratio HUD.
 
 ## Opening quarry
@@ -24,6 +24,8 @@ Run `./factorytower` to start on seed 0 with a 9×9 clearing around the Core in 
 1. Press **3** and aim at a grid intersection on the edge of the blue-grey iron. Cover two iron tiles and two clear ground tiles to preview **30 ore/min**, enough for one smelter at default settings. Use **R** to turn the miner and **F** to move its amber outlet to the other lane. Leave room for a belt and click to build.
 2. Press **1** to [drag an ore belt from the miner](#controls). Press **4** and aim at a grid intersection beside its last belt. Line up the smelter’s cyan intake with the belt. **R** rotates the preview and **F** moves both ports to the other lane. Click to build, then use **1** to run a belt from the amber outlet to any edge of the Core pad.
 3. Watch **IRON PLATE** for the number of plates finished in the last 60 seconds of game time. During the first minute it shows the count since the game started and the elapsed time. **Made** tracks the total for this game. At [default balance](#balance), a miner covering four iron tiles can feed two smelters through a [splitter](design/assets/quarry-junctions.md) for a total of 60 plates per minute.
+
+**[Core ports](docs/STATUS.md#core-ports-and-recovery).** Each side has three openings. Point a belt inward to deliver items. Remove a loaded belt, splitter or machine and hover over the Core to see the recovered cargo waiting there. Point a belt outward to put that cargo back on the line. The Core consumes ordinary deliveries.
 
 ### Quarry demo
 

@@ -192,6 +192,7 @@ test "seed 0 measured flow and work follow the miner through a rate change, bloc
     // Disconnect the final span. Keep watching the merge, even when packed.
     let removed = w.cell(56, 45).cargo_count()
     assert w.remove(56, 45)
+    assert w.recovered_count() == removed
     assert w.last_minute(56, 45) == MinuteStats {}
     assert w.last_minute(56, 44).iron_plate == 30
     for _ in 0..TICKS_PER_MIN { w.step_tick() }
@@ -203,7 +204,7 @@ test "seed 0 measured flow and work follow the miner through a rate change, bloc
     let stopped = w.total_plates_smelted
     for _ in 0..TICKS_PER_MIN { w.step_tick() }
     assert w.plates_last_minute() == 0 && w.total_plates_smelted == stopped
-    assert w.total_ore_mined == w.count_items_in_world() + w.total_items_delivered + removed
+    assert w.total_ore_mined == w.count_items_in_world() + w.total_items_delivered
     assert w.place(56, 45, .RollerTrough, .South)
     w.step_tick()
     assert w.last_minute(56, 44).iron_plate == 1
@@ -215,7 +216,7 @@ test "seed 0 measured flow and work follow the miner through a rate change, bloc
         assert w.plates_last_minute() == 0
     }
     assert w.total_plates_smelted > stopped && w.plates_last_minute() == w.total_plates_smelted - stopped
-    assert w.total_ore_mined == w.count_items_in_world() + w.total_items_delivered + removed
+    assert w.total_ore_mined == w.count_items_in_world() + w.total_items_delivered
 }
 
 test "simultaneous held plates count on completion and expire together after removal" {

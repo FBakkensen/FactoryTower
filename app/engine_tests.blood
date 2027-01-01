@@ -2207,22 +2207,17 @@ test "four-tile furnace preview and hover follow the real lane in all eight orie
                 assert ui.place_dir == dir && ui.machine_mirrored == mirrored && ui.ports.len() == 2
                 assert ui.ports[0].belt == input && !ui.ports[0].connected && !ui.ports[0].output
                 assert ui.ports[1].belt == output && !ui.ports[1].connected && ui.ports[1].output
-                // Project the near edge at deck height back onto the 512×482
-                // painting. It must meet the channel between throat and lip.
-                let art = furnace_sprite(ui.place_dir, ui.machine_mirrored)
-                let inner = art.tex == TEX_SMELTER_INNER
-                assert inner || art.tex == TEX_SMELTER_OUTER
-                let throat = if inner { Vec2 { x: 297.0, y: 394.0 } } else { Vec2 { x: 427.0, y: 342.0 } }
-                let lip = if inner { Vec2 { x: 333.0, y: 444.0 } } else { Vec2 { x: 465.0, y: 386.0 } }
                 let intake = port_position(ui.ports[0])
                 let outlet = port_position(ui.ports[1])
                 let near = if intake.y > outlet.y { intake } else { outlet }
-                let sign: f32 = if art.flip == 0 { 1.0 } else { -1.0 }
-                let x = 256.0 + sign * (near.x - center.x) * 512.0 / art.w
-                let y = 482.0 + (near.y - center.y - 8.0 - art.w * 0.268) * 482.0 / art.h
-                let t = (y - throat.y) / (lip.y - throat.y)
-                assert t > 0.0 && t < 1.0
-                assert abs_f32(x - (throat.x + t * (lip.x - throat.x))) < 4.0
+                let socket = near_socket(w, ui.machine_anchor, dir, mirrored, false, false)
+                assert socket.is_some()
+                let p = port_position(socket.unwrap_or(ui.ports[0]))
+                assert p.x == near.x && p.y == near.y
+                let art = machine_sprite(dir, mirrored, false)
+                let outer = abs_f32(p.x - center.x) == 84.0
+                assert art.tex == (if outer { TEX_SMELTER_OUTER } else { TEX_SMELTER_INNER })
+                assert (art.flip == 0) == (p.x > center.x)
                 let ix = input.x.to_u64()
                 let iy = input.y.to_u64()
                 let ox = output.x.to_u64()
@@ -2301,10 +2296,20 @@ test "all eight miner lanes have one true output reachable from every tile of th
                 assert w.cell(48, 41).build is .Miner && has_feeder(w, output.x, output.y, dir)
                 let opposite = sim.smelter_ports(48, 41, dir, !mirrored).outlet
                 assert !has_feeder(w, opposite.x.to_i64() + dir.dx(), opposite.y.to_i64() + dir.dy(), dir)
-                let art = miner_sprite(dir, mirrored)
-                if dir == .West || dir == .North { assert art.tex == TEX_MINER_REAR }
-                else if lane.x == 49 && lane.y == 42 { assert art.tex == TEX_MINER_INNER }
-                else { assert art.tex == TEX_MINER_OUTER }
+                let socket = near_socket(w, tile_pos(48, 41), dir, mirrored, true, true)
+                if dir == .West || dir == .North {
+                    assert socket.is_none()
+                    assert machine_sprite(dir, mirrored, true).tex == TEX_MINER_REAR
+                } else {
+                    assert socket.is_some()
+                    let p = port_position(socket.unwrap_or(ui.ports[0]))
+                    let edge = port_position(ui.ports[0])
+                    assert p.x == edge.x && p.y == edge.y
+                    let art = machine_sprite(dir, mirrored, true)
+                    let outer = abs_f32(p.x - center.x) == 84.0
+                    assert art.tex == (if outer { TEX_MINER_OUTER } else { TEX_MINER_INNER })
+                    assert (art.flip == 0) == (p.x > center.x)
+                }
                 for x in 48u64..=49 {
                     for y in 41u64..=42 {
                         let drag = UiState { cam: cam }
@@ -2744,5 +2749,147 @@ test "Q suppresses a new erase while the original build is held and accepts a fr
         input.mouse_right_pressed = 1
         step_ui_interaction(mut w, mut ui, input, 0.1)
         assert w.cell(15, 15).build is .Empty
+    }
+}
+
+test "Core ports show matching hover and Logistics directions without parallel or corner cues" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    let core = w.cell(56, 47)
+    let base = tile_pos(56, 47)
+    assert w.place(55, 45, .RollerTrough, .South)
+    assert w.place(56, 45, .RollerTrough, .North)
+    assert w.place(57, 45, .RollerTrough, .East)
+    assert w.place(58, 45, .RollerTrough, .West)
+    assert w.place_smelter(53, 47, .East, false)
+    let ports: Vec<Port> = []
+    connected_ports(w, base, core, mut ports)
+    assert ports.len() == 3 && ports[2].direct && !ports[2].output && ports[2].belt == tile_pos(54, 47)
+    for logistics in [false, true] {
+        if logistics {
+            network_ports(w, base, core, mut ports)
+            assert ports.len() == 2
+        }
+        assert ports[0].connected && !ports[0].output && ports[0].side == .North && ports[0].belt == tile_pos(55, 45)
+        assert ports[1].connected && ports[1].output && ports[1].side == .North && ports[1].belt == tile_pos(56, 45)
+    }
+    network_ports(w, tile_pos(53, 47), w.cell(53, 47), mut ports)
+    assert ports.len() == 2 && !ports[0].direct && ports[1].direct && ports[1].output
+}
+
+test "preview sockets and arrows rise with the machine center on the quarry ledge" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    let raised = tile_pos(52, 35)
+    let flat = tile_pos(55, 42)
+    let top = surface_to_world(w, 53.0, 36.0)
+    let ground = surface_to_world(w, 56.0, 43.0)
+    assert tile_to_world(53.0, 36.0).y - top.y == 34.0
+    assert tile_to_world(56.0, 43.0).y == ground.y
+    for kind in [sim.BuildKind.Miner, .Smelter] {
+        assert !w.can_place(52, 35, kind)
+        let miner = kind is .Miner
+        for dir in [sim.Dir.East, .South, .West, .North] {
+            for mirrored in [false, true] {
+                let ports: Vec<Port> = []
+                let reference: Vec<Port> = []
+                preview_ports(w, raised, kind, dir, mirrored, mut ports)
+                preview_ports(w, flat, kind, dir, mirrored, mut reference)
+                assert ports.len() == reference.len()
+                for i in 0..ports.len() {
+                    let p = port_position(ports[i])
+                    let q = port_position(reference[i])
+                    assert p.x - top.x == q.x - ground.x && p.y - top.y == q.y - ground.y
+                }
+                if near_socket(w, raised, dir, mirrored, miner, false) is .Some(socket) {
+                    let p = port_position(socket)
+                    let q = port_position(reference[if miner || !socket.output { 0u64 } else { 1u64 }])
+                    assert p.x - top.x == q.x - ground.x && p.y - top.y == q.y - ground.y
+                } else {
+                    assert miner && (dir == .North || dir == .West)
+                }
+            }
+        }
+    }
+}
+
+test "apron ends follow installed Core lanes and shade only the connected arm" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    let ends: Map<TilePos, BeltEnds> = Map.new()
+    assert w.place(58, 46, .RollerTrough, .West)
+    assert w.place(58, 47, .RollerTrough, .East)
+    assert w.place(58, 48, .RollerTrough, .South)
+    assert w.place(55, 49, .RollerTrough, .North)
+    core_ends(w, mut ends)
+    assert ends.len() == 3 && !ends.contains(tile_pos(58, 48))
+    let cargo = CargoSprite { tile: tile_pos(58, 46), dir: .West, travel: .West, item: .IronPlate,
+                             pos: Vec2 { x: 0.0, y: 0.0 }, t: 1.0 }
+    let stopped = cargo_light(cargo, ends)
+    assert abs_f32(stopped - 0.31) < 0.001
+    cargo.travel = .North
+    assert cargo_light(cargo, ends) == 1.0
+    cargo.tile = tile_pos(55, 49)
+    assert cargo_light(cargo, ends) == stopped
+    cargo.tile = tile_pos(58, 47)
+    cargo.travel = .East
+    cargo.t = 0.0
+    assert cargo_light(cargo, ends) == stopped
+    cargo.t = 0.125
+    assert abs_f32(cargo_light(cargo, ends) - 0.655) < 0.001
+    cargo.t = 0.25
+    assert cargo_light(cargo, ends) == 1.0
+}
+
+test "placement extends only a valid near socket onto the matching belt" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    let ui = UiState { cam: Camera25D { x: 0.0, y: 0.0, zoom: 1.0 }, machine_anchor: tile_pos(48, 40), tool: .Miner, place_dir: .East }
+    assert w.place(50, 40, .RollerTrough, .East)
+    assert preview_end(w, ui) is .Some(port) && port.belt == tile_pos(50, 40)
+    ui.machine_mirrored = true
+    assert preview_end(w, ui).is_none()
+    ui.machine_mirrored = false
+    assert w.place(50, 40, .RollerTrough, .West)
+    assert preview_end(w, ui).is_none()
+    assert w.place(50, 40, .RollerTrough, .East)
+    assert w.place(48, 40, .RollerTrough, .East)
+    assert preview_end(w, ui).is_none()
+    ui.tool = .Smelter
+    ui.machine_anchor = tile_pos(55, 42)
+    for dir in [sim.Dir.North, .South, .East, .West] {
+        for mirrored in [true, false] {
+            ui.place_dir = dir
+            ui.machine_mirrored = mirrored
+            let lane = sim.smelter_ports(55, 42, dir, mirrored)
+            let output = dir == .East || dir == .South
+            let side = if output { dir } else { dir.cw().cw() }
+            let edge = if output { lane.outlet } else { lane.intake }
+            let x = (edge.x.to_i64() + side.dx()).to_u64()
+            let y = (edge.y.to_i64() + side.dy()).to_u64()
+            assert w.place(x, y, .RollerTrough, dir)
+            assert preview_end(w, ui) is .Some(port) && port.belt == tile_pos(x, y) && port.side == side
+            ui.machine_mirrored = !mirrored
+            assert preview_end(w, ui).is_none()
+            assert w.remove(x, y)
+        }
+    }
+}
+
+test "side-feed preview keeps a visible through-belt in order with its neighbours" {
+    provide { GpuHost } {
+        let w = sim.World.generate(sim.WorldSettings {})
+        assert w.place_miner(48, 39, .East, false)
+        for y in 39u64..=45 { assert w.place(50, y, .RollerTrough, .South) }
+        let ui = UiState.new_default()
+        let center = tile_to_world(49.0, 42.0)
+        ui.cam = Camera25D { x: center.x, y: center.y, zoom: 1.9 }
+        let aim = FtInput { mouse_x: 640.0, mouse_y: 360.0 }
+        ui.tool = .Miner
+        ui.place_dir = .East
+        step_ui_interaction(mut w, mut ui, aim, 0.2)
+        assert preview_end(w, ui) is .Some(port) && port.belt == tile_pos(50, 41)
+        assert !is_belt_corner(w, 50, 41, .South)
+        assert !ui.foreground.contains(tile_pos(50, 41))
+        // A wall in front still requires the deck and cargo to be revealed.
+        assert w.place(51, 41, .Wall, .East)
+        step_ui_interaction(mut w, mut ui, aim, 0.2)
+        assert ui.foreground.contains(tile_pos(50, 41))
     }
 }

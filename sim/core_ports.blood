@@ -1,0 +1,43 @@
+namespace sim
+
+@derive(Copy, Eq)
+pub enum CorePortRole {
+    Idle,
+    Input,
+    DirectInput,
+    Recovery,
+}
+
+@derive(Copy, Eq)
+pub struct CorePort {
+    pub x: u64,
+    pub y: u64,
+    pub role: CorePortRole,
+}
+
+/// Outside tile of one generated Core socket. Lanes 0..2 run in increasing
+/// x on north/south faces and increasing y on east/west faces. Connections
+/// depend on the installed route, even when it is empty or backed up.
+pub fn World.core_port(w: World, side: Dir, lane: u64) -> Option<CorePort> {
+    let .Some(site) = w.core_site else { return .None }
+    if lane >= 3 { return .None }
+    let along = lane.to_i64() - 1
+    let x = site.x.to_i64() + if side.dx() == 0 { along } else { 2 * side.dx() }
+    let y = site.y.to_i64() + if side.dy() == 0 { along } else { 2 * side.dy() }
+    if !in_bounds(w.width, w.height, x, y) { return .None }
+    let port = CorePort { x: x.to_u64(), y: y.to_u64(), role: .Idle }
+    let c = w.building_cell(port.x, port.y)
+    let inward = side.cw().cw()
+    if same_transport_level(c, w.cell(site.x, site.y)) {
+        if c.build is .RollerTrough {
+            if c.dir == inward { port.role = .Input }
+            if c.dir == side { port.role = .Recovery }
+        } else if c.build is .Splitter && (c.dir == inward || c.dir.right() == inward) {
+            port.role = .Input
+        } else if machine(c.build) && c.dir == inward && w.machine_anchor(port.x, port.y) is .Some(a) {
+            let outlet = smelter_ports(a.x, a.y, c.dir, c.mirrored).outlet
+            if outlet.x == port.x && outlet.y == port.y { port.role = .DirectInput }
+        }
+    }
+    .Some(port)
+}

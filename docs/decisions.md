@@ -195,3 +195,15 @@ Apply [the same checks](simulation-research.md#42-logistics-checks) to steady fl
 Use the [machine interaction design](machine-interaction.md) for placement, connections and inspection. Players should be able to trust the ground tile under the pointer even behind tall machinery. Match foundations to occupied tiles and physical ports to transfer points. Miners and smelters occupy 2×2 tiles. Miner output scales with resource coverage.
 
 Keep ordinary play simple. Test what players can infer from the machines, cargo and existing readings before adding indicators or controls. [When and how to warn about a line](machine-interaction.md#open-question--when-would-a-warning-help) remains open.
+
+## D-033 · Central Core storage and recovery
+
+The 3×3 Core has three automatic belt ports per side. Inward belts deliver items. Outward belts return only cargo recovered when the player dismantles equipment. Keep that cargo separate from construction and research stock. See [what works today](STATUS.md#core-ports-and-recovery).
+
+**Planned economy**
+
+- Start with enough materials to build the first working supply line. Make starter quantities [adjustable in F3](#d-029--reuse-settings-from-debugging-to-gameplay). Building anywhere spends materials immediately from the shared Core stock. Production machines cannot withdraw stock.
+- Accept only construction materials and Tech Packs through ordinary intake. Research spends Tech Packs. Keep raw ore, coal and ammunition on factory lines.
+- Storage has no hard capacity. Give each item a practical default intake limit that the player can change or remove. At or above its limit, stop accepting that item and let its belt back up. Resume below the limit. Other items remain eligible.
+- Voluntary dismantling refunds the full construction cost even above a limit. Recover the actual contents separately for outbound belts. Enemy destruction loses both the cost and contents.
+- Exhausting resources can leave a factory unable to rebuild. The player decides when to give up and restart. Only destruction of the Central Core automatically ends the run in defeat.
