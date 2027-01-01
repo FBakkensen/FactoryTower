@@ -56,9 +56,20 @@
 
 **[Continuous belt connections approved in play](roadmap.html#core-ports) · 2027-01-01.** The steel apron runs at full width past the motor and into a [recessed bay](visual-direction.md#belt-connections) in the Core, miner or smelter. Ore and hot plates cross the threshold between the rails.
 
-In ordinary play, the 3×3 Core has [three belt openings on each side](../design/assets/core-ports.md). Point a belt toward a port to deliver cargo. The Core still consumes ordinary deliveries. [Keeping plates in stock with an adjustable intake limit](roadmap.html#next) is the next proposal.
+In ordinary play, the 3×3 Core has [three belt openings on each side](../design/assets/core-ports.md). Point a belt toward a port to deliver cargo. The Core keeps iron plates and still consumes raw ore and coal. Building is free.
 
-Remove a loaded belt, splitter or machine. Hover over the Core to see how much recovered cargo is waiting. Point a belt away from any port to release that cargo as space opens. The count disappears when the queue empties. Ordinary deliveries never come back out. [Construction stock, spending and intake limits](decisions.md#d-033--central-core-storage-and-recovery) are planned.
+Remove a loaded belt, splitter or machine. Hover over the Core to see how much recovered cargo is waiting. Point a belt away from any port to release that cargo as space opens. The count disappears when the queue empties. Stored plates never come back out.
+
+## Core plate stock
+
+**[Plate storage and live intake controls approved in play](roadmap.html#plate-stock) · 2027-01-01.** Click the Core with empty hands to see stock and change the [plate limit](../README.md#balance) while the factory runs. A new game starts empty. The default limit is 120. **F3 → Balance** changes the same setting while play is stopped. Restart clears stock and keeps the limit.
+
+**The fourth plate waits outside**
+
+- Set the limit to **3** on an empty Core. The first three plates enter. The fourth stays on the belt until **+** raises the limit to 4.
+- Lower the limit to **0**. All four stay in stock. Choose **Unlimited** to admit the next plate. Toggle it again to restore 0.
+
+[Material restrictions, starter supplies, spending and refunds](decisions.md#d-033--central-core-storage-and-recovery) remain planned.
 
 ## Two-smelter flow
 
@@ -185,6 +196,7 @@ After seeing the [opening view](../design/renders/quarry.png) at 1280×720, the 
 Run [`./scripts/qa_verify.sh`](../scripts/qa_verify.sh) and inspect all four sheets and the clip (D-022). The prebuilt quarry supplies the transport checks and gameplay clip.
 
 - **Generated scenery** — inspect [ordinary play](../design/qa/sheet_play.png) at launch on seed 0, on seed 19 with a 15×15 start, at minimum zoom and with a miner on iron at 1.5×. The sheet stops at the miner. [Judge the scenery in play](visual-direction.md#generated-terrain-in-play) and follow a first plate out of the smelter.
+- **Core stock** — compare `ux_stock_empty.png`, `ux_stock_waiting.png` and `ux_stock_raised.png` in the QA output. Follow the fourth plate at the centre of the left face. Check the same panel at 400×600 in `ux_stock_narrow.png`.
 - **Ordinary play** — compare [launch](../design/qa/10_launch.png), [World settings](../design/qa/10_settings.png), the [restart warning](../design/qa/10_restart_confirm.png) and the [new starting area](../design/qa/10_restarted_grid.png). The harness places a smelter on seed 0, checks that Cancel preserves it, then confirms a restart on seed 1001 with a 15×15 starting area. The grid stays on and the smelter is gone.
 - **Balance** — compare the [tuned demo](../design/qa/11_balance_rates.png) with [Balance after restart](../design/qa/11_balance.png) and the [Core inspector](../design/qa/11_balance_restarted.png). The harness checks that both diagnostic layouts use the tuned 23 MW supply, then restarts and lowers it to 22 MW. In the separate [400×600 view](../design/qa/11_balance_narrow.png), check that the Core inspector fits below both production cards after restart and shows 23 MW.
 - [World sheet](../design/qa/sheet_world.png) — inspect the demo factory, western Core, eastern river and overview for gaps, seams and stretched cliffs.

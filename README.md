@@ -25,7 +25,15 @@ Run `./factorytower` to start on seed 0 with a 9×9 clearing around the Core in 
 2. Press **1** to [drag an ore belt from the miner](#controls). Press **4** and aim at a grid intersection beside its last belt. Line up the smelter’s cyan intake with the belt. **R** rotates the preview and **F** moves both ports to the other lane. Click to build, then use **1** to run a belt from the amber outlet to any edge of the Core pad.
 3. Watch **IRON PLATE** for the number of plates finished in the last 60 seconds of game time. During the first minute it shows the count since the game started and the elapsed time. **Made** tracks the total for this game. At [default balance](#balance), a miner covering four iron tiles can feed two smelters through a [splitter](design/assets/quarry-junctions.md) for a total of 60 plates per minute.
 
-**[Core ports](docs/STATUS.md#core-ports-and-recovery).** Each side has three openings. Point a belt inward to deliver items. Remove a loaded belt, splitter or machine and hover over the Core to see the recovered cargo waiting there. Point a belt outward to put that cargo back on the line. The Core consumes ordinary deliveries.
+**[Core stock](docs/STATUS.md#core-ports-and-recovery).** Point a belt into one of the three openings on each side. The Core keeps iron plates. Building is still free. Raw ore and coal sent to the Core are still consumed, so keep them on the factory line.
+
+**Watch the fourth plate wait**
+
+- With empty hands, click the Core. Click the plate limit and type **3** before any plates arrive.
+- Once three plates are in stock, the fourth waits on the belt. Click **+** to admit it. Lowering the limit keeps every plate already stored.
+- Set **0** to stop deliveries of plates. Choose **Unlimited** to accept every plate. Click it again to restore the previous limit.
+
+**Recovered cargo.** Remove a loaded belt, splitter or machine and hover over the Core to see the recovered cargo waiting there. Point a belt outward to put that cargo back on the line. Stored plates stay in the Core.
 
 ### Quarry demo
 
@@ -64,6 +72,7 @@ In ordinary play you start and restart empty-handed with logistics view off. Pic
 | Input | Action |
 |---|---|
 | **Left-click / Drag** | Place building or auto-route Quarry Apron belts (auto-turns 90° corners & auto-bridges rivers) |
+| **Left-click the Core with empty hands** | Open or close live plate stock and intake controls |
 | **Right-click / Drag** or **`X`** | Remove building |
 | **Middle-drag** or **`WASD` / Arrows** | Pan camera |
 | **Mouse Wheel** or **`+` / `-`** | Cursor-centered zoom |
@@ -74,7 +83,7 @@ In ordinary play you start and restart empty-handed with logistics view off. Pic
 | **`F`** | Mirror the miner or smelter preview to swap port lanes |
 | **`Tab`** (Core and river tests only) | Switch seeds at the same camera position and zoom. Both keep their edits until you confirm a restart or quit. |
 | **`F3`** | Open or close [Debug settings](#debug-settings). The simulation stops while the panel is open. |
-| **`Space`** · **`M`** · **`Esc`** | Pause · Mute audio · Close settings if open, otherwise quit |
+| **`Space`** · **`M`** · **`Esc`** | Pause · Mute audio · Close the open panel, otherwise quit |
 
 **Copying with Q.** Point at a belt, splitter, wall or any foundation tile of a miner or smelter. The preview keeps the direction and machine lane. The original keeps running with its stock and progress. Click elsewhere to build an empty copy. Q over the Core leaves your tool unchanged.
 
@@ -94,11 +103,11 @@ Turn the view on manually to keep it on across tool changes. If you turn it off 
 
 ## Debug settings
 
-Press **F3** to [tune the factory](#balance) or [restart the game](#world-and-grid). Time stops while the panel is open. Close it with **F3** or **Esc** to resume play or stay paused if you were already paused. With the panel closed, **Esc quits the game**. Quitting clears progress and restores the default settings.
+Press **F3** to [tune the factory](#balance) or [restart the game](#world-and-grid). Time stops while settings are open. Close settings with **F3** or **Esc** to resume play or stay paused if you were already paused. With no panel open, **Esc quits the game**. Quitting clears progress and restores the default settings.
 
 ### Balance
 
-On **Balance**, use **−** and **+** to tune the factory immediately. Changes survive restarts and apply to both seeds in diagnostic comparisons. **Reset balance** restores all seven defaults.
+On **Balance**, use **−** and **+** to tune the factory immediately. Plate intake uses the same controls as the Core. Changes survive restarts and apply to both seeds in diagnostic comparisons. Restarting clears stored plates. **Reset balance** restores all defaults.
 
 | Setting | Default | Choices |
 |---|---|---|
@@ -109,6 +118,7 @@ On **Balance**, use **−** and **+** to tune the factory immediately. Changes s
 | Core supply | 24 MW | 1–60 MW |
 | Miner draw | 6 MW | 1–24 MW |
 | Smelter draw | 6 MW | 1–24 MW |
+| Plate limit | 120 | 0–9,999 plates or Unlimited |
 
 Rates are capacities. Power shortages, empty inputs and blocked outputs can reduce production. Changing speed preserves cargo positions and progress through the current cycle. Lowering the buffer limit lets excess ore drain as the furnace works.
 

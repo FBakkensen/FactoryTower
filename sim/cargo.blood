@@ -203,7 +203,11 @@ priv fn World.arm_open(w: World, idx: u64, dir: Dir, piece: Cargo) -> bool {
     let dst = w.cells[target]
     if !same_transport_level(src, dst) || !accepts_direction(dst, dir) { return false }
     if src.held != 0 && read_slot(src, src.held.to_u64()).exit_dir == .Some(dir) { return false }
-    if dst.build is .Core { return true }
+    if dst.build is .Core {
+        let front = src.cargo(0)
+        let reserved = front.exit_dir == .Some(dir) && front.item == piece.item
+        return intake_open_for(w, piece.item, reserved)
+    }
     // Only one other piece fits ahead of the pivot on this arm.
     let ahead = if src.cargo(0).exit_dir == .Some(dir) { src.cargo(0).progress } else { 0u64 }
     if dst.build is .Smelter {
@@ -214,7 +218,8 @@ priv fn World.arm_open(w: World, idx: u64, dir: Dir, piece: Cargo) -> bool {
     if dst.cargo(0).progress == CARGO_TILE { return false }
     let .Some(next) = w.neighbor(target, dst.direction()) else { return false }
     let outlet = w.cells[next]
-    same_transport_level(dst, outlet) && accepts_direction(outlet, dst.direction()) && (outlet.is_transport() || outlet.build is .Core ||
+    same_transport_level(dst, outlet) && accepts_direction(outlet, dst.direction()) && (outlet.is_transport() ||
+        (outlet.build is .Core && !w.intake_full(dst.cargo(0).item)) ||
         (outlet.build is .Smelter && dst.cargo(0).item is .IronOre))
 }
 

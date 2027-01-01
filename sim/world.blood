@@ -23,11 +23,13 @@ pub struct World {
     pub balance: Balance = Balance {},
     pub minute: MinuteHistory = MinuteHistory {},
     priv recovery: Recovery,
+    priv stored_plates: u64 = 0,
 
     // Telemetry & verification counters
     pub total_ore_mined: u64,
     pub total_plates_smelted: u64,
     pub total_items_delivered: u64,
+    pub total_plates_delivered: u64,
     pub power_supply_mw: u64,
     pub power_demand_mw: u64,
 }
@@ -85,6 +87,7 @@ priv fn World.new_zone1_terrain(settings: WorldSettings, generated: bool) -> Wor
         total_ore_mined: 0u64,
         total_plates_smelted: 0u64,
         total_items_delivered: 0u64,
+        total_plates_delivered: 0u64,
         power_supply_mw: 0u64,
         power_demand_mw: 0u64,
     }
@@ -378,7 +381,12 @@ priv fn try_accept(mut world: World, src: Cell, x: u64, y: u64, dir: Dir, item: 
             }
         }
         .Core => {
+            // Reserve at the actual crossing, in the same order as the
+            // other receivers. Later feeds this tick see the new stock.
+            if world.intake_full(item) { return false }
+            if item is .IronPlate { world.stored_plates += 1 }
             world.total_items_delivered += 1u64
+            if item is .IronPlate { world.total_plates_delivered += 1u64 }
             true
         }
         _ => false,
@@ -480,6 +488,8 @@ pub fn World.step_tick(mut world: World) {
     }
 }
 
+/// Count items still on factory lines or awaiting recovery. The delivery
+/// totals already include stock, so conservation checks count it only once.
 pub fn World.count_items_in_world(world: World) -> u64 {
     let n = world.recovered_count()
     for i in 0..world.cells.len() {
@@ -503,12 +513,16 @@ pub fn World.state_hash(world: World) -> u64 {
         h = (h ^ b.miner_mw) * 1099511628211u64
         h = (h ^ b.smelter_mw) * 1099511628211u64
         h = (h ^ b.smelter_buffer) * 1099511628211u64
+        h = (h ^ b.value(.PlateLimit)) * 1099511628211u64
+        h = (h ^ (if b.unlimited_plates { 1u64 } else { 0u64 })) * 1099511628211u64
     }
+    h = (h ^ world.stored_plates) * 1099511628211u64
     h = recovery_hash(world.recovery, h)
     h = (h ^ world.tick) * 1099511628211u64
     h = (h ^ world.total_ore_mined) * 1099511628211u64
     h = (h ^ world.total_plates_smelted) * 1099511628211u64
     h = (h ^ world.total_items_delivered) * 1099511628211u64
+    h = (h ^ world.total_plates_delivered) * 1099511628211u64
     for i in 0..world.cells.len() {
         let c = world.cells[i]
         if c.build is .RollerTrough || c.build is .Splitter {

@@ -98,6 +98,7 @@ priv fn submit_scene(
                 vw: vw,
                 vh: vh,
                 comparison_seed: ui.comparison_seed,
+                stock: ui.stock,
                 cam: ui.cam,
                 tool: ui.tool,
                 logistics: ui.logistics_active(),
@@ -1635,6 +1636,118 @@ priv fn check_play(out_dir: str, mut before: Vec<u8>, mut after: Vec<u8>) -> boo
     miner.build is .Miner && miner.coverage() == 4 && miner.out_item is .IronOre && changed >= 16u64
 }
 
+priv fn qa_build_stroke(mut demo: DemoSession, tool: i32, path: [TilePos]) -> bool needs { GpuHost } {
+    let acc = 0u64
+    demo.step_live(FtInput { tool_pressed: tool }, TICK_NS, mut acc)
+    for i in 0..path.len() {
+        let x = path[i].x.to_u64()
+        let y = path[i].y.to_u64()
+        let p = if tool == 3 || tool == 4 { machine_aim(x, y, demo.ui.cam, INIT_W.to_f32(), INIT_H.to_f32()) }
+                else { tile_screen_center(x, y, demo.ui.cam, INIT_W.to_f32(), INIT_H.to_f32()) }
+        if !crossing_in_view(p, demo.ui.cam) { return false }
+        demo.step_live(make_qa_input(p.x, p.y, 1, if i == 0u64 { 1 } else { 0 }, 0), TICK_NS, mut acc)
+        if tool == 3 || tool == 4 {
+            let kind = if tool == 3 { sim.BuildKind.Miner } else { sim.BuildKind.Smelter }
+            if demo.ui.machine_anchor != path[i] || demo.world.cell(x, y).build != kind { return false }
+        } else if !qa_hover_matches(demo.ui, x, y) { return false }
+        if i + 1u64 == path.len() { demo.step_live(make_qa_input(p.x, p.y, 0, 0, 1), TICK_NS, mut acc) }
+    }
+    true
+}
+
+priv fn capture_stock(demo: DemoSession, path: str, mut pixels: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    demo.ui.stock.open && capture_shot(demo.world, demo.ui, demo.world.tick.to_f32() / 60.0, true, 0.0, 0.0, path, mut pixels)
+}
+
+priv fn check_stock(out_dir: str, mut pixels: Vec<u8>, mut bare: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    let demo = DemoSession.new(.None)
+    let vw = INIT_W.to_f32()
+    let vh = INIT_H.to_f32()
+    let idle = FtInput { mouse_x: 70.0, mouse_y: 30.0 }
+    let acc = 0u64
+    // Route a real seed 0 plate around to a visible Core bay.
+    if !qa_build_stroke(mut demo, 3, [TilePos { x: 47, y: 40 }]) ||
+       !qa_build_stroke(mut demo, 4, [TilePos { x: 49, y: 40 }]) { return false }
+    qa_pan_to(mut demo, tile_to_world(54.5, 46.0))
+    let route: Vec<TilePos> = []
+    for x in 51i64..=53 { route.push(TilePos { x: x, y: 40 }) }
+    for y in 41i64..=50 { route.push(TilePos { x: 53, y: y }) }
+    for x in 54i64..=56 { route.push(TilePos { x: x, y: 50 }) }
+    route.push(TilePos { x: 56, y: 49 })
+    if !qa_build_stroke(mut demo, 1, route) { return false }
+    let end = tile_screen_center(56, 49, demo.ui.cam, vw, vh)
+    demo.step(FtInput { mouse_x: end.x, mouse_y: end.y, pick_pressed: 1 }, 0.1)
+    if !(demo.ui.tool is .Empty) || demo.ui.logistics_active() { return false }
+
+    // Scan terrain before the dark stock panel covers the upper right.
+    demo.step(idle, 0.2)
+    if !capture_play(demo, "${out_dir}/ux_stock_line.png", mut pixels) { return false }
+    let core = tile_screen_center(56, 47, demo.ui.cam, vw, vh)
+    qa_click(mut demo, core)
+    if !demo.ui.stock.open || demo.world.stock(.IronPlate) != 0 ||
+       demo.world.balance.intake_limit(.IronPlate) != .Some(120u64) { return false }
+    demo.step(idle, 0.2)
+    if !capture_stock(demo, "${out_dir}/ux_stock_empty.png", mut pixels) { return false }
+    qa_click(mut demo, core)
+    if demo.ui.stock.open { return false }
+    qa_click(mut demo, core)
+    let field = stock_control_center(.PlateLimit, vw, vh)
+    // A removal gesture started on the panel must not erase the belt below it.
+    demo.step(FtInput { mouse_x: field.x, mouse_y: field.y, mouse_right_pressed: 1, mouse_right_down: 1 }, 0.0)
+    demo.step(FtInput { mouse_x: end.x, mouse_y: end.y, mouse_right_down: 1 }, 0.0)
+    demo.step(idle, 0.0)
+    if !(demo.world.cell(56, 49).build is .RollerTrough) { return false }
+    qa_click(mut demo, field)
+    demo.step(FtInput { mouse_x: field.x, mouse_y: field.y, digit_pressed: 3, tool_pressed: 3 }, 0.0)
+    if !demo.ui.stock.open || !(demo.ui.tool is .Empty) || demo.ui.hover_active ||
+       demo.world.balance.intake_limit(.IronPlate) != .Some(3u64) { return false }
+
+    // A filled store alone does not mean a plate is waiting.
+    let period = demo.world.balance.smelter_period()
+    for _ in 0..(2 * sim.TICKS_PER_MIN) {
+        demo.step_live(idle, TICK_NS, mut acc)
+        if demo.world.stock(.IronPlate) == 3 { break }
+    }
+    if !demo.world.intake_full(.IronPlate) || demo.world.plate_waiting() { return false }
+    for _ in 0..(period * 2) { demo.step_live(idle, TICK_NS, mut acc) }
+    let fourth = demo.world.cell(56, 49).cargo(0)
+    if !demo.ui.stock.open || !demo.world.plate_waiting() || demo.world.stock(.IronPlate) != 3 ||
+       !(fourth.item is .IronPlate) || fourth.progress != sim.CARGO_TILE ||
+       !capture_stock(demo, "${out_dir}/ux_stock_waiting.png", mut pixels) { return false }
+    let visible = cargo_contrast(demo, 56, 49, fourth, pixels, mut bare)
+    qa_log("Core stock: 3 stored, fourth waiting at tick ${demo.world.tick}, visible=$visible/81")
+    if visible < 24 { return false }
+    for _ in 0..3 { demo.step(FtInput { mouse_x: end.x, mouse_y: end.y, wheel_y: 3.0 }, 0.0) }
+    demo.step(idle, 0.2)
+    if !capture_stock(demo, "${out_dir}/ux_stock_close.png", mut pixels) { return false }
+
+    // Raise the limit without ticking. The next live tick accepts just the head.
+    qa_click(mut demo, stock_control_center(.BalanceUp(.PlateLimit), vw, vh))
+    if demo.world.balance.intake_limit(.IronPlate) != .Some(4u64) || demo.world.stock(.IronPlate) != 3 { return false }
+    demo.step_live(idle, TICK_NS, mut acc)
+    if demo.world.stock(.IronPlate) != 4 || demo.world.total_plates_delivered != 4 || demo.world.plate_waiting() ||
+       !capture_stock(demo, "${out_dir}/ux_stock_raised.png", mut pixels) { return false }
+    qa_click(mut demo, field)
+    demo.step(FtInput { mouse_x: field.x, mouse_y: field.y, digit_pressed: 0 }, 0.0)
+    for _ in 0..period { demo.step_live(idle, TICK_NS, mut acc) }
+    if demo.world.balance.intake_limit(.IronPlate) != .Some(0u64) ||
+       !demo.world.plate_waiting() || demo.world.stock(.IronPlate) != 4 ||
+       !capture_stock(demo, "${out_dir}/ux_stock_closed.png", mut pixels) { return false }
+    let unlimited = stock_control_center(.Unlimited, vw, vh)
+    qa_click(mut demo, unlimited)
+    demo.step_live(idle, TICK_NS, mut acc)
+    if !demo.ui.stock.open || demo.world.balance.intake_limit(.IronPlate).is_some() ||
+       demo.world.stock(.IronPlate) != 5 || demo.world.recovered_count() != 0 ||
+       !capture_stock(demo, "${out_dir}/ux_stock_unlimited.png", mut pixels) { return false }
+    qa_click(mut demo, unlimited)
+    let close = stock_control_center(.Close, vw, vh)
+    demo.step(make_qa_input(close.x, close.y, 1, 1, 0), 0.0)
+    demo.step(make_qa_input(core.x, core.y, 1, 0, 0), 0.0)
+    demo.step(make_qa_input(core.x, core.y, 0, 0, 1), 0.0)
+    !demo.ui.stock.open && !demo.ui.drag_has_prev && demo.world.stock(.IronPlate) == 5 &&
+    demo.world.balance.intake_limit(.IronPlate) == .Some(0u64)
+}
+
 priv fn check_settings(out_dir: str, mut before: Vec<u8>, mut after: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
     if !check_quarry_grid(mut before, mut after) { return false }
     let vw = INIT_W.to_f32()
@@ -1897,7 +2010,70 @@ priv fn check_core_hint(out_dir: str) -> bool needs { GpuHost } {
     if !qa_fresh_game(demo, sim.WorldSettings { seed: 19u64 }) || !demo.ui.paused || demo.world.power_supply_mw != 23u64 ||
        !qa_hover_matches(demo.ui, site.x, site.y) { return false }
     submit_scene(demo.world, demo.ui, 0.0, true, true, input.mouse_x, input.mouse_y, vw, vh)
-    read_frame(mut pixels) && save_png_fast("${out_dir}/11_balance_narrow.png", pixels, width, height)
+    if !read_frame(mut pixels) || !save_png_fast("${out_dir}/11_balance_narrow.png", pixels, width, height) { return false }
+
+    check_stock_window(out_dir, width, height, mut pixels)
+}
+
+priv fn window_click(mut demo: DemoSession, p: Vec2, width: u32, height: u32) -> bool needs { GpuHost } {
+    if p.x < 0.0 || p.y < 0.0 || p.x >= width.to_f32() || p.y >= height.to_f32() { return false }
+    let input = FtInput { win_w: width.to_i32(), win_h: height.to_i32(), mouse_x: p.x, mouse_y: p.y,
+                          mouse_left_down: 1, mouse_left_pressed: 1 }
+    demo.step(input, 0.0)
+    input.mouse_left_down = 0
+    input.mouse_left_pressed = 0
+    input.mouse_left_released = 1
+    demo.step(input, 0.0)
+    true
+}
+
+priv fn check_stock_window(out_dir: str, width: u32, height: u32, mut pixels: Vec<u8>) -> bool needs { GpuHost } {
+    let play = DemoSession.new(.None)
+    let vw = width.to_f32()
+    let vh = height.to_f32()
+    let center = tile_to_world(56.5, 47.5)
+    // At 400×260 the dock covers the screen centre. Pan the Core to its right.
+    if height == 260 { center.x -= 116.0 / play.ui.cam.zoom }
+    qa_pan_to(mut play, center)
+    if !window_click(mut play, tile_screen_center(56, 47, play.ui.cam, vw, vh), width, height) ||
+       !play.ui.stock.open { return false }
+    let plus = stock_control_center(.BalanceUp(.PlateLimit), vw, vh)
+    let close = stock_control_center(.Close, vw, vh)
+    if height != 600 {
+        if !window_click(mut play, plus, width, height) || !play.ui.stock.open ||
+           play.world.balance.intake_limit(.IronPlate) != .Some(121u64) { return false }
+    }
+    let name = if height == 600 { "narrow" } else if height == 260 { "short" } else { "slim" }
+    submit_scene(play.world, play.ui, 0.0, true, true, 0.0, 0.0, vw, vh)
+    if !read_frame(mut pixels) || !save_png_fast("${out_dir}/ux_stock_$name.png", pixels, width, height) { return false }
+    if height == 260 {
+        return window_click(mut play, dock_slot_center(1, vw, vh), width, height) &&
+            play.ui.tool is .Splitter && !play.ui.stock.open
+    }
+    if height == 600 {
+        let running = pixels.clone()
+        play.step(FtInput { win_w: width.to_i32(), win_h: height.to_i32(), pause_pressed: 1 }, 0.0)
+        submit_scene(play.world, play.ui, 0.0, true, true, 0.0, 0.0, vw, vh)
+        if !play.ui.paused || !play.ui.stock.open || !read_frame(mut pixels) ||
+           !save_png_fast("${out_dir}/ux_stock_paused.png", pixels, width, height) { return false }
+        // The stock header must still signal a pause when it replaces the HUD.
+        let changed = 0u64
+        for y in 18u64..52 {
+            for x in 180u64..346 {
+                let i = (y * width.to_u64() + x) * 4
+                if abs_diff_u8(running[i], pixels[i]) > 20 { changed += 1 }
+            }
+        }
+        if changed < 40 { return false }
+    }
+    window_click(mut play, close, width, height) && !play.ui.stock.open
+}
+
+priv fn check_small_stock(out_dir: str, width: u32, height: u32) -> bool needs { GpuHost } {
+    if GpuHost.init(width, height, 1) == 0 { return false }
+    defer GpuHost.shutdown()
+    let pixels = Vec.filled((width * height * 4u32).to_u64(), 0u8)
+    check_stock_window(out_dir, width, height, mut pixels)
 }
 
 priv fn check_core_cliffs(demo: DemoSession, mut pixels: Vec<u8>, mut bare: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
@@ -2029,6 +2205,10 @@ priv fn run_qa_suite(out_dir: str, miner_clip: bool) -> u8 needs { GpuHost, std.
     qa_log("=== FactoryTower 2.5D Headless Vulkan QA Suite -> $out_dir ===")
     let all_ok = check_core_hint(out_dir)
     qa_log("QA_CHECK core_hint -> ${if all_ok { "PASS" } else { "FAIL" }}")
+    let slim = check_small_stock(out_dir, 240, 720)
+    let short = check_small_stock(out_dir, 400, 260)
+    qa_log("QA_CHECK stock_windows: slim=$slim short=$short")
+    if !slim || !short { all_ok = false }
     if GpuHost.init(INIT_W, INIT_H, 1) == 0 {
         std.sys.Stdio.eprintln("error: failed to initialize headless 2.5D wgpu engine for QA")
         return 2u8
@@ -2148,6 +2328,9 @@ priv fn run_qa_suite(out_dir: str, miner_clip: bool) -> u8 needs { GpuHost, std.
     let lanes_ok = check_core_lanes(out_dir, mut pixels)
     qa_log("QA_CHECK core_lanes -> ${if lanes_ok { "PASS" } else { "FAIL" }}")
     if !lanes_ok { all_ok = false }
+    let stock_ok = check_stock(out_dir, mut pixels, mut ref_pixels)
+    qa_log("QA_CHECK core_stock -> ${if stock_ok { "PASS" } else { "FAIL" }}")
+    if !stock_ok { all_ok = false }
     let joins_ok = check_machine_joins(out_dir, mut pixels)
     qa_log("QA_CHECK machine_joins -> ${if joins_ok { "PASS" } else { "FAIL" }}")
     if !joins_ok { all_ok = false }

@@ -2893,3 +2893,102 @@ test "side-feed preview keeps a visible through-belt in order with its neighbour
         assert ui.foreground.contains(tile_pos(50, 41))
     }
 }
+
+test "Core stock follows the ground pad and edits live without selecting numeric shortcuts" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.None)
+        let site = sim.zone1_core_site(0)
+        let behind = qa_tile_center(site.x - 2, site.y - 2, demo.ui.cam, 1280.0, 720.0)
+        qa_click(mut demo, behind)
+        assert !demo.ui.stock.open
+        for x in site.x - 1..=site.x + 1 {
+            for y in site.y - 1..=site.y + 1 {
+                let p = qa_tile_center(x, y, demo.ui.cam, 1280.0, 720.0)
+                qa_click(mut demo, p)
+                assert demo.ui.stock.open
+                qa_click(mut demo, p)
+                assert !demo.ui.stock.open
+            }
+        }
+        let core = qa_tile_center(site.x, site.y, demo.ui.cam, 1280.0, 720.0)
+        qa_click(mut demo, core)
+        let field = stock_control_center(.PlateLimit, 1280.0, 720.0)
+        qa_click(mut demo, field)
+        let acc = 0u64
+        demo.step_live(FtInput { digit_pressed: 3, tool_pressed: 3 }, TICK_NS, mut acc)
+        assert demo.ui.tool is .Empty && demo.ui.stock.open && demo.world.tick == 1
+        assert demo.world.balance.intake_limit(.IronPlate) == .Some(3u64)
+        qa_click(mut demo, stock_control_center(.BalanceUp(.PlateLimit), 1280.0, 720.0))
+        assert demo.world.balance.intake_limit(.IronPlate) == .Some(4u64)
+        qa_click(mut demo, stock_control_center(.BalanceDown(.PlateLimit), 1280.0, 720.0))
+        qa_click(mut demo, stock_control_center(.Unlimited, 1280.0, 720.0))
+        assert demo.world.balance.intake_limit(.IronPlate).is_none()
+        demo.step(FtInput { debug_pressed: 1 }, 0.0)
+        assert !demo.ui.stock.open && demo.ui.settings_panel.balance == demo.world.balance
+        qa_click(mut demo, settings_control_center(.BalanceTab, 1280.0, 720.0))
+        qa_click(mut demo, settings_control_center(.Unlimited, 1280.0, 720.0))
+        assert demo.world.balance.intake_limit(.IronPlate) == .Some(3u64)
+        let escape = FtInput { escape_pressed: 1 }
+        demo.step(escape, 0.0)
+        qa_click(mut demo, core)
+        assert !demo.should_quit(escape)
+        demo.step(escape, 0.0)
+        assert !demo.ui.stock.open && demo.should_quit(escape)
+        qa_click(mut demo, core)
+        demo.step(FtInput { mouse_x: field.x, mouse_y: field.y, digit_pressed: 3, tool_pressed: 3 }, 0.0)
+        assert !demo.ui.stock.open && demo.ui.tool is .Miner
+        qa_click(mut demo, core)
+        assert !demo.ui.stock.open
+    }
+}
+
+test "Core stock blocks held erase across the panel edge and releases on a fresh press" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.None)
+        let site = sim.zone1_core_site(0)
+        let x = site.x + 2
+        assert demo.world.place(x, site.y, .RollerTrough, .East)
+        let belt = qa_tile_center(x, site.y, demo.ui.cam, 1280.0, 720.0)
+        qa_click(mut demo, qa_tile_center(site.x, site.y, demo.ui.cam, 1280.0, 720.0))
+        let p = stock_control_center(.Unlimited, 1280.0, 720.0)
+        demo.step(FtInput { mouse_x: p.x, mouse_y: p.y, mouse_right_pressed: 1, mouse_right_down: 1 }, 0.0)
+        assert !demo.ui.hover_active
+        demo.step(FtInput { mouse_x: belt.x, mouse_y: belt.y, mouse_right_down: 1 }, 0.0)
+        assert demo.world.cell(x, site.y).build is .RollerTrough
+        demo.step(FtInput { mouse_x: belt.x, mouse_y: belt.y, mouse_right_pressed: 1 }, 0.0)
+        assert demo.world.cell(x, site.y).build is .Empty
+    }
+}
+
+test "Core stock leaves the short-window Splitter button in charge of its visible pixels" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.None)
+        demo.ui.stock.open = true
+        let before = demo.world.balance
+        let click = FtInput { win_w: 400, win_h: 260, mouse_x: 143.0, mouse_y: 112.0,
+                              mouse_left_down: 1, mouse_left_pressed: 1 }
+        assert dock_hit_slot(click.mouse_x, click.mouse_y, 400.0, 260.0) == .Some(1)
+        demo.step(click, 0.0)
+        assert !demo.ui.stock.open && demo.ui.tool is .Splitter && demo.world.balance == before
+    }
+}
+
+test "Core stock shows pause when its card replaces the power HUD and a new limit opens intake" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.None)
+        demo.ui.stock.open = true
+        demo.ui.paused = true
+        assert demo.ui.stock.open
+        let field = stock_control_center(.PlateLimit, 400.0, 600.0)
+        let up = stock_control_center(.BalanceUp(.PlateLimit), 400.0, 600.0)
+        demo.step(FtInput { win_w: 400, win_h: 600, mouse_x: field.x, mouse_y: field.y, mouse_left_pressed: 1 }, 0.0)
+        demo.step(FtInput { win_w: 400, win_h: 600, digit_pressed: 0 }, 0.0)
+        assert demo.world.intake_full(.IronPlate)
+        let acc = 0u64
+        demo.step_live(FtInput { win_w: 400, win_h: 600, mouse_x: up.x, mouse_y: up.y, mouse_left_pressed: 1 }, TICK_NS, mut acc)
+        assert demo.world.tick == 0 && !demo.world.intake_full(.IronPlate)
+        assert stock_status(demo.world, demo.ui.paused, false) == "PAUSED"
+        demo.step_live(FtInput { win_w: 400, win_h: 600, pause_pressed: 1 }, TICK_NS, mut acc)
+        assert demo.world.tick == 1 && stock_status(demo.world, demo.ui.paused, false) == "ACCEPTING"
+    }
+}

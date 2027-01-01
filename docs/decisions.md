@@ -200,6 +200,12 @@ Keep ordinary play simple. Test what players can infer from the machines, cargo 
 
 The 3×3 Core has three automatic belt ports per side. Inward belts deliver items. Outward belts return only cargo recovered when the player dismantles equipment. Keep that cargo separate from construction and research stock. See [what works today](STATUS.md#core-ports-and-recovery).
 
+**First material · Iron plates**
+
+Start with empty stock and a limit of 120 plates. The Core and F3 Balance share one intake setting. A limit of 0 stops plate deliveries. Unlimited removes the restriction and remembers the last number. Lowering a limit never discards stock. Restarting clears stock and keeps the session’s limit.
+
+Building remains free during this step. Ordinary ore and coal deliveries are still consumed. Before charging for construction, restrict intake to eligible materials so the Core leaves raw resources on the line.
+
 **Planned economy**
 
 - Start with enough materials to build the first working supply line. Make starter quantities [adjustable in F3](#d-029--reuse-settings-from-debugging-to-gameplay). Building anywhere spends materials immediately from the shared Core stock. Production machines cannot withdraw stock.

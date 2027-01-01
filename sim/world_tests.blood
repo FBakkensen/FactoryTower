@@ -442,6 +442,48 @@ test "both smelters supply the Bastion at full rate from the west-central Core" 
 test "both smelters supply the Bastion at full rate from the east-central Core" { check_smelter_routes(2u64) }
 test "both smelters supply the Bastion at full rate from the easternmost Core" { check_smelter_routes(3u64) }
 
+test "Core counts plates only on arrival and keeps deliveries across live rate changes" {
+    let settings = WorldSettings { seed: 19u64 }
+    let w = World.generate(settings)
+    let site = zone1_core_site(settings.seed)
+    let x = site.x - 2u64
+    let y = site.y
+    for row in (y - 1u64)..=(y + 1u64) { assert w.place(x, row, .RollerTrough, .East) }
+    seed_ore(mut w, x, y - 1u64)
+    w.cells[cell_idx(w.width, x, y + 1u64)].seed_cargo(Cargo { item: .Coal })
+    assert w.place(x - 2u64, y, .Smelter, .East)
+    assert w.place(x - 3u64, y, .RollerTrough, .East)
+    seed_ore(mut w, x - 3u64, y)
+
+    // The two raw items reach the pad while the middle line smelts its ore.
+    let belt_ticks = CARGO_TILE / w.balance.cargo_speed()
+    for _ in 0..(belt_ticks + SMELTER_PERIOD_TICKS) {
+        w.step_tick()
+        if w.total_plates_smelted > 0u64 { break }
+    }
+    assert w.total_items_delivered == 2u64 && w.total_plates_delivered == 0u64
+    assert w.total_plates_smelted == 1u64 && w.cell(x, y).cargo(0).item is .IronPlate
+    for _ in 0..(belt_ticks - 1u64) { w.step_tick() }
+    assert w.total_plates_delivered == 0u64
+    w.step_tick()
+    assert w.total_items_delivered == 3u64 && w.total_plates_delivered == 1u64
+    assert w.count_items_in_world() == 0u64
+    w.set_balance(Balance.default().stepped(.BeltRate, true))
+    w.step_tick()
+    assert w.total_items_delivered == 3u64 && w.total_plates_delivered == 1u64
+
+    let fresh = World.generate(settings)
+    assert fresh.total_items_delivered == 0u64 && fresh.total_plates_delivered == 0u64
+}
+
+test "state hash distinguishes delivered plates at equal total cargo" {
+    let w = World.new_zone1_empty()
+    w.total_items_delivered = 1u64
+    let raw = w.state_hash()
+    w.total_plates_delivered = 1u64
+    assert w.state_hash() != raw
+}
+
 test "all twelve adjacent belts deliver to the same Core pad" {
     let w = World.new_zone1_core_test(19u64)
     let site = zone1_core_site(19u64)
@@ -939,6 +981,7 @@ test "coal miner produces Coal and smelter rejects Coal input" {
 
 test "10 minute run delivers exact 600 plates with zero drift and strict conservation" {
     let w = World.new_zone1_demo()
+    w.set_balance(w.balance.with_plate_limit(.None))
     // Cap the merged output line of the starter demo factory with a Core at (26, 12)
     assert w.place(26u64, 12u64, .Core, .East)
 

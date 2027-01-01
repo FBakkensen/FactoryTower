@@ -55,7 +55,11 @@ Adjacent compatible ports can pass items directly. Respect capacity and backpres
 
 ## Inspect without interrupting play
 
-Hover for a quick reading. The inspection panel is planned. With empty hands, **left-click** a machine or belt to highlight it and inspect it. Show live production, inventory, power, connections, [throughput and utilization](decisions.md#d-030--read-the-line-by-watching-it) where applicable. Let players change its configuration here. Use an industrial-style panel on the right and adjust the viewport to keep the factory in view.
+With empty hands, **left-click the Core** to inspect [plate stock](STATUS.md#core-ports-and-recovery) while the factory runs. Type a limit, use **−** or **+**, or toggle **Unlimited**. Press **Esc**, click the close button or click the Core again to close the panel. Selecting a tool also closes it.
+
+**Planned machine and belt inspection**
+
+Hover for a quick reading. With empty hands, **left-click** a machine or belt to highlight it and inspect it. Show live production, inventory, power, connections, [throughput and utilization](decisions.md#d-030--read-the-line-by-watching-it) where applicable. Let players change its configuration here. Use an industrial-style panel on the right and adjust the viewport to keep the factory in view.
 
 Keep the selection and panel open while building. With empty hands, click another machine or belt to switch or empty ground to close. **Esc** also closes the panel.
 

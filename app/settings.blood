@@ -10,7 +10,7 @@ pub struct ViewSettings {
 pub enum SettingsAction { None, Restart }
 
 @derive(Copy, Eq)
-priv enum SeedFocus { Off, Selected, Editing, Overflow }
+priv enum NumberFocus { Off, Selected, Editing, Overflow }
 
 @derive(Copy, Eq)
 priv enum SettingsPage { World, Balance }
@@ -21,7 +21,7 @@ pub struct SettingsPanel {
     pub view: ViewSettings = ViewSettings {},
     pub balance: sim.Balance = sim.Balance.default(),
     priv page: SettingsPage = .World,
-    priv focus: SeedFocus = .Off,
+    priv focus: NumberFocus = .Off,
     priv pending: SettingsAction = .None,
     priv scroll: f32 = 0.0,
 }
@@ -29,7 +29,7 @@ pub struct SettingsPanel {
 @derive(Copy, Eq)
 pub enum SettingsControl {
     WorldTab, BalanceTab, BalanceDown(sim.BalanceKey), BalanceUp(sim.BalanceKey), BalanceDefaults,
-    Close, Grid, Seed, SeedDown, SeedUp, SizeDown, SizeUp,
+    Close, Grid, Seed, SeedDown, SeedUp, SizeDown, SizeUp, PlateLimit, Unlimited,
     Defaults, Restart, Cancel, Confirm,
 }
 
@@ -38,7 +38,7 @@ pub enum SettingsControl {
 @derive(Copy, Eq)
 priv enum WidgetStyle {
     Title, Section, Label, Hint, Warning, Rule,
-    Tab(bool), Button, Primary, Disabled, Toggle(bool), Value, Field(SeedFocus),
+    Tab(bool), Button, Primary, Disabled, Toggle(bool), Value, Field(NumberFocus),
 }
 
 priv struct SettingsWidget {
@@ -60,6 +60,7 @@ priv struct SettingsForm {
     priv widgets: Vec<SettingsWidget> = [],
     priv x: f32,
     priv y: f32,
+    priv width: f32 = CONTENT_W,
     priv row: f32 = 0.0,
 }
 
@@ -85,7 +86,7 @@ priv struct Stepper {
     priv down: SettingsControl,
     priv up: SettingsControl,
     priv field: Option<SettingsControl> = .None,
-    priv focus: SeedFocus = .Off,
+    priv focus: NumberFocus = .Off,
 }
 
 priv fn SettingsForm.stepper_controls(mut form: SettingsForm, move display: str, opt: Stepper, left: f32, height: f32) {
@@ -93,8 +94,8 @@ priv fn SettingsForm.stepper_controls(mut form: SettingsForm, move display: str,
     let inset = button + 6.0
     form.add(if opt.can_down { .Button } else { .Disabled }, "-", .Some(opt.down), left, 0.0, button, height)
     let style: WidgetStyle = if opt.field.is_some() { .Field(opt.focus) } else { .Value }
-    form.add(style, move display, opt.field, left + inset, 0.0, CONTENT_W - left - 2.0 * inset, height)
-    form.add(if opt.can_up { .Button } else { .Disabled }, "+", .Some(opt.up), CONTENT_W - button, 0.0, button, height)
+    form.add(style, move display, opt.field, left + inset, 0.0, form.width - left - 2.0 * inset, height)
+    form.add(if opt.can_up { .Button } else { .Disabled }, "+", .Some(opt.up), form.width - button, 0.0, button, height)
     form.row += height
 }
 
@@ -106,7 +107,7 @@ priv fn SettingsForm.stepper(mut form: SettingsForm, move title: str, move hint:
     form.row += 18.0
 }
 
-priv fn SettingsForm.world_options(mut form: SettingsForm, settings: sim.WorldSettings, focus: SeedFocus) {
+priv fn SettingsForm.world_options(mut form: SettingsForm, settings: sim.WorldSettings, focus: NumberFocus) {
     let seed_hint = match focus {
         .Off => "Click the number to edit",
         .Selected => "Type digits to replace",
@@ -159,24 +160,53 @@ priv fn SettingsForm.balance_row(
         .Items => if value == 1u64 { "item" } else { "items" },
         .Megawatts => "MW",
     }
-    form.add(.Label, move title, .None, 0.0, 0.0, 0.0, 30.0)
+    form.add(.Label, move title, .None, 0.0, 0.0, 0.0, 26.0)
     form.stepper_controls("$value $suffix", Stepper {
         can_down: balance.stepped(key, false) != balance, can_up: balance.stepped(key, true) != balance,
         down: .BalanceDown(key), up: .BalanceUp(key),
-    }, 116.0, 30.0)
-    form.row += 6.0
+    }, 116.0, 26.0)
+    form.row += 4.0
 }
 
-priv fn SettingsForm.balance_page(mut form: SettingsForm, balance: sim.Balance) {
-    form.add(.Section, "PRODUCTION", .None, 0.0, 0.0, 0.0, 28.0)
-    form.row += 28.0
+// The Core and F3 use the same controls. Unlimited remembers the last
+// number, including zero, which explicitly stops new deliveries.
+priv fn SettingsForm.plate_controls(mut form: SettingsForm, balance: sim.Balance, focus: NumberFocus, compact: bool) {
+    let unlimited = balance.intake_limit(.IronPlate).is_none()
+    let narrow = form.width < 260.0
+    if !compact {
+        let hint = match focus {
+            .Off => if narrow { "Click to edit" } else if unlimited { "Click to restore a limit" } else { "Click number to edit" },
+            .Selected => if narrow { "Type a number" } else { "Type digits to replace" },
+            .Editing => "0 stops intake",
+            .Overflow => "Max ${sim.MAX_PLATE_LIMIT}",
+        }
+        form.add(.Label, "Plate limit", .None, 0.0, 0.0, 0.0, 18.0)
+        form.add(if focus is .Overflow { .Warning } else { .Hint }, move hint, .None, 0.0, 0.0, form.width, 18.0)
+        form.row += 21.0
+    }
+    let button: f32 = if narrow { 82.0 } else { 106.0 }
+    form.add(.Tab(unlimited), "Unlimited", .Some(.Unlimited), 0.0, 0.0, button, 30.0)
+    let value = balance.value(.PlateLimit)
+    let display = if unlimited && focus is .Off { if narrow { "None" } else { "No limit" } } else { "$value" }
+    form.stepper_controls(move display, Stepper {
+        can_down: balance.stepped(.PlateLimit, false) != balance,
+        can_up: balance.stepped(.PlateLimit, true) != balance,
+        down: .BalanceDown(.PlateLimit), up: .BalanceUp(.PlateLimit), field: .Some(.PlateLimit), focus: focus,
+    }, button + (if narrow { 6.0 } else { 10.0 }), 30.0)
+    form.row += 5.0
+}
+
+priv fn SettingsForm.balance_page(mut form: SettingsForm, balance: sim.Balance, focus: NumberFocus) {
+    form.add(.Section, "PRODUCTION", .None, 0.0, 0.0, 0.0, 21.0)
+    form.row += 21.0
     form.balance_row(balance, .BeltRate, "Belt speed", .ItemsPerMinute)
     form.balance_row(balance, .MinerRate, "Miner output", .ItemsPerMinute)
     form.balance_row(balance, .SmelterRate, "Smelter output", .ItemsPerMinute)
     form.balance_row(balance, .SmelterBuffer, "Smelter buffer", .Items)
+    form.plate_controls(balance, focus, false)
 
-    form.add(.Section, "POWER", .None, 0.0, 0.0, 0.0, 28.0)
-    form.row += 28.0
+    form.add(.Section, "POWER", .None, 0.0, 0.0, 0.0, 21.0)
+    form.row += 21.0
     form.balance_row(balance, .CorePower, "Core supply", .Megawatts)
     form.balance_row(balance, .MinerPower, "Miner draw", .Megawatts)
     form.balance_row(balance, .SmelterPower, "Smelter draw", .Megawatts)
@@ -199,7 +229,7 @@ priv fn settings_form(panel: SettingsPanel, vw: f32, vh: f32) -> SettingsForm {
     form.row += 42.0
     match panel.page {
         .World => form.world_page(panel),
-        .Balance => form.balance_page(panel.balance),
+        .Balance => form.balance_page(panel.balance, panel.focus),
     }
     form.row += PANEL_PAD
     // Fit both tabs vertically while keeping type and column widths readable.
@@ -234,20 +264,39 @@ pub fn settings_control_center(control: SettingsControl, vw: f32, vh: f32) -> Ve
     Vec2 { x: 0.0, y: 0.0 }
 }
 
-priv fn SettingsPanel.edit_seed(mut panel: SettingsPanel, inp: FtInput) {
-    if panel.focus is .Off { return }
+priv fn edit_number(mut focus: NumberFocus, mut value: u64, maximum: u64, inp: FtInput) {
+    if focus is .Off { return }
     if inp.backspace_pressed != 0 {
-        panel.draft.seed /= 10u64
-        panel.focus = .Editing
+        value /= 10u64
+        focus = .Editing
     } else if inp.digit_pressed >= 0 && inp.digit_pressed <= 9 {
         let digit = inp.digit_pressed.to_u64()
-        let prefix = if panel.focus is .Selected { 0u64 } else { panel.draft.seed }
-        if prefix > (std.u64.MAX - digit) / 10u64 {
-            panel.focus = .Overflow
+        let prefix = if focus is .Selected { 0u64 } else { value }
+        if prefix > (maximum - digit) / 10u64 {
+            focus = .Overflow
             return
         }
-        panel.draft.seed = prefix * 10u64 + digit
-        panel.focus = .Editing
+        value = prefix * 10u64 + digit
+        focus = .Editing
+    }
+}
+
+priv fn edit_limit(mut focus: NumberFocus, mut balance: sim.Balance, inp: FtInput) -> bool {
+    if focus is .Off || (inp.digit_pressed < 0 && inp.backspace_pressed == 0) { return false }
+    let value = balance.value(.PlateLimit)
+    edit_number(mut focus, mut value, sim.MAX_PLATE_LIMIT, inp)
+    if focus is .Editing { balance = balance.with_plate_limit(.Some(value)) }
+    true
+}
+
+priv fn adjust_balance(mut balance: sim.Balance, mut focus: NumberFocus, control: SettingsControl) {
+    match control {
+        .PlateLimit => focus = .Selected,
+        .Unlimited => balance = balance.toggle_plate_limit(),
+        .BalanceDown(key) => balance = balance.stepped(key, false),
+        .BalanceUp(key) => balance = balance.stepped(key, true),
+        .BalanceDefaults => balance = sim.Balance.default(),
+        _ => {}
     }
 }
 
@@ -269,7 +318,11 @@ pub fn SettingsPanel.step(
     let overflow = std.num.max(0.0, MIN_SETTINGS_HEIGHT - inp.win_h.to_f32())
     panel.scroll = clamp_f32(panel.scroll - inp.wheel_y * 32.0, 0.0, overflow)
     if inp.mouse_left_pressed == 0 {
-        panel.edit_seed(inp)
+        if panel.page is .Balance {
+            let _ = edit_limit(mut panel.focus, mut panel.balance, inp)
+        } else {
+            edit_number(mut panel.focus, mut panel.draft.seed, std.u64.MAX, inp)
+        }
         return .None
     }
     let form = settings_form(panel, inp.win_w.to_f32(), inp.win_h.to_f32())
@@ -288,9 +341,8 @@ pub fn SettingsPanel.step(
         match control {
             .WorldTab => panel.page = .World,
             .BalanceTab => panel.page = .Balance,
-            .BalanceDown(key) => panel.balance = panel.balance.stepped(key, false),
-            .BalanceUp(key) => panel.balance = panel.balance.stepped(key, true),
-            .BalanceDefaults => panel.balance = sim.Balance.default(),
+            .PlateLimit | .Unlimited | .BalanceDown(_) | .BalanceUp(_) | .BalanceDefaults =>
+                adjust_balance(mut panel.balance, mut panel.focus, control),
             .Close => {
                 panel.open = false
                 panel.draft = current.normalized()
@@ -410,4 +462,119 @@ pub fn SettingsPanel.draw(
         0.98, 0.74, 0.26, 1,
     )
     for widget in form.widgets { widget.draw(mx, my) }
+}
+
+priv fn stock_form(panel: StockPanel, balance: sim.Balance, vw: f32, vh: f32) -> SettingsForm {
+    let x = std.f32.max(0.0, vw - HUD_LEFT - STOCK_W)
+    let width = std.f32.min(vw, STOCK_W) - 24.0
+    // Keep every button above the wrapped dock. The compact card folds the
+    // quantity into the title and drops the hint, retaining both totals.
+    let space = dock_layout(vw, vh).y - 6.0
+    // At smaller sizes even the compact editor overlaps the dock or the
+    // stepper buttons. Keep the inspector open without any editable widgets.
+    if vw < 240.0 || space < 86.0 {
+        let height: f32 = if vw >= 164.0 && space >= 28.0 { 28.0 } else { 0.0 }
+        return SettingsForm { x: 12.0, y: 0.0, width: 140.0, row: height }
+    }
+    let compact = space < STOCK_H
+    let height: f32 = if compact { 86.0 } else { STOCK_H }
+    let y = clamp_f32(space - height, 0.0, PRODUCTION_TOP)
+    let form = SettingsForm { x: x + 12.0, y: y, width: width, row: y + (if compact { 4.0 } else { 8.0 }) }
+    form.add(.Button, "×", .Some(.Close), width - 28.0, 0.0, 28.0, 26.0)
+    form.row = y + (if compact { 33.0 } else { 76.0 })
+    form.plate_controls(balance, panel.focus, compact)
+    form.row = height
+    move form
+}
+
+pub fn stock_control_center(control: SettingsControl, vw: f32, vh: f32) -> Vec2 {
+    let form = stock_form(StockPanel {}, sim.Balance.default(), vw, vh)
+    for widget in form.widgets {
+        if widget.control == .Some(control) {
+            return Vec2 { x: widget.x + widget.w * 0.5, y: widget.y + widget.h * 0.5 }
+        }
+    }
+    assert(false)
+    Vec2 { x: 0.0, y: 0.0 }
+}
+
+priv fn step_stock(mut panel: StockPanel, mut balance: sim.Balance, inp: FtInput) -> bool needs { GpuHost } {
+    if inp.escape_pressed != 0 {
+        panel = StockPanel {}
+        return true
+    }
+    let vw = inp.win_w.to_f32()
+    let vh = inp.win_h.to_f32()
+    let form = stock_form(panel, balance, vw, vh)
+    if form.widgets.is_empty() || inp.mouse_left_pressed != 0 || inp.mouse_right_pressed != 0 { panel.focus = .Off }
+    if edit_limit(mut panel.focus, mut balance, inp) { return true }
+    if is_over_dock(inp.mouse_x, inp.mouse_y, vw, vh) { return false }
+    if inp.mouse_x < form.x - 12.0 || inp.mouse_x >= form.x + form.width + 12.0 ||
+        inp.mouse_y < form.y || inp.mouse_y >= form.y + form.row { return false }
+    if inp.mouse_left_pressed != 0 {
+        for widget in form.widgets {
+            if !widget.contains(inp.mouse_x, inp.mouse_y) || widget.style is .Disabled { continue }
+            let .Some(control) = widget.control else { continue }
+            if control is .Close { panel = StockPanel {} }
+            else { adjust_balance(mut balance, mut panel.focus, control) }
+            GpuHost.audio_sfx(SFX_CLICK)
+            break
+        }
+    }
+    true
+}
+
+priv fn stock_status(w: sim.World, paused: bool, narrow: bool) -> str {
+    if paused { return "PAUSED" }
+    if !w.intake_full(.IronPlate) { return "ACCEPTING" }
+    let closed = w.balance.intake_limit(.IronPlate) == .Some(0u64)
+    let state = if closed { "CLOSED" } else { "FULL" }
+    if !w.plate_waiting() { return move state }
+    if narrow { "WAITING" } else { "$state · PLATE WAITING" }
+}
+
+priv fn draw_stock(w: sim.World, hs: HudState) needs { GpuHost } {
+    let form = stock_form(hs.stock, w.balance, hs.vw, hs.vh)
+    if form.row == 0.0 { return }
+    let x = form.x
+    let y = form.y
+    let compact = form.row < STOCK_H
+    let right = x + form.width
+    let count = w.stock(.IronPlate)
+    let label = stock_status(w, hs.paused, form.width < 294.0)
+    let top = y + (if compact { 7.0 } else { 11.0 })
+    draw_glass_panel_styled(x - 12.0, y, form.width + 24.0, form.row,
+        0.055, 0.069, 0.085, 0.94, 0.56, 0.64, 0.72, 0.36, 0.34, 0.84, 0.92, 1)
+    if form.widgets.is_empty() {
+        submit_hud_text(x, y + 8.0, 12.0, 0.76, 0.94, 0.99, 1.0, "Enlarge window · Esc")
+        return
+    }
+    let heading = if compact { "$count plates" } else { "CORE STOCK" }
+    let room = form.width - 58.0 - measure_hud_text(label, 11.0)
+    let font = std.f32.min(14.0, 14.0 * room / measure_hud_text(heading, 14.0))
+    submit_hud_text(x, top + 10.0 - font * 0.5, font, 0.58, 0.94, 0.99, 1.0, heading)
+    if hs.paused || w.intake_full(.IronPlate) {
+        draw_pill_right(right - 38.0, top, 54.0, 20.0, 0.34, 0.15, 0.06, 0.86,
+            0.95, 0.63, 0.22, 0.62, 1.0, 0.76, 0.38, label)
+    } else {
+        draw_pill_right(right - 38.0, top, 54.0, 20.0, 0.06, 0.25, 0.22, 0.86,
+            0.28, 0.78, 0.66, 0.62, 0.54, 0.96, 0.78, label)
+    }
+    if !compact {
+        GpuHost.hud_sprite(TEX_ITEM_PLATE, BLEND_ALPHA, x, y + 35.0, 32.0, 32.0, 0.0, 0, 1.0, 1.0, 1.0, 1.0)
+        let title = "$count iron plate${if count == 1 { "" } else { "s" }} available"
+        let size = std.f32.min(18.0, 18.0 * (form.width - 40.0) / measure_hud_text(title, 18.0))
+        submit_hud_text(x + 40.0, y + 51.0 - size * 0.5, size, 0.96, 0.98, 1.0, 1.0, title)
+        GpuHost.hud_rect(x, y + 69.0, form.width, 1.0, 0.58, 0.66, 0.74, 0.25)
+    }
+    for widget in form.widgets { widget.draw(hs.mouse_x, hs.mouse_y) }
+    let total = w.total_plates_delivered
+    let recovered = w.recovered_count()
+    let delivered = "Delivered: $total"
+    let cargo = "Recovered cargo: $recovered"
+    let width = measure_hud_text(delivered, 12.0) + measure_hud_text(cargo, 12.0)
+    let footer = std.f32.min(12.0, 12.0 * (form.width - 12.0) / width)
+    let bottom = y + (if compact { 68.0 } else { 138.0 })
+    submit_hud_text(x, bottom, footer, 0.76, 0.82, 0.88, 1.0, delivered)
+    submit_hud_text(right - measure_hud_text(cargo, footer), bottom, footer, 0.76, 0.82, 0.88, 1.0, cargo)
 }

@@ -1,0 +1,62 @@
+namespace sim
+
+/// Upper bound for a finite setting, never a capacity for stored plates.
+pub const MAX_PLATE_LIMIT: u64 = 9999
+
+/// Zero closes intake. None removes the limit and preserves its last value.
+pub fn Balance.with_plate_limit(b: Balance, limit: Option<u64>) -> Balance {
+    let next = b
+    next.unlimited_plates = limit.is_none()
+    if limit is .Some(n) { next.plate_limit = std.num.min(n, MAX_PLATE_LIMIT).to_u16() }
+    next
+}
+
+pub fn Balance.toggle_plate_limit(b: Balance) -> Balance {
+    let next = b
+    next.unlimited_plates = !b.unlimited_plates
+    next
+}
+
+pub fn Balance.intake_limit(b: Balance, item: ItemKind) -> Option<u64> {
+    if item is .IronPlate && !b.unlimited_plates { .Some(b.value(.PlateLimit)) } else { .None }
+}
+
+/// Ordinary non-plate deliveries retain their existing sink behaviour.
+pub fn World.stock(w: World, item: ItemKind) -> u64 {
+    if item is .IronPlate { w.stored_plates } else { 0 }
+}
+
+// A splitter can see one earlier piece already committed to the same arm.
+// This forecast never allocates stock or prevents other ports delivering.
+priv fn intake_open_for(w: World, item: ItemKind, reserved: bool) -> bool {
+    let .Some(limit) = w.balance.intake_limit(item) else { return true }
+    let count = w.stock(item)
+    count < limit && (!reserved || limit - count > 1)
+}
+
+pub fn World.intake_full(w: World, item: ItemKind) -> bool {
+    !intake_open_for(w, item, false)
+}
+
+/// A full Core may have no incoming plates. Only report an actual plate at
+/// the intake, including a parked splitter arm or a direct smelter output.
+pub fn World.plate_waiting(w: World) -> bool {
+    if !w.intake_full(.IronPlate) { return false }
+    for side in [Dir.North, .East, .South, .West] {
+        let inward = side.cw().cw()
+        for lane in 0u64..3 {
+            let .Some(p) = w.core_port(side, lane) else { continue }
+            if p.role is .DirectInput {
+                if w.building_cell(p.x, p.y).out_item is .IronPlate { return true }
+            } else if p.role is .Input {
+                let c = w.cell(p.x, p.y)
+                for i in 0..c.cargo_count() {
+                    let piece = c.cargo(i)
+                    if piece.item is .IronPlate && piece.progress == CARGO_TILE &&
+                        (piece.exit_dir ?? c.dir) == inward { return true }
+                }
+            }
+        }
+    }
+    false
+}

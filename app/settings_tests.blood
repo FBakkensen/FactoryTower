@@ -252,3 +252,86 @@ test "wheel reaches the bottom of settings below the compact height" {
         assert panel.open && panel.pending is .Restart
     }
 }
+
+test "Core and F3 plate controls distinguish zero from unlimited and reject excess digits" {
+    provide { GpuHost } {
+        let panel = SettingsPanel { open: true }
+        let current = sim.WorldSettings { seed: 42 }
+        assert panel_click(mut panel, .BalanceTab) is .None
+        assert panel_click(mut panel, .PlateLimit) is .None
+        for _ in 0..5u64 {
+            assert panel.step(FtInput { digit_pressed: 9 }, current) is .None
+        }
+        assert panel.focus is .Overflow && panel.balance.value(.PlateLimit) == sim.MAX_PLATE_LIMIT
+        assert panel.step(FtInput { backspace_pressed: 1 }, current) is .None
+        assert panel.balance.value(.PlateLimit) == sim.MAX_PLATE_LIMIT / 10
+        assert panel_click(mut panel, .PlateLimit) is .None
+        assert panel.step(FtInput { digit_pressed: 0 }, current) is .None
+        assert panel.balance.intake_limit(.IronPlate) == .Some(0u64)
+        assert panel_click(mut panel, .Unlimited) is .None
+        assert panel.balance.intake_limit(.IronPlate).is_none()
+        assert panel_click(mut panel, .Unlimited) is .None
+        assert panel.balance.intake_limit(.IronPlate) == .Some(0u64)
+        assert panel_click(mut panel, .BalanceDefaults) is .None
+        assert panel.balance == sim.Balance.default()
+    }
+}
+
+test "stock buttons fit between the viewport edges and the wrapped dock" {
+    provide { GpuHost } {
+        for size in [Vec2 { x: 240.0, y: 720.0 }, Vec2 { x: 400.0, y: 260.0 },
+                     Vec2 { x: 400.0, y: 600.0 }, Vec2 { x: 1280.0, y: 720.0 }] {
+            let panel = StockPanel { open: true }
+            let balance = sim.Balance.default()
+            let form = stock_form(panel, balance, size.x, size.y)
+            let dock = dock_layout(size.x, size.y)
+            assert form.y >= 0.0 && form.y + form.row <= dock.y - 2.0
+            for widget in form.widgets {
+                let .Some(control) = widget.control else { continue }
+                assert widget.x >= 0.0 && widget.x + widget.w <= size.x && widget.w > 0.0
+                assert widget.y >= form.y && widget.y + widget.h <= form.y + form.row
+                let p = stock_control_center(control, size.x, size.y)
+                assert p.x == widget.x + widget.w * 0.5 && p.y == widget.y + widget.h * 0.5
+                assert !is_over_dock(p.x, p.y, size.x, size.y)
+            }
+            for control in [SettingsControl.BalanceUp(.PlateLimit), .Close] {
+                let p = stock_control_center(control, size.x, size.y)
+                let input = FtInput { win_w: size.x.to_i32(), win_h: size.y.to_i32(), mouse_x: p.x, mouse_y: p.y,
+                                      mouse_left_pressed: 1 }
+                assert step_stock(mut panel, mut balance, input)
+            }
+            assert !panel.open && balance == sim.Balance.default().stepped(.PlateLimit, true)
+        }
+    }
+}
+
+test "resizing below the compact stock card removes controls and clears numeric focus" {
+    provide { GpuHost } {
+        for size in [Vec2 { x: 188.0, y: 720.0 }, Vec2 { x: 240.0, y: 260.0 }] {
+            let panel = StockPanel { open: true }
+            let balance = sim.Balance.default()
+            let field = stock_control_center(.PlateLimit, 400.0, 600.0)
+            assert step_stock(mut panel, mut balance, FtInput {
+                win_w: 400, win_h: 600, mouse_x: field.x, mouse_y: field.y, mouse_left_pressed: 1,
+            })
+            assert panel.focus is .Selected
+            let tiny = FtInput { win_w: size.x.to_i32(), win_h: size.y.to_i32(), digit_pressed: 3 }
+            let _ = step_stock(mut panel, mut balance, tiny)
+            assert panel.open && panel.focus is .Off && balance == sim.Balance.default()
+            let form = stock_form(panel, balance, size.x, size.y)
+            assert form.widgets.is_empty() && form.row <= dock_layout(size.x, size.y).y
+            // At 188 px the old value straddled both stepper buttons.
+            tiny.digit_pressed = -1
+            tiny.mouse_left_pressed = 1
+            tiny.mouse_y = 127.0
+            for x in [125.0f32, 151.0] {
+                tiny.mouse_x = x
+                let _ = step_stock(mut panel, mut balance, tiny)
+                assert balance == sim.Balance.default() && panel.focus is .Off
+            }
+            tiny.mouse_left_pressed = 0
+            tiny.escape_pressed = 1
+            assert step_stock(mut panel, mut balance, tiny) && !panel.open
+        }
+    }
+}

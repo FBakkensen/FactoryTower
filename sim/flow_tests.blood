@@ -4,6 +4,8 @@ namespace sim
 // one southbound delivery belt from (56,44) to the north edge of the pad.
 priv fn player_line(late: bool) -> World {
     let w = World.generate(WorldSettings {})
+    // Measure line throughput past the default storage limit.
+    w.set_balance(w.balance.with_plate_limit(.None))
     assert w.place_miner(47, 40, .East, true)
     assert w.place(49, 41, .RollerTrough, .East)
     assert w.place(50, 41, .Splitter, .East)

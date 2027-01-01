@@ -678,9 +678,23 @@ priv fn comparison_gap(w: sim.World, comparison: Option<u64>) -> Option<TilePos>
     .None
 }
 
+@derive(Copy)
+pub struct StockPanel {
+    pub open: bool = false,
+    priv focus: NumberFocus = .Off,
+}
+
+priv const STOCK_W: f32 = CONTENT_W + 24.0
+priv const STOCK_H: f32 = 162.0
+
+priv fn StockPanel.replaces_status(panel: StockPanel, vw: f32) -> bool {
+    panel.open && vw < HUD_LEFT * 2.0 + PRODUCTION_W + 10.0 + STOCK_W
+}
+
 pub struct UiState {
     pub cam: Camera25D,
     pub settings_panel: SettingsPanel = SettingsPanel {},
+    pub stock: StockPanel = StockPanel {},
     pub comparison_seed: Option<u64> = .None,
     pub painted_channel: Vec<u64> = [],
     pub tool: sim.BuildKind = .RollerTrough,
@@ -884,6 +898,7 @@ priv fn UiState.held_controls(ui: UiState, inp: FtInput) -> bool {
 
 pub fn DemoSession.step(mut demo: DemoSession, inp: FtInput, dt: f32) needs { GpuHost } {
     if demo.ui.settings_panel.open || inp.debug_pressed != 0 {
+        demo.ui.stock = StockPanel {}
         demo.ui.hover_active = false
         demo.ui.update_visibility(demo.world, dt)
         demo.ui.drag_has_prev = false
@@ -920,7 +935,7 @@ pub fn DemoSession.step(mut demo: DemoSession, inp: FtInput, dt: f32) needs { Gp
 }
 
 pub fn DemoSession.should_quit(demo: DemoSession, inp: FtInput) -> bool {
-    inp.quit_requested != 0 || (inp.escape_pressed != 0 && !demo.ui.settings_panel.open)
+    inp.quit_requested != 0 || (inp.escape_pressed != 0 && !demo.ui.settings_panel.open && !demo.ui.stock.open)
 }
 
 pub fn DemoSession.step_live(mut demo: DemoSession, inp: FtInput, dt_ns: u64, mut acc_ns: u64) needs { GpuHost } {
@@ -1012,6 +1027,7 @@ priv fn UiState.select_tool(mut ui: UiState, slot: i32) needs { GpuHost } {
 }
 
 priv fn UiState.hold_tool(mut ui: UiState, tool: sim.BuildKind) needs { GpuHost } {
+    ui.stock = StockPanel {}
     ui.tool = tool
     ui.routing_view = ui.tool is .RollerTrough || ui.tool is .Splitter
     // Turning the overlay off lasts for this routing session. Explicitly
@@ -1042,8 +1058,20 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
     let vw = inp.win_w.to_f32()
     let vh = inp.win_h.to_f32()
 
+    // Number keys are also tool shortcuts. A focused editor gets them first.
+    let captured = false
+    if ui.stock.open {
+        let balance = world.balance
+        captured = step_stock(mut ui.stock, mut balance, inp)
+        if balance != world.balance {
+            ui.settings_panel.balance = balance
+            world.set_balance(balance)
+        }
+    }
+
     // Keyboard tool selection, rotate, pause, mute
-    if inp.tool_pressed != 0 { ui.select_tool(inp.tool_pressed) }
+    let typing = ui.stock.open && !(ui.stock.focus is .Off) && inp.digit_pressed >= 0
+    if !typing && inp.tool_pressed != 0 { ui.select_tool(inp.tool_pressed) }
     let toggle = inp.logistics_pressed != 0
     let rotate = inp.rotate_pressed != 0
     if inp.pause_pressed != 0 {
@@ -1062,7 +1090,7 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
     // share a poll with the previous release and starts its own gesture.
     if left_pressed || inp.mouse_left_down == 0 { ui.dock_click = left_pressed && over_dock }
     let left_down = !ui.settings_click && !ui.dock_click && inp.mouse_left_down != 0
-    if over_dock && left_pressed {
+    if !captured && over_dock && left_pressed {
         if over_logistics(inp.mouse_x, inp.mouse_y, vw, vh) {
             toggle = true
         } else if dock_hit_slot(inp.mouse_x, inp.mouse_y, vw, vh) is .Some(slot) {
@@ -1073,6 +1101,13 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
     if toggle {
         ui.manual_view = if !ui.logistics_active() { .Some(true) } else if ui.routing_view { .Some(false) } else { .None }
         GpuHost.audio_sfx(SFX_CLICK)
+    }
+
+    if captured {
+        ui.wait_for_release = inp.mouse_left_down != 0 || inp.mouse_right_down != 0
+        ui.hover_active = false
+        ui.remove_origin = .None
+        return
     }
 
     // Smooth camera pan & cursor-centered zoom
@@ -1089,7 +1124,7 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
     let pointer = pointer_surface(world, inp.mouse_x, inp.mouse_y, ui.cam, vw, vh)
     let tp = flat_tile(pointer)
     ui.machine_anchor = snapped_machine(pointer)
-    let over_status = !core_comparison(world, ui.comparison_seed) &&
+    let over_status = !core_comparison(world, ui.comparison_seed) && !ui.stock.replaces_status(vw) &&
                       inp.mouse_x >= HUD_LEFT && inp.mouse_x <= std.f32.min(vw - HUD_LEFT, HUD_LEFT + PRODUCTION_W) &&
                       inp.mouse_y >= PRODUCTION_TOP && inp.mouse_y <= PRODUCTION_TOP + PRODUCTION_H
     if ui.comparison_seed is .Some(seed) {
@@ -1143,6 +1178,14 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
     // Explicit erase takes priority over a held belt stroke.
     let erasing = inp.mouse_right_down != 0 || inp.mouse_right_pressed != 0 || inp.remove_pressed != 0
     let laying_belt = !erasing && (left_pressed || left_down)
+
+    if hover_active && left_pressed && !erasing && ui.tool is .Empty &&
+        ui.comparison_seed.is_none() && world.is_core_pad(hover_ux, hover_uy) {
+        ui.stock = StockPanel { open: !ui.stock.open }
+        ui.wait_for_release = left_down
+        GpuHost.audio_sfx(SFX_CLICK)
+        return
+    }
 
     // A click or a return to the source only anchors the stroke. Don't
     // redirect the first belt back into the machine on a retrace.
@@ -1962,7 +2005,7 @@ priv fn draw_core_pad(w: sim.World, hv: WorldHover, above_buildings: bool, logis
     if (nearby || logistics) != above_buildings { return }
     let x = site.x.to_f32() - 1.0
     let y = site.y.to_f32() - 1.0
-    let blocked = nearby && w.is_core_pad(hv.gx, hv.gy)
+    let blocked = nearby && !(hv.tool is .Empty) && w.is_core_pad(hv.gx, hv.gy)
     let r: f32 = if blocked { 1.0 } else { 0.44 }
     let g: f32 = if blocked { 0.36 } else { 0.94 }
     let b: f32 = if blocked { 0.20 } else { 1.0 }
@@ -3088,6 +3131,7 @@ pub fn submit_world_25d(
 pub struct HudState {
     pub vw: f32,
     pub vh: f32,
+    pub stock: StockPanel = StockPanel {},
     pub logistics: bool = false,
     pub comparison_seed: Option<u64> = .None,
     pub cam: Camera25D,
@@ -3203,7 +3247,7 @@ priv fn building_spec(w: sim.World, c: sim.Cell) -> str {
     let b = w.balance
     let belt = b.value(.BeltRate)
     match c.build {
-        .Core => "+${b.value(.CorePower)} MW Supply · Central Item Sink",
+        .Core => "+${b.value(.CorePower)} MW Supply · ${w.total_ore_mined} ore mined",
         .Miner => {
             let quarters = b.miner_rate_quarters(c.coverage())
             let rated = quarter_rate(quarters)
@@ -3570,7 +3614,7 @@ priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
     submit_hud_text(ix + 12.0, gy + 48.0, total_size, 0.78, 0.82, 0.86, 0.98, totals)
 
     // 2. Top-Right On-Demand Hover Ratio Popup (compare-B left amber stripe + leader line!)
-    if hs.hover_active && hs.hover_gx < w.width && hs.hover_gy < w.height {
+    if !hs.stock.open && hs.hover_active && hs.hover_gx < w.width && hs.hover_gy < w.height {
         let hc = w.building_cell(hs.hover_gx, hs.hover_gy)
         if !(hc.build is .Empty) {
             let pw: f32 = 356.0
@@ -3712,7 +3756,9 @@ priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
                 submit_hud_text(px + pw - 14.0 - cw, py + 66.5, 11.5, red, green, blue, 1.0, label)
             } else {
                 let status = match hc.build {
-                    .Core => if power_ok { "Grid Online · Mined ${w.total_ore_mined} Ore" } else { "Grid Overload · Mined ${w.total_ore_mined} Ore" },
+                    .Core => if hs.tool is .Empty && w.core_site.is_some() && hs.comparison_seed.is_none() {
+                        "Click to inspect plate stock and set the intake limit"
+                    } else { "Iron plates delivered: ${w.total_plates_delivered}" },
                     .RollerTrough | .Splitter => cargo_status(hc),
                     .Wall => "Armor: Intact",
                     _ => "",
@@ -3799,7 +3845,8 @@ pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
     let vw = hs.vw
     let vh = hs.vh
     // Only the dedicated Core placement comparison omits production panels.
-    if !core_comparison(w, hs.comparison_seed) { draw_production_hud(w, hs) }
+    if !core_comparison(w, hs.comparison_seed) && !hs.stock.replaces_status(vw) { draw_production_hud(w, hs) }
+    if hs.stock.open { draw_stock(w, hs) }
 
     // 3. Bottom-left build dock
     let dock = dock_layout(vw, vh)

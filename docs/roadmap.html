@@ -298,19 +298,19 @@
       <p class="label">Next · Logistics</p>
       <a href="#terrain">Terrain and first delivery ↓</a>
     </div>
-    <h2 id="logistics">Keep delivered plates for construction</h2>
-    <p>Start with the <a href="#short-tip">first iron line</a>. The Core currently consumes incoming plates. The next proposal is to keep them in shared stock, separate from cargo recovered by dismantling equipment.</p>
+    <h2 id="logistics">Trace ore from the splitter into the smelter</h2>
+    <p>Start with a powered smelter on the <a href="#short-tip">first iron line</a>. Keep the plate outlet clear and set the <a href="#plate-stock">Core intake</a> to Unlimited during the comparison.</p>
     <ol class="steps" role="list">
       <li class="current">
         <div>
-          <h3>Next proposal · Set the Core’s intake limit</h3>
-          <p>Show how many plates are available for building. Let players change or remove the <a href="decisions.md#d-033--central-core-storage-and-recovery">intake limit</a> for each material.</p>
+          <h3 id="splitter-intake">Investigate direct splitter delivery</h3>
+          <p>Line up one splitter exit against the smelter’s cyan intake. Feed iron ore and follow the pieces sent to that exit. Repeat with one belt tile between the splitter and the smelter.</p>
         </div>
-        <p class="check"><strong>Watch the fourth plate</strong>Start with no plates in stock and set the limit to 3. The fourth plate should wait outside the Core. Raise the limit to 4 and watch that plate enter and stock reach 4.</p>
+        <p class="check"><strong>Does the ore enter?</strong>With room in the furnace, ore sent to the aligned exit should enter in both layouts. Check the visible handoff and plate production separately.</p>
       </li>
       <li>
         <div>
-          <h3>Follow a plate onto a belt</h3>
+          <h3>Then inspect a working smelter</h3>
           <p>Click the smelter with empty hands to open a <a href="machine-interaction.md#inspect-without-interrupting-play">live panel</a> showing ore, work progress and waiting plates. Wait for a plate, then build a belt at the outlet.</p>
         </div>
         <p class="check"><strong>Watch the stock change</strong>The panel should stay open as you build. The waiting plate count should drop when the plate moves onto the belt.</p>
@@ -318,9 +318,16 @@
       <li>
         <div>
           <h3>Check an interruption</h3>
-          <p>Let the belt fill up, then extend it to make room.</p>
+          <p>Stop plate intake at the Core. Once the belt fills, inspect the smelter. Reopen intake and check the same furnace again.</p>
         </div>
         <p class="check"><strong>See work resume</strong>When the outlet clears, the panel should show plates leaving and fresh ore going into production.</p>
+      </li>
+      <li>
+        <div>
+          <h3>Prepare for construction costs</h3>
+          <p>First leave raw ore and coal on the line. The Core still consumes them today. Then introduce <a href="decisions.md#d-033--central-core-storage-and-recovery">starter supplies, spending and refunds</a> together.</p>
+        </div>
+        <p class="check"><strong>Build the first line</strong>Use starter stock to reach the first plate. Dismantle a loaded belt and check that its cost returns to stock while its cargo goes to recovery.</p>
       </li>
       <li>
         <div>
@@ -460,6 +467,8 @@
       <h2 id="approved">The generated opening</h2>
       <p>Start with just the Core and Bastion Wall in a 128×96 world. The seed varies the painted cliffs, river, two iron deposits and one coal deposit. The opening camera keeps the clearing and both iron deposits clear of the HUD. Flat belts can reach all three deposits across 124 tested seeds and all four starting sizes.</p>
       <p>In <strong>F3 → World</strong>, choose a seed and a 9×9 to 15×15 starting area. Confirming <strong>Restart game</strong> replaces your game and clears progress. Cancel keeps it. Grid and balance changes apply immediately and survive restarts until you quit.</p>
+      <h3 id="plate-stock">Core plate storage and live intake · Approved in play 1 Jan 2027</h3>
+      <p>Click the Core with empty hands to inspect <a href="STATUS.md#core-plate-stock">plate stock</a>. Set the limit to 3 and the fourth plate waits outside. Click + to admit it. A limit of 0 stops plate intake. Unlimited removes the limit. Stored plates stay separate from recovered cargo and building remains free.</p>
       <h3 id="core-ports">Continuous belt connections · Approved in play 1 Jan 2027</h3>
       <p>The full width of the belt runs into a <a href="visual-direction.md#belt-connections">recessed steel bay</a> at the miner, smelter and Core. Follow ore into the furnace and hot plates out. Each side of the Core has three separate openings. An empty bay stays visible beside a working one.</p>
       <h3 id="copy-tool">Copy with Q · Approved in play 1 Jan 2027</h3>
@@ -505,9 +514,8 @@
   </section>
 
   <aside aria-labelledby="review">
-    <h2 id="review">Why keep plates next?</h2>
-    <p>With the <a href="#core-ports">belt connections approved</a>, players can follow a plate through the wall. Keeping that plate in stock gives the delivery a purpose and makes a full store a visible reason for a line to stop. Test intake first, then add starter supplies, building costs and refunds together so a fresh factory can get going.</p>
-    <p>Smelter inspection moves back. Its live panel will help trace a stoppage from the Core to the furnace while the player adjusts a belt.</p>
+    <h2 id="review">Why check the splitter next?</h2>
+    <p>After approving Core storage and intake controls, the player reported a problem where a splitter touches a smelter. The cause is still open. Check that transfer before adding live smelter inspection so the panel can be tested against a known working line.</p>
     <p>Turning placed machines still needs a separate check that stock and progress survive.</p>
     <p>Two saturated belts already take turns at a belt merge in the <a href="simulation-research.md#42-logistics-checks">simulation tests</a>. Use measured transfers to check fair turns at machine ports and after interruptions.</p>
   </aside>

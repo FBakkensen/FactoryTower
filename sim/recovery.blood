@@ -1,6 +1,6 @@
 namespace sim
 
-// Only dismantled cargo enters this queue. Deliveries remain a terminal sink.
+// Only dismantled cargo enters this queue. Stored plates never enter it.
 priv struct Recovery {
     priv items: std.VecDeque<ItemKind>,
     priv cursor: u64 = 0,

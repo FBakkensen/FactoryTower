@@ -1,0 +1,159 @@
+namespace sim
+
+test "zero closes plate intake and unlimited restores the last validated setting" {
+    let b = Balance.default()
+    assert b.intake_limit(.IronPlate) == .Some(120)
+    assert b.intake_limit(.IronOre).is_none() && b.intake_limit(.Coal).is_none()
+    let max = b.with_plate_limit(.Some(std.u64.MAX))
+    assert max.value(.PlateLimit) == MAX_PLATE_LIMIT && max.stepped(.PlateLimit, true) == max
+    let closed = b.with_plate_limit(.Some(0))
+    assert closed.stepped(.PlateLimit, false) == closed
+    let free = closed.with_plate_limit(.None)
+    assert free.intake_limit(.IronPlate).is_none() && free.toggle_plate_limit() == closed
+    assert closed.toggle_plate_limit() == free
+    assert free.stepped(.PlateLimit, true).intake_limit(.IronPlate) == .Some(1)
+    let w = World.generate(WorldSettings {})
+    w.set_balance(free)
+    let unlimited = w.state_hash()
+    w.set_balance(closed)
+    assert w.state_hash() != unlimited && w.intake_full(.IronPlate) && !w.plate_waiting()
+    w.set_balance(max.toggle_plate_limit())
+    assert w.state_hash() != unlimited
+}
+
+priv fn stock_lane(mut w: World, x: u64, y: u64, dir: Dir, item: ItemKind) {
+    assert w.place(x, y, .RollerTrough, dir)
+    w.cells[cell_idx(w.width, x, y)].seed_cargo(Cargo { item: item, progress: CARGO_TILE - w.balance.cargo_speed() })
+}
+
+test "all Core sides share one intake limit and a fourth plate waits until the next eligible tick" {
+    let w = World.generate(WorldSettings {})
+    w.set_balance(w.balance.with_plate_limit(.Some(3)))
+    stock_lane(mut w, 56, 45, .South, .IronPlate)
+    stock_lane(mut w, 54, 47, .East, .IronPlate)
+    stock_lane(mut w, 58, 47, .West, .IronPlate)
+    stock_lane(mut w, 56, 49, .North, .IronPlate)
+    stock_lane(mut w, 55, 49, .North, .IronOre)
+    stock_lane(mut w, 57, 49, .North, .Coal)
+    w.step_tick()
+    assert w.stock(.IronPlate) == 3 && w.intake_full(.IronPlate) && w.plate_waiting()
+    assert w.total_items_delivered == 5 && w.count_items_in_world() == 1
+    assert w.stock(.IronOre) == 0 && w.stock(.Coal) == 0 && !w.intake_full(.IronOre)
+    let stopped = w.cell(56, 49)
+    assert stopped.cargo(0).progress == CARGO_TILE && stopped.cargo(0).item is .IronPlate
+    assert w.last_minute(56, 49).iron_plate == 0
+    w.set_balance(w.balance.with_plate_limit(.Some(1)))
+    for _ in 0..60 { w.step_tick() }
+    assert w.stock(.IronPlate) == 3 && w.cell(56, 49) == stopped && w.plate_waiting()
+    w.set_balance(w.balance.with_plate_limit(.Some(4)))
+    assert w.tick == 61 && w.stock(.IronPlate) == 3 && w.cell(56, 49) == stopped
+    w.step_tick()
+    assert w.stock(.IronPlate) == 4 && w.intake_full(.IronPlate) && !w.plate_waiting()
+    assert w.total_items_delivered == 6 && w.count_items_in_world() == 0
+    assert w.last_minute(56, 49).iron_plate == 1
+    let full = w.state_hash()
+    w.stored_plates = 3
+    assert w.state_hash() != full
+    let restarted = World.generate(WorldSettings {})
+    restarted.set_balance(w.balance)
+    assert restarted.stock(.IronPlate) == 0 && restarted.balance.intake_limit(.IronPlate) == .Some(4)
+    assert !restarted.intake_full(.IronPlate) && !restarted.plate_waiting()
+}
+
+test "a live limit change preserves partial work and cargo through simultaneous direct and belt delivery" {
+    let w = World.generate(WorldSettings {})
+    assert w.place_smelter(53, 47, .East, true)
+    let i = cell_idx(w.width, 53, 47)
+    w.cells[i].in_item = .IronOre
+    w.cells[i].in_count = 1
+    assert w.place(58, 47, .RollerTrough, .West)
+    let belt = cell_idx(w.width, 58, 47)
+    let period = w.balance.smelter_period()
+    w.cells[belt].seed_cargo(Cargo { item: .IronPlate, progress: CARGO_TILE - period * w.balance.cargo_speed() })
+    for _ in 0..(period / 2) { w.step_tick() }
+    let working = w.cells[i]
+    let moving = w.cells[belt]
+    w.set_balance(w.balance.with_plate_limit(.Some(1)))
+    assert w.cells[i] == working && working.work_ticks > 0 && w.cells[belt] == moving
+    for _ in 0..(period / 2) { w.step_tick() }
+    assert w.stock(.IronPlate) == 1 && w.cells[belt].cargo_count() == 0
+    assert w.cells[i].out_item is .IronPlate && w.plate_waiting()
+    assert w.total_plates_smelted == 1 && w.total_items_delivered == 1
+    w.set_balance(w.balance.toggle_plate_limit())
+    w.step_tick()
+    assert w.stock(.IronPlate) == 2 && !w.plate_waiting() && w.cells[i].out_item is .None
+    assert w.total_plates_smelted == 1 && w.total_items_delivered == 2
+}
+
+test "an already committed splitter plate parks on its Core arm and resumes without changing exits" {
+    let w = World.generate(WorldSettings {})
+    assert w.place(54, 46, .Splitter, .North)
+    let i = cell_idx(w.width, 54, 46)
+    w.cells[i].seed_cargo(Cargo { item: .IronPlate })
+    let half = CARGO_TILE / 2 / w.balance.cargo_speed()
+    for _ in 0..half { w.step_tick() }
+    assert w.cells[i].cargo(0).exit_dir == .Some(.East)
+    w.set_balance(w.balance.with_plate_limit(.Some(0)))
+    assert w.place(54, 45, .RollerTrough, .North)
+    for _ in 0..(half - 1) { w.step_tick() }
+    assert !w.plate_waiting()
+    w.step_tick()
+    assert w.plate_waiting() && w.stock(.IronPlate) == 0
+    for _ in 0..60 { w.step_tick() }
+    assert w.cells[i].cargo(0).progress == CARGO_TILE && w.cells[i].cargo(0).exit_dir == .Some(.East)
+    assert w.last_minute(54, 46).iron_plate == 0 && w.count_items_in_world() == 1
+    w.set_balance(w.balance.stepped(.PlateLimit, true))
+    w.step_tick()
+    assert w.last_minute(54, 46).iron_plate == 1 && w.stock(.IronPlate) == 1
+    assert w.count_items_in_world() == 0 && !w.plate_waiting()
+}
+
+test "an uncommitted splitter plate takes an open exit instead of a full Core" {
+    let w = World.generate(WorldSettings {})
+    w.set_balance(w.balance.with_plate_limit(.Some(0)))
+    assert w.place(54, 46, .Splitter, .East)
+    assert w.place(54, 47, .RollerTrough, .South)
+    let i = cell_idx(w.width, 54, 46)
+    w.cells[i].seed_cargo(Cargo { item: .IronPlate })
+    for _ in 0..(CARGO_TILE / w.balance.cargo_speed()) { w.step_tick() }
+    assert w.stock(.IronPlate) == 0 && !w.plate_waiting()
+    assert w.cell(54, 47).cargo(0).item is .IronPlate && w.last_minute(54, 46).iron_plate == 1
+}
+
+test "dismantling a blocked line recovers only its waiting plate even with full construction stock" {
+    let w = World.generate(WorldSettings {})
+    w.set_balance(w.balance.with_plate_limit(.Some(1)))
+    stock_lane(mut w, 56, 45, .South, .IronPlate)
+    stock_lane(mut w, 56, 49, .North, .IronPlate)
+    assert w.place(58, 47, .RollerTrough, .East)
+    w.step_tick()
+    assert w.stock(.IronPlate) == 1 && w.plate_waiting() && w.recovered_count() == 0
+    assert w.remove(56, 49)
+    assert w.recovered_count() == 1 && !w.plate_waiting()
+    for _ in 0..240 { w.step_tick() }
+    assert w.stock(.IronPlate) == 1 && w.recovered_count() == 0 && w.total_items_delivered == 1
+    assert w.cell(58, 47).cargo_count() == 1 && w.cell(58, 47).cargo(0).item is .IronPlate
+}
+
+test "the splitter accounts for an earlier plate on its Core arm but ore leaves the last slot open" {
+    for first in [ItemKind.IronPlate, .IronOre] {
+        let w = World.generate(WorldSettings {})
+        w.set_balance(w.balance.with_plate_limit(.Some(1)))
+        assert w.place(54, 46, .Splitter, .East)
+        let i = cell_idx(w.width, 54, 46)
+        w.cells[i].seed_cargo(Cargo { item: first, progress: PIVOT + CARGO_PITCH, exit_dir: .Some(.East) })
+        w.cells[i].seed_cargo(Cargo { item: .IronPlate, progress: PIVOT })
+        w.step_tick()
+        assert w.cells[i].cargo(1).exit_dir.is_none() == (first is .IronPlate)
+        for _ in 0..(PIVOT / w.balance.cargo_speed()) { w.step_tick() }
+        assert w.stock(.IronPlate) == 1
+        if first is .IronPlate {
+            assert w.total_items_delivered == 1 && w.cells[i].cargo(0).exit_dir.is_none()
+            assert w.cells[i].cargo(0).progress == PIVOT
+            w.set_balance(w.balance.stepped(.PlateLimit, true))
+            for _ in 0..(PIVOT / w.balance.cargo_speed() + 1) { w.step_tick() }
+            assert w.stock(.IronPlate) == 2
+        }
+        assert w.total_items_delivered == 2 && w.count_items_in_world() == 0
+    }
+}

@@ -33,7 +33,7 @@ test "each live setting affects the hash independently of generation" {
     let defaults = Balance.default()
     assert w.balance == defaults && World.new_zone1_demo().balance == defaults
     assert w.power_sat_milli() == 1000u64
-    let keys: Vec<BalanceKey> = [.BeltRate, .MinerRate, .SmelterRate, .CorePower, .MinerPower, .SmelterPower, .SmelterBuffer]
+    let keys: Vec<BalanceKey> = [.BeltRate, .MinerRate, .SmelterRate, .CorePower, .MinerPower, .SmelterPower, .SmelterBuffer, .PlateLimit]
     for key in keys {
         w.set_balance(defaults.stepped(key, true))
         let raised = w.state_hash()
@@ -68,7 +68,7 @@ test "belt speed changes preserve position through a splitter and a river bridge
 test "faster production keeps the exact warmed 120 plates per minute" {
     let w = World.new_zone1_empty()
     let b = Balance.default().stepped(.MinerRate, true).stepped(.SmelterRate, true).stepped(.SmelterRate, true)
-    w.set_balance(b)
+    w.set_balance(b.with_plate_limit(.None))
     assert b.miner_period() == 30u64 && b.smelter_period() == 30u64
     assert w.place(10u64, 9u64, .Miner, .East)
     assert w.place(11u64, 9u64, .Smelter, .East)
