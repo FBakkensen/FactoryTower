@@ -298,8 +298,8 @@
       <p class="label">Next · Logistics</p>
       <a href="#terrain">Terrain and first delivery ↓</a>
     </div>
-    <h2 id="logistics">Get the first supply line moving again</h2>
-    <p>Use the refund from a loaded belt to repair the line. Compare the gap with a complete line waiting for room at the Core.</p>
+    <h2 id="logistics">Which queues need a repair?</h2>
+    <p>Follow plates from the smelter to the Core. A queue of ore at the intake can be normal even when the smelter is working at full speed.</p>
     <ol class="steps" role="list">
       <li>
         <div>
@@ -329,19 +329,19 @@
         </div>
         <p class="check"><strong>Take up a loaded belt</strong>Pause with Space and right-click a belt carrying one plate. Stock should rise by 1. Recovery should gain the loose plate separately.</p>
       </li>
-      <li class="current">
-        <div>
-          <h3>Proposed · Repair the last belt into the Core</h3>
-          <p>Pause just after the first delivery. Remove the loaded belt at (56, 45). Press 1 and replace it facing south into the Core. Press Space to resume.</p>
-        </div>
-        <p class="check"><strong>Watch deliveries resume</strong>Stock should go from 26 to 27 and back to 26 as you rebuild. The next delivery should raise it to 27. The loose plate should still be in recovery.</p>
-      </li>
       <li>
         <div>
-          <h3>Research · Does a stopped line need a warning?</h3>
-          <p>In ordinary play, compare a working smelter with ore queued at its intake against one missing its output belt. Then try an incompatible feed. See what players can diagnose from cargo, ports and inspection alone.</p>
+          <h3 id="repair">Missing belt or full Core · Approved in play 2 Jan 2027</h3>
+          <p>For the <a href="STATUS.md#repairing-the-last-belt">two backed-up lines</a>, press L to check the cyan intake arrow. With empty hands, click the Core while the game runs.</p>
         </div>
-        <p class="check"><strong>Can you tell which line needs fixing?</strong>Leave the productive queue alone. Repair the broken link and watch deliveries resume. Only consider an extra cue if the causes still look alike. No warning design is approved.</p>
+        <p class="check"><strong>Choose the repair</strong>With the arrow missing and the Core accepting plates, replace the last belt. With the arrow present and a plate waiting at a full Core, raise the limit to let it in.</p>
+      </li>
+      <li class="current">
+        <div>
+          <h3>Proposed · Check a smelter with ore queued at its intake</h3>
+          <p>Run an ore belt from a miner covering four iron tiles to one smelter. Keep the Core accepting plates. Inspect the smelter after a minute of steady work, then remove the first belt at its outlet.</p>
+        </div>
+        <p class="check"><strong>Watch the smelting cycle</strong>With the outlet clear, expect 30 plates/min even as ore queues. With the belt missing, one plate should stay held and the cycle should stop. Replace the belt and watch the cycle restart.</p>
       </li>
     </ol>
   </section>
@@ -526,8 +526,8 @@
   </section>
 
   <aside aria-labelledby="review">
-    <h2 id="review">Why try a repair next?</h2>
-    <p>With construction and refunds approved, a player can afford to replace the last belt even after spending every plate. Trying that repair before adding warnings will show whether the gap and a backed-up line are easy to tell apart.</p>
+    <h2 id="review">Why check the smelter next?</h2>
+    <p>Logistics view and the Core inspector were enough to distinguish a missing belt from a full Core. Keep those cues without an extra warning. Before adding more production machines, check whether players can spot a working line when ore backs up. Try an incompatible feed separately.</p>
     <p>Turning placed machines still needs a separate check that stock and progress survive.</p>
   </aside>
   <footer>

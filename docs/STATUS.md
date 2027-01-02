@@ -114,6 +114,18 @@ Remove a loaded belt, splitter or machine. Hover over the Core to see how much r
 
 The [generated-site check](../sim/construction_tests.blood) also builds from the southern deposit on nine seeds at all four starting sizes. The dedicated intake and throughput fixtures retain free construction and zero initial plates to isolate deliveries.
 
+## Repairing the last belt
+
+**[Seed 0 · Existing cues approved in play](roadmap.html#repair) · 2027-01-02.** Both backed-up lines showed **1× blocked** and eventually **0/min**. Each smelter held one plate. Logistics view and the Core inspector were enough to tell the two causes apart. Press **L** to see the connection, then click the Core with empty hands while the game runs.
+
+**Missing belt · 30 plates on ten belts**
+
+- The cyan intake arrow was absent and the Core showed **ACCEPTING PLATES**. Replacing the southbound belt at (56, 45) spent the refund, taking stock from 27 to 26. The next delivery brought it back to 27. Recovery stayed at 1.
+
+**Full Core · 33 plates on eleven belts**
+
+- The cyan arrow was present and the Core showed **FULL · PLATE WAITING**. Raising the limit from 26 to 27 admitted one plate. The line filled again until the limit was raised to 120.
+
 ## Sharing a belt with a smelter
 
 **[Seed 0 · Approved 2 Jan 2027](roadmap.html#shared-belt) · The lower plate joins the belt six seconds sooner**
