@@ -126,6 +126,24 @@ The [generated-site check](../sim/construction_tests.blood) also builds from the
 
 - The cyan arrow was present and the Core showed **FULL · PLATE WAITING**. Raising the limit from 26 to 27 admitted one plate. The line filled again until the limit was raised to 120.
 
+## Ore queue at the smelter
+
+**[Seed 0 · Existing cues approved in play](roadmap.html#ore-queue) · 2027-01-02.** The smelter’s status, cycle bar and held plate made the stop and restart clear while the 60-second rate caught up. Keep these cues.
+
+A miner covering four iron tiles at (47, 40) fed one east-facing smelter at (53, 40) over four belts. Seven more ran east to (56, 40) and south to the last belt at (56, 45), beside the Core. The Core had room throughout.
+
+**Working · 30 plates/min**
+
+- With 12 ore on the belts and 2/2 in the smelter, the inspector showed **SMELTING**. The cycle finished every two seconds.
+
+**Outlet missing · 1/1 plate held**
+
+- Removing the first output belt at (55, 40) let the current cycle finish. **OUTPUT BLOCKED** appeared with the cycle at 0%. Nine plates farther along still reached the Core. Production over the last minute initially read 30/min, then 15/min after 30 seconds and 0/min after 60.
+
+**Repaired · 30 plates delivered in a full minute of steady work**
+
+- Replacing the belt released the held plate on the next tick. **SMELTING** and the moving cycle bar returned while the rate still read 0/min. The next plate finished two seconds after repair. The released plate reached the Core 21 seconds after leaving the smelter.
+
 ## Sharing a belt with a smelter
 
 **[Seed 0 · Approved 2 Jan 2027](roadmap.html#shared-belt) · The lower plate joins the belt six seconds sooner**
