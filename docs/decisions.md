@@ -96,7 +96,8 @@ A chronological record of design decisions, why we made them, and what we intent
 - The [surface quarry crusher](../design/assets/quarry-crusher.md) replaced the [deep drill](../design/assets/hero-drill-concept.jpg) used as a stand-in for Milestone 1.0.
 
 ## D-022 · Permanent Automated Visual, UI/UX & Gameplay Video QA Gate
-- **Decided:** Run `scripts/qa_verify.sh` for Blood checks, lint, tests, a dev build and headless Vulkan QA (`./factorytower --qa <dir>`). Keep the prebuilt quarry for pan and zoom sweeps, multi-phase and backed-up cargo visibility checks and simulated input journeys. Also capture ordinary play from launch through miner placement. Before presenting a build, the main agent inspects `sheet_play.png`, `sheet_world.png`, `sheet_belts.png` and `sheet_ux.png` and watches the three-second `gameplay_clip.mp4` directly.
+- **Decided:** Run `scripts/qa_verify.sh` for Blood checks, lint, tests, a dev build and headless Vulkan QA (`./factorytower --qa <dir>`). Keep the prebuilt quarry for pan and zoom sweeps, multi-phase and backed-up cargo visibility checks and simulated input journeys. Also capture ordinary play from launch through miner placement. Before presenting a build, inspect `sheet_play.png`, `sheet_world.png`, `sheet_belts.png` and `sheet_ux.png` and watch the full three-second `gameplay_clip.mp4` directly.
+- **Who verifies:** The main agent performs the [visual checks](../AGENTS.md#mandatory-automated-visual-ux--video-qa-gate-d-022) personally outside Captain mode. T3 Captain assigns them, including applicable terrain checks, to a verification thread separate from implementation and checks its observations and limitations.
 - **Why:** Single default-camera screenshots missed both the west terrain backdrop cutoff around the Core and the painter's-order belt occlusion bug when items moved or backed up. Self-verifying visuals + video catches rendering, layout, and UX regressions automatically on every milestone.
 
 ## D-023 · Seeded Procedural Worlds & Modular 2.5D Terrain Assets
@@ -112,13 +113,13 @@ The user approved the [4×2 cliff study](../design/assets/terrain-study/README.m
 
 ## D-025 · Delegate execution to Codex subagents
 
-The main agent stays available to coordinate with the user, guide progress and verify results directly. It delegates all execution, including coding, research, art, testing and documentation, to Codex `gpt-6.3-astra` subagents. Each subagent does its own work without further delegation. Report any unavailable model or required tool to the user and never substitute another.
+The main agent coordinates with the user and delegates all execution, including coding, research, art, testing and documentation, to Codex `gpt-6.3-astra` subagents. When active, T3 Captain only communicates, delegates through T3 threads and verifies returned evidence. Outside Captain mode the main agent verifies results directly. Each subagent applies the relevant [local Superpowers skills](../AGENTS.md#superpowers-in-factorytower) and does its own work without further delegation. Report any unavailable model or required tool to the user and never substitute another.
 
 Art subagents use ChatGPT's built-in image generation for new artwork and visual edits, then prepare and export sprites themselves. Never use a separate image API. Keep original sources with the runtime exports. The [quarry miner](../design/assets/quarry-crusher.md) shows how to match the reference machine's perspective, lighting and materials.
 
 ## D-026 · Review locally, commit and push each approval
 
-We iterate directly on `main`. After required QA, a Codex `gpt-6.3-astra` delegate runs [Greptile CLI at BASE](greptile-review.md) for technical changes. Greptile compares commits, so the delegate isolates the iteration from earlier pending work in a disposable local repository based on published history. Only the real approval goes into FactoryTower history. This replaces the routine T3 pass. Explicitly requested or otherwise required independent reviews still follow the global T3 rule. The main agent verifies findings and personally checks required visual QA.
+We iterate directly on `main`. After required QA, a Codex `gpt-6.3-astra` delegate runs [Greptile CLI at BASE](greptile-review.md) for technical changes. Greptile compares commits, so the delegate isolates the iteration from earlier pending work in a disposable local repository based on published history. Only the real approval goes into FactoryTower history. Greptile handles routine code review. Explicitly requested or otherwise required independent reviews still follow the global T3 rule. The main agent verifies findings under D-025 and confirms visual QA under D-022.
 
 Each user approval authorizes a delegate to commit exactly the approved portion and then push only approved `main` history to `origin/main` without asking again. Use a normal fast-forward push and verify that the remote branch points to the approved commit. Never force-push or open a pull request. This keeps the previous approval available as a remote review baseline. The rest stays pending. Review only subsequent changes to approved work.
 
