@@ -51,13 +51,13 @@ test "belt speed changes preserve position through a splitter and a river bridge
     for x in 32u64..36u64 { assert w.place(x, 11u64, .RollerTrough, .East) }
     assert w.cell(33u64, 11u64).is_bridge
     assert w.place(36u64, 11u64, .Core, .East)
-    seed_ore(mut w, 31u64, 11u64)
+    seed_plate(mut w, 31u64, 11u64)
     for _ in 0..90u64 { w.step_tick() }
     let faster = w.balance.stepped(.BeltRate, true)
     w.set_balance(faster)
     assert w.cell(31u64, 11u64).cargo(0).progress == CARGO_TILE / 2
     for _ in 0..45u64 { w.step_tick() }
-    assert w.cell(32u64, 11u64).cargo(0).item is .IronOre
+    assert w.cell(32u64, 11u64).cargo(0).item is .IronPlate
     w.set_balance(faster.stepped(.BeltRate, true))
     for _ in 0..239u64 { w.step_tick() }
     assert w.total_items_delivered == 0u64 && w.count_items_in_world() == 1u64

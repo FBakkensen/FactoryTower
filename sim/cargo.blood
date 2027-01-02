@@ -210,7 +210,9 @@ priv fn World.arm_open(w: World, idx: u64, dir: Dir, piece: Cargo) -> bool {
     if src.held != 0 && read_slot(src, src.held.to_u64()).exit_dir == .Some(dir) { return false }
     if dst.build is .Core {
         let front = src.cargo(0)
-        let reserved = front.exit_dir == .Some(dir) && front.item == piece.item
+        // A committed piece that cannot enter blocks this arm even for a plate.
+        let reserved = front.exit_dir == .Some(dir)
+        if reserved && w.intake_full(front.item) { return false }
         return intake_open_for(w, piece.item, reserved)
     }
     // Only one other piece fits ahead of the pivot on this arm.

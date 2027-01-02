@@ -526,7 +526,7 @@ priv fn step_stock(mut panel: StockPanel, mut balance: sim.Balance, inp: FtInput
 
 priv fn stock_status(w: sim.World, paused: bool, narrow: bool) -> str {
     if paused { return "PAUSED" }
-    if !w.intake_full(.IronPlate) { return "ACCEPTING" }
+    if !w.intake_full(.IronPlate) { return if narrow { "ACCEPTING" } else { "ACCEPTING PLATES" } }
     let closed = w.balance.intake_limit(.IronPlate) == .Some(0u64)
     let state = if closed { "CLOSED" } else { "FULL" }
     if !w.plate_waiting() { return move state }

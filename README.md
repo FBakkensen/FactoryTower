@@ -25,7 +25,7 @@ Run `./factorytower` to start on seed 0 with a 9×9 clearing around the Core in 
 2. Press **1** to [drag an ore belt from the miner](#controls). Press **4** and aim at a grid intersection beside its last belt. Line up the smelter’s cyan intake with the belt. **R** rotates the preview and **F** moves both ports to the other lane. Click to build, then use **1** to run a belt from the amber outlet to any edge of the Core pad.
 3. Watch **IRON PLATE** for the number of plates finished in the last 60 seconds of game time. During the first minute it shows the count since the game started and the elapsed time. **Made** tracks the total for this game. At [default balance](#balance), a miner covering four iron tiles can feed two smelters through a [splitter](design/assets/quarry-junctions.md) for a total of 60 plates per minute.
 
-**[Core stock](docs/STATUS.md#core-ports-and-recovery).** Point a belt into one of the three openings on each side. The Core keeps iron plates. Building is still free. Raw ore and coal sent to the Core are still consumed, so keep them on the factory line.
+**[Core stock](docs/STATUS.md#core-ports-and-recovery).** Point a belt into one of the three openings on each side. The Core keeps iron plates. Building is still free. Iron ore and coal wait on their belts, even with **Unlimited** selected.
 
 **Watch the fourth plate wait**
 

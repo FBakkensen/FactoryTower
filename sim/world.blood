@@ -384,9 +384,9 @@ priv fn try_accept(mut world: World, src: Cell, x: u64, y: u64, dir: Dir, item: 
             // Reserve at the actual crossing, in the same order as the
             // other receivers. Later feeds this tick see the new stock.
             if world.intake_full(item) { return false }
-            if item is .IronPlate { world.stored_plates += 1 }
+            world.stored_plates += 1
             world.total_items_delivered += 1u64
-            if item is .IronPlate { world.total_plates_delivered += 1u64 }
+            world.total_plates_delivered += 1u64
             true
         }
         _ => false,

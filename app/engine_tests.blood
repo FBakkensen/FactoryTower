@@ -411,13 +411,14 @@ test "a U joining a loaded delivery belt keeps its route to the Core" {
             let x = if receiver is .Core { 5u64 } else { 6u64 }
             if !(receiver is .Core) { assert(w.place(5u64, 15u64, receiver, .West)) }
             assert(w.place(x, 15u64, .RollerTrough, .West))
-            set_belt_progress(mut w, x, 15u64, 72u64)
+            let item = if receiver is .Smelter { sim.ItemKind.IronOre } else { sim.ItemKind.IronPlate }
+            set_belt_item(mut w, x, 15u64, 72u64, item)
             let before = w.cell(x, 15u64)
             drag_belts(mut w, mut ui, [x, x + 1u64, x + 1u64, x], [16u64, 16u64, 15u64, 15u64])
             assert(w.cell(x, 15u64) == before)
             assert(is_belt_corner(w, x + 1u64, 16u64, .North))
             assert(is_belt_corner(w, x + 1u64, 15u64, .West))
-            set_belt_progress(mut w, x, 16u64, 0u64)
+            set_belt_item(mut w, x, 16u64, 0u64, item)
             for _ in 0..(5u64 * sim.CARGO_TILE / sim.Balance.default().cargo_speed() + sim.SMELTER_PERIOD_TICKS) { w.step_tick() }
             assert(w.total_items_delivered == 2u64)
         }
@@ -479,7 +480,7 @@ test "a fresh westward drag reverses the whole eastbound line with its cargo" {
     }
 }
 
-test "dragging onto the Core turns the last belt and delivers ore without replacing the Core" {
+test "dragging onto the Core turns the last belt and delivers a plate without replacing the Core" {
     provide { GpuHost } {
         let w = sim.World.new_zone1_empty()
         let ui = UiState.new_default()
@@ -500,7 +501,7 @@ test "dragging onto the Core turns the last belt and delivers ore without replac
         assert(ui.place_dir == .South && ui.drag_has_prev && ui.drag_prev_x == 4 && ui.drag_prev_y == 15)
         step_ui_interaction(mut w, mut ui, qa_mouse_input(core.x, core.y, 0, 0, 1), dt)
 
-        set_belt_progress(mut w, 6u64, 14u64, 0u64)
+        set_belt_item(mut w, 6u64, 14u64, 0u64, .IronPlate)
         for _ in 0..(3u64 * sim.CARGO_TILE / sim.Balance.default().cargo_speed()) { w.step_tick() }
         assert(w.total_items_delivered == 1u64)
     }
@@ -526,7 +527,7 @@ test "a belt dragged onto the edge of the Core pad retains its outlet across Tab
         assert(demo.ui.tool is .Smelter && demo.world.is_core_pad(x, y))
         demo.step(FtInput { tab_pressed: 1 }, dt)
         assert(demo.ui.tool is .Smelter && demo.world.cell(x, y).dir == .West)
-        set_belt_progress(mut demo.world, x, y, 0u64)
+        set_belt_item(mut demo.world, x, y, 0u64, .IronPlate)
         for _ in 0..(sim.CARGO_TILE / sim.Balance.default().cargo_speed()) { demo.world.step_tick() }
         assert(demo.world.total_items_delivered == 1u64)
     }
@@ -1322,9 +1323,13 @@ priv fn qa_mouse_input(mx: f32, my: f32, left_down: i32, left_pressed: i32, left
 }
 
 priv fn set_belt_progress(mut w: sim.World, x: u64, y: u64, progress: u64) {
+    set_belt_item(mut w, x, y, progress, .IronOre)
+}
+
+priv fn set_belt_item(mut w: sim.World, x: u64, y: u64, progress: u64, item: sim.ItemKind) {
     let c = w.cell(x, y)
     c.clear_cargo()
-    c.seed_cargo(sim.Cargo { item: .IronOre, progress: progress })
+    c.seed_cargo(sim.Cargo { item: item, progress: progress })
     w.cells[sim.cell_idx(w.width, x, y)] = c
 }
 
@@ -1401,7 +1406,7 @@ test "a splitter and its last belt carry cargo at the same speed into the Core" 
     let w = sim.World.new_zone1_empty()
     assert w.place(6u64, 15u64, .Splitter, .West)
     assert w.place(5u64, 15u64, .RollerTrough, .West)
-    set_belt_progress(mut w, 6u64, 15u64, 0u64)
+    set_belt_item(mut w, 6u64, 15u64, 0u64, .IronPlate)
     let ticks = sim.CARGO_TILE / w.balance.cargo_speed()
     for tick in 0..(2u64 * ticks) {
         let x = if tick < ticks { 6u64 } else { 5u64 }
@@ -1497,10 +1502,12 @@ test "reversing a packed belt toward a loaded neighbor keeps six distinct pieces
     }
 
     assert w.remove(10, 9)
-    assert w.place(13, 9, .Core, .East)
+    assert w.place(13, 9, .RollerTrough, .East)
+    assert w.place(14, 9, .RollerTrough, .East)
     assert place_belt(mut w, 12, 9, .East)
     for _ in 0..(2u64 * sim.CARGO_TILE / w.balance.cargo_speed()) { w.step_tick() }
-    assert w.total_items_delivered == 6 && w.count_items_in_world() == 0
+    assert w.last_minute(12, 9).iron_ore == 6 && w.count_items_in_world() == 6
+    assert w.cell(13, 9).cargo_count() == 3 && w.cell(14, 9).cargo_count() == 3
 }
 
 test "bridge handoff stays level when the player removes the previous span" {
@@ -3431,7 +3438,7 @@ test "Core stock shows pause when its card replaces the power HUD and a new limi
         assert demo.world.tick == 0 && !demo.world.intake_full(.IronPlate)
         assert stock_status(demo.world, demo.ui.paused, false) == "PAUSED"
         demo.step_live(FtInput { win_w: 400, win_h: 600, pause_pressed: 1 }, TICK_NS, mut acc)
-        assert demo.world.tick == 1 && stock_status(demo.world, demo.ui.paused, false) == "ACCEPTING"
+        assert demo.world.tick == 1 && stock_status(demo.world, demo.ui.paused, false) == "ACCEPTING PLATES"
     }
 }
 
@@ -3604,4 +3611,15 @@ test "hover gives the second furnace an amber frame only after closing the first
     assert amber_machine_hover(first, .Some(first))
     assert !amber_machine_hover(second, .Some(first))
     assert amber_machine_hover(second, .None)
+}
+
+test "a miner facing the Core has no direct handoff cue" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    let outlet = machine_port(w, tile_pos(53, 47), .East, false, true, true, true)
+    assert !outlet.direct && !outlet.connected
+    let miner = loaded_machine(.Miner, .East)
+    assert miner.place(16, 15, .Core, .East)
+    let ports: Vec<Port> = []
+    network_ports(miner, tile_pos(15, 15), miner.cell(15, 15), mut ports)
+    assert ports.len() == 1 && !ports[0].connected && !ports[0].direct
 }

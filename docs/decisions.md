@@ -207,7 +207,7 @@ The 3×3 Core has three automatic belt ports per side. Inward belts deliver item
 
 Start with empty stock and a limit of 120 plates. The Core and F3 Balance share one intake setting. A limit of 0 stops plate deliveries. Unlimited removes the restriction and remembers the last number. Lowering a limit never discards stock. Restarting clears stock and keeps the session’s limit.
 
-Building remains free during this step. Ordinary ore and coal deliveries are still consumed. Before charging for construction, restrict intake to eligible materials so the Core leaves raw resources on the line.
+Building remains free during this step. Only iron plates enter stock. Ore and coal stay on their belts even when plate intake is Unlimited.
 
 **Planned economy**
 

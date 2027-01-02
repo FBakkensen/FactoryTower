@@ -21,7 +21,7 @@ pub fn Balance.intake_limit(b: Balance, item: ItemKind) -> Option<u64> {
     if item is .IronPlate && !b.unlimited_plates { .Some(b.value(.PlateLimit)) } else { .None }
 }
 
-/// Ordinary non-plate deliveries retain their existing sink behaviour.
+/// Dismantled cargo stays in recovery, separate from ordinary stock.
 pub fn World.stock(w: World, item: ItemKind) -> u64 {
     if item is .IronPlate { w.stored_plates } else { 0 }
 }
@@ -29,6 +29,8 @@ pub fn World.stock(w: World, item: ItemKind) -> u64 {
 // A splitter can see one earlier piece already committed to the same arm.
 // This forecast never allocates stock or prevents other ports delivering.
 priv fn intake_open_for(w: World, item: ItemKind, reserved: bool) -> bool {
+    // Unlimited removes the plate cap, never the material restriction.
+    if !(item is .IronPlate) { return false }
     let .Some(limit) = w.balance.intake_limit(item) else { return true }
     let count = w.stock(item)
     count < limit && (!reserved || limit - count > 1)

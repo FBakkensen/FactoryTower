@@ -84,7 +84,12 @@
 
 **[Continuous belt connections approved in play](roadmap.html#core-ports) · 2027-01-01.** The steel apron runs at full width past the motor and into a [recessed bay](visual-direction.md#belt-connections) in the Core, miner or smelter. Ore and hot plates cross the threshold between the rails.
 
-In ordinary play, the 3×3 Core has [three belt openings on each side](../design/assets/core-ports.md). Point a belt toward a port to deliver cargo. The Core keeps iron plates and still consumes raw ore and coal. Building is free.
+In ordinary play, the 3×3 Core has [three belt openings on each side](../design/assets/core-ports.md). Only iron plates enter stock. Ore and coal wait on their belts even with **Unlimited** selected. Building is free.
+
+**[Seed 0 · Approved in play 2 Jan 2027](roadmap.html#core-materials) · Stock rises from 8 to 9 while both raw lines stay full**
+
+- The [three-port check](../app/main.blood) feeds plates, coal and iron ore into the south face at (55, 49), (56, 49) and (57, 49). At default rates the ninth plate enters on tick 3660. All three pieces on each raw belt end stay in place.
+- Dismantle an ore belt holding three pieces. Those three pieces move to recovery. An outward belt can take them back out. Stock and deliveries stay unchanged.
 
 Remove a loaded belt, splitter or machine. Hover over the Core to see how much recovered cargo is waiting. Point a belt away from any port to release that cargo as space opens. The count disappears when the queue empties. Stored plates never come back out.
 
@@ -97,7 +102,7 @@ Remove a loaded belt, splitter or machine. Hover over the Core to see how much r
 - Set the limit to **3** on an empty Core. The first three plates enter. The fourth stays on the belt until **+** raises the limit to 4.
 - Lower the limit to **0**. All four stay in stock. Choose **Unlimited** to admit the next plate. Toggle it again to restore 0.
 
-[Material restrictions, starter supplies, spending and refunds](decisions.md#d-033--central-core-storage-and-recovery) remain planned.
+[Starter supplies, spending and refunds](decisions.md#d-033--central-core-storage-and-recovery) remain planned.
 
 ## Sharing a belt with a smelter
 

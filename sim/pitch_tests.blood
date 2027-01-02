@@ -1,12 +1,24 @@
 namespace sim
 
+// Measure transfer into a free downstream belt without treating ore as
+// stock. Collect only after the actual crossing, preserving its tick.
+priv fn collect_output(mut w: World, x: u64, y: u64) -> u64 {
+    let i = cell_idx(w.width, x, y)
+    let c = w.cells[i]
+    if c.cargo_count() == 0 { return 0 }
+    assert c.cargo_count() == 1 && c.cargo(0).moved_tick == w.tick
+    assert c.cargo(0).item is .IronOre || c.cargo(0).item is .Coal
+    w.cells[i].clear_cargo()
+    1
+}
+
 // Follow six tiles in path order, including a bend at (13,9). With a free
 // exit, every item's position must still encode the tick it entered on.
 priv fn bent_line() -> World {
     let w = World.new_zone1_empty()
     for x in 11u64..13u64 { assert w.place(x, 9, .RollerTrough, .East) }
     for y in 9u64..13u64 { assert w.place(13, y, .RollerTrough, .South) }
-    assert w.place(13, 13, .Core, .South)
+    assert w.place(13, 13, .RollerTrough, .South)
     w
 }
 
@@ -21,10 +33,15 @@ priv fn check_pitch(half: bool) {
     let period = if half { 120u64 } else { 60u64 }
     let pitch = if half { 480u64 } else { 240u64 }
     let count = if half { 9u64 } else { 18u64 }
-    for _ in 0u64..1200u64 { w.step_tick() }
-    let opening = w.total_items_delivered
+    let collected = 0u64
+    for _ in 0u64..1200u64 {
+        w.step_tick()
+        collected += collect_output(mut w, 13, 13)
+    }
+    let opening = collected
     for _ in 0..TICKS_PER_MIN {
         w.step_tick()
+        collected += collect_output(mut w, 13, 13)
         let expected = (w.tick % period) * 4
         let seen = 0u64
         for step in 0u64..6u64 {
@@ -39,8 +56,8 @@ priv fn check_pitch(half: bool) {
         }
         assert seen == count
     }
-    assert w.total_items_delivered - opening == TICKS_PER_MIN / period
-    assert w.total_ore_mined == w.total_items_delivered + count
+    assert collected - opening == TICKS_PER_MIN / period
+    assert w.total_ore_mined == collected + count
 }
 
 test "full feed keeps 18 centres in six tiles at exactly 80 units apart through a bend" {
@@ -53,11 +70,13 @@ test "half feed keeps nine centres over the same six tiles at unchanged speed" {
 
 test "paired feed preserves one and three pitch gaps and irregular withdrawals through a bend" {
     let w = bent_line()
+    let collected = 0u64
     let inserted = 0u64
     let removed = 0u64
     let opening = 0u64
     for tick in 1u64..=6000u64 {
         w.step_tick()
+        collected += collect_output(mut w, 13, 13)
         // Seed the same entry positions as a machine. Mark the second item of each pair.
         let phase = tick % 240
         if phase == 0 || phase == 60 {
@@ -65,8 +84,8 @@ test "paired feed preserves one and three pitch gaps and irregular withdrawals t
             w.cells[cell_idx(w.width, 11, 9)].seed_cargo(Cargo { item: kind })
             inserted += 1
         }
-        if tick == 1200 { opening = w.total_items_delivered }
-        if tick == 4800 { assert w.total_items_delivered - opening == 30 }
+        if tick == 1200 { opening = collected }
+        if tick == 4800 { assert collected - opening == 30 }
         // Withdraw one item at a time without advancing its neighbours.
         if tick == 4817 || tick == 5080 || tick == 5119 {
             let idx = cell_idx(w.width, 13, 9)
@@ -95,7 +114,7 @@ test "paired feed preserves one and three pitch gaps and irregular withdrawals t
                 stock += 1
             }
         }
-        assert inserted == stock + removed + w.total_items_delivered
+        assert inserted == stock + removed + collected
     }
     assert removed == 3
 }
@@ -125,9 +144,9 @@ test "live belt changes keep exact distance across a bend and deliver on the fir
         if distance >= 4320 { break }
         let item = path_cell(w, distance / 720).cargo(0)
         assert item.item is .IronOre && item.progress == distance % 720
-        assert w.total_items_delivered == 0
+        assert w.cell(13, 13).cargo_count() == 0
     }
-    assert w.total_items_delivered == 1 && w.count_items_in_world() == 0
+    assert collect_output(mut w, 13, 13) == 1 && w.count_items_in_world() == 0
 }
 
 test "half feed packs only behind the stop and drains at belt capacity after reopening" {
@@ -150,13 +169,19 @@ test "half feed packs only behind the stop and drains at belt capacity after reo
         assert c.cargo_count() == 3
         for i in 0u64..3u64 { assert c.cargo(i).progress == 720 - 240 * i }
     }
-    assert w.place(14, 9, .Core, .East)
+    assert w.place(14, 9, .RollerTrough, .East)
+    let collected = 0u64
     for tick in 1u64..=540u64 {
         w.step_tick()
-        assert w.total_items_delivered == 1 + (tick - 1) / 60
-        assert w.total_ore_mined == w.total_items_delivered + w.count_items_in_world()
+        collected += collect_output(mut w, 14, 9)
+        assert collected == 1 + (tick - 1) / 60
+        assert w.total_ore_mined == collected + w.count_items_in_world()
     }
-    for _ in 0u64..1200u64 { w.step_tick() }
+    for _ in 0u64..1200u64 {
+        w.step_tick()
+        collected += collect_output(mut w, 14, 9)
+    }
+    assert w.total_ore_mined == collected + w.count_items_in_world()
     assert w.count_items_in_world() <= 5 && w.cell(10, 9).out_item is .None
 }
 
@@ -165,9 +190,9 @@ test "removing a committed splitter exit leaves its ore waiting while the open a
     assert w.place(10, 9, .Miner, .East)
     assert w.place(11, 9, .Splitter, .East)
     assert w.place(12, 9, .RollerTrough, .East)
-    assert w.place(13, 9, .Core, .East)
+    ore_receiver(mut w, 13, 9, .East)
     assert w.place(11, 10, .RollerTrough, .South)
-    assert w.place(11, 11, .Core, .South)
+    ore_receiver(mut w, 11, 11, .South)
     for _ in 0u64..160u64 { w.step_tick() }
     let chosen = w.cell(11, 9).cargo(0)
     assert chosen.exit_dir == .Some(.East) && chosen.progress > 360
@@ -202,7 +227,7 @@ test "two saturated inputs take turns without losing belt capacity at a merge" {
     assert w.place(9, 11, .RollerTrough, .East)
     assert w.place(10, 11, .RollerTrough, .East)
     assert w.place(11, 11, .RollerTrough, .East)
-    assert w.place(12, 11, .Core, .East)
+    ore_receiver(mut w, 12, 11, .East)
     for _ in 0..1200 { w.step_tick() }
     let before = w.total_items_delivered
     let previous: Option<Dir> = .None
@@ -274,7 +299,7 @@ test "two pieces already past the fork keep their arm and order when disconnecte
     }
     assert w.remove(12, 9)
     assert w.place(11, 10, .RollerTrough, .South)
-    assert w.place(11, 11, .Core, .South)
+    ore_receiver(mut w, 11, 11, .South)
     for _ in 0..600 { w.step_tick() }
     let before = w.total_items_delivered
     for _ in 0..600 {
@@ -314,17 +339,19 @@ test "releasing a packed splitter through live speed changes never compresses pi
         assert w.place(x, 9, if x == 18 { BuildKind.Splitter } else { BuildKind.RollerTrough }, .East)
     }
     for _ in 0..5400 { w.step_tick() }
-    assert w.place(30, 9, .Core, .East)
+    assert w.place(30, 9, .RollerTrough, .East)
+    let collected = 0u64
     let b = Balance.default()
     let fast = b.stepped(.BeltRate, true)
     let faster = fast.stepped(.BeltRate, true)
     let rates = [faster, fast, faster.stepped(.BeltRate, true), b, b.stepped(.BeltRate, false)]
     let prior: Vec<u64> = []
     for tick in 0u64..=5000u64 {
-        let delivered = w.total_items_delivered
+        let before = collected
         if tick > 0 {
             w.set_balance(rates[(tick - 1) % 5])
             w.step_tick()
+            collected += collect_output(mut w, 30, 9)
         }
         let positions: Vec<u64> = []
         for x in 11u64..30u64 {
@@ -335,9 +362,9 @@ test "releasing a packed splitter through live speed changes never compresses pi
         }
         // Parked pieces need not be stored in path order.
         positions.sort()
-        let survivors = prior.len() - (w.total_items_delivered - delivered)
+        let survivors = prior.len() - (collected - before)
         assert positions.len() >= survivors
-        assert w.total_ore_mined == w.total_items_delivered + w.count_items_in_world()
+        assert w.total_ore_mined == collected + w.count_items_in_world()
         for i in 0..positions.len() {
             if i > 0 { assert positions[i] >= positions[i - 1] + CARGO_PITCH }
             if i < survivors {
@@ -361,7 +388,8 @@ priv fn check_packed_release(fast: bool) {
     }
     assert w.place(11, 9, .Splitter, .East)
     assert w.place(12, 9, .RollerTrough, .East)
-    assert w.place(13, 9, .Core, .East)
+    assert w.place(13, 9, .RollerTrough, .East)
+    let collected = 0u64
     let approach = if fast { 400u64 } else { 220u64 }
     for _ in 0..approach { w.step_tick() }
     assert w.remove(12, 9)
@@ -373,9 +401,10 @@ priv fn check_packed_release(fast: bool) {
     let interval = if fast { 15u64 } else { 60u64 }
     for tick in 0u64..(6 * interval) {
         w.step_tick()
+        collected += collect_output(mut w, 13, 9)
         assert arrived(w, 12, 9, .IronOre) == (tick % interval == 0)
     }
-    assert w.total_ore_mined == w.total_items_delivered + w.count_items_in_world()
+    assert w.total_ore_mined == collected + w.count_items_in_world()
 }
 
 test "packed splitter restarts at full cadence with a single exit" {
@@ -512,11 +541,11 @@ priv fn check_facing_splitters(dir: Dir, lag: u64, exits: u64) {
     for tick in 0u64..3000u64 {
         // Feed six pairs through the same two splitters, then let them drain.
         if tick < 2400 && tick % 400 == 0 {
-            w.cells[a].seed_cargo(Cargo { item: .IronOre, entry_dir: .Some(dir) })
+            w.cells[a].seed_cargo(Cargo { item: .IronPlate, entry_dir: .Some(dir) })
             inserted += 1
         }
         if tick < 2400 && tick % 400 == lag {
-            w.cells[b].seed_cargo(Cargo { item: .Coal, entry_dir: .Some(reverse) })
+            w.cells[b].seed_cargo(Cargo { item: .IronPlate, entry_dir: .Some(reverse) })
             inserted += 1
         }
         if exits == 0 && tick == 180 {

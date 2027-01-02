@@ -14,7 +14,7 @@ test "Core ports follow straight belts at all twelve edges and take simultaneous
                 let expected = if dir == side { CorePortRole.Recovery } else if dir == inward { CorePortRole.Input } else { CorePortRole.Idle }
                 assert w.core_port(side, lane) == .Some(CorePort { x: p.x, y: p.y, role: expected })
             }
-            seed_ore(mut w, p.x, p.y)
+            seed_plate(mut w, p.x, p.y)
         }
     }
     for _ in 0..(CARGO_TILE / w.balance.cargo_speed()) { w.step_tick() }

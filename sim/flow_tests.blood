@@ -280,7 +280,7 @@ test "the first transfer and first work tick expire exactly 3600 ticks later" {
 test "mixed belt exits survive capacity changes but not replacing the belt" {
     let w = World.new_zone1_empty()
     assert w.place(11, 9, .RollerTrough, .East)
-    assert w.place(12, 9, .Core, .East)
+    assert w.place(12, 9, .RollerTrough, .East)
     let i = cell_idx(w.width, 11, 9)
     for item in [ItemKind.Coal, .IronPlate, .IronOre] {
         w.cells[i].seed_cargo(Cargo { item: item })

@@ -1889,6 +1889,66 @@ priv fn capture_stock(demo: DemoSession, path: str, mut pixels: Vec<u8>) -> bool
     demo.ui.stock.open && capture_shot(demo.world, demo.ui, demo.world.tick.to_f32() / 60.0, true, 0.0, 0.0, path, mut pixels)
 }
 
+// Seed 0, three real deposits, one furnace and three adjacent south ports.
+// The two raw lines must stay packed while another plate crosses.
+priv fn check_core_materials(out_dir: str, mut pixels: Vec<u8>, mut bare: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    let demo = DemoSession.new(.None)
+    if !demo.world.place_miner(47, 40, .East, false) || !demo.world.place_smelter(49, 40, .East, false) ||
+       !demo.world.place_miner(46, 54, .East, false) || !demo.world.place_miner(60, 54, .West, true) { return false }
+    for x in 51u64..53 { if !demo.world.place(x, 40, .RollerTrough, .East) { return false } }
+    for y in 40u64..49 { if !demo.world.place(53, y, .RollerTrough, .South) { return false } }
+    for x in 53u64..55 { if !demo.world.place(x, 49, .RollerTrough, .East) { return false } }
+    if !demo.world.place(55, 49, .RollerTrough, .North) { return false }
+    for x in 48u64..56 { if !demo.world.place(x, 54, .RollerTrough, .East) { return false } }
+    for x in 58u64..60 { if !demo.world.place(x, 54, .RollerTrough, .West) { return false } }
+    for x in [56u64, 57] {
+        for y in 49u64..=54 { if !demo.world.place(x, y, .RollerTrough, .North) { return false } }
+    }
+
+    let vw = INIT_W.to_f32()
+    let vh = INIT_H.to_f32()
+    qa_pan_to(mut demo, tile_to_world(56.5, 49.5))
+    qa_click(mut demo, tile_screen_center(56, 47, demo.ui.cam, vw, vh))
+    qa_click(mut demo, stock_control_center(.Unlimited, vw, vh))
+    if demo.world.balance.intake_limit(.IronPlate).is_some() { return false }
+    let idle = FtInput { mouse_x: 70.0, mouse_y: 30.0 }
+    let acc = 0u64
+    for _ in 0..sim.TICKS_PER_MIN { demo.step_live(idle, TICK_NS, mut acc) }
+    let before = demo.world.stock(.IronPlate)
+    if before == 0 || !capture_stock(demo, "${out_dir}/ux_core_materials.png", mut pixels) { return false }
+    let coal = demo.world.cell(56, 49)
+    let ore = demo.world.cell(57, 49)
+    for x in [56u64, 57] {
+        let c = demo.world.cell(x, 49)
+        if c.cargo_count() != 3 { return false }
+        for i in 0u64..3 {
+            let cargo = c.cargo(i)
+            if cargo.item != (if x == 56 { sim.ItemKind.Coal } else { sim.ItemKind.IronOre }) ||
+               cargo.progress != sim.CARGO_TILE - i * sim.CARGO_PITCH { return false }
+            let visible = cargo_contrast(demo, x, 49, cargo, pixels, mut bare)
+            qa_log("Core raw line ($x,49) piece $i visible=$visible/81")
+            if visible < 24 { return false }
+        }
+    }
+    for _ in 0..3 {
+        demo.step(FtInput { mouse_x: vw * 0.5, mouse_y: vh * 0.5, wheel_y: 3.0 }, 0.0)
+    }
+    for _ in 0..demo.world.balance.smelter_period() {
+        let front = demo.world.cell(55, 49).cargo(0)
+        if front.item is .IronPlate && front.progress + demo.world.balance.cargo_speed() >= sim.CARGO_TILE { break }
+        demo.step_live(idle, TICK_NS, mut acc)
+    }
+    if demo.world.stock(.IronPlate) != before ||
+       !capture_stock(demo, "${out_dir}/ux_core_materials_edge.png", mut pixels) { return false }
+    demo.step_live(idle, TICK_NS, mut acc)
+    let after = demo.world.stock(.IronPlate)
+    qa_log("Core materials tick ${demo.world.tick}: $before to $after plates, ${demo.world.total_items_delivered} delivered, ${demo.world.total_ore_mined} mined")
+    after == before + 1 && after == demo.world.total_items_delivered && after == demo.world.total_plates_delivered &&
+    demo.world.cell(56, 49) == coal && demo.world.cell(57, 49) == ore && !demo.world.plate_waiting() &&
+    demo.world.total_ore_mined == demo.world.count_items_in_world() + after &&
+    capture_stock(demo, "${out_dir}/ux_core_materials_next.png", mut pixels)
+}
+
 priv fn check_stock(out_dir: str, mut pixels: Vec<u8>, mut bare: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
     let demo = DemoSession.new(.None)
     let vw = INIT_W.to_f32()
@@ -2575,6 +2635,9 @@ priv fn run_qa_suite(out_dir: str, miner_clip: bool) -> u8 needs { GpuHost, std.
     let lanes_ok = check_core_lanes(out_dir, mut pixels)
     qa_log("QA_CHECK core_lanes -> ${if lanes_ok { "PASS" } else { "FAIL" }}")
     if !lanes_ok { all_ok = false }
+    let materials_ok = check_core_materials(out_dir, mut pixels, mut ref_pixels)
+    qa_log("QA_CHECK core_materials -> ${if materials_ok { "PASS" } else { "FAIL" }}")
+    if !materials_ok { all_ok = false }
     let stock_ok = check_stock(out_dir, mut pixels, mut ref_pixels)
     qa_log("QA_CHECK core_stock -> ${if stock_ok { "PASS" } else { "FAIL" }}")
     if !stock_ok { all_ok = false }

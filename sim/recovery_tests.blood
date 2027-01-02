@@ -145,9 +145,19 @@ test "normal deliveries cannot be withdrawn and a new game clears recovery" {
     assert demo.remove(11, 9) && demo.recovered_count() == 0 && demo.count_items_in_world() == 0
 }
 
+// These merge tests loop back into stock. Supply plates on every branch
+// so the return line keeps draining for the full measurement window.
+priv fn dismantle_plates(mut w: World, count: u64) {
+    assert w.place(51, 45, .RollerTrough, .North)
+    for i in 0..count {
+        w.cells[cell_idx(w.width, 51, 45)].seed_cargo(Cargo { item: .IronPlate, progress: (count - 1 - i) * CARGO_PITCH })
+    }
+    assert w.remove(51, 45)
+}
+
 test "recovery and a saturated side belt alternate every pitch for a full minute" {
     let w = World.generate(WorldSettings {})
-    for _ in 0..20 { dismantle_load(mut w) }
+    for _ in 0..20 { dismantle_plates(mut w, 3) }
     assert w.place(55, 45, .RollerTrough, .East)
     assert w.place(56, 45, .RollerTrough, .North)
     assert w.place(56, 44, .RollerTrough, .East)
@@ -159,7 +169,7 @@ test "recovery and a saturated side belt alternate every pitch for a full minute
     let previous: Option<Dir> = .None
     let arrivals = 0u64
     for tick in 1u64..=1200 + TICKS_PER_MIN {
-        if can_insert(w.cells[feeder]) { seed_ore(mut w, 55, 45) }
+        if can_insert(w.cells[feeder]) { seed_plate(mut w, 55, 45) }
         w.step_tick()
         if tick == 1200 {
             stock = w.recovered_count()
@@ -260,14 +270,12 @@ priv fn check_machine_merge(side_belt: bool, single: bool) {
         // Keep both feeds saturated. Add recovery only after the line fills.
         if tick == 1201 {
             if single {
-                assert w.place(51, 45, .RollerTrough, .North)
-                seed_ore(mut w, 51, 45)
-                assert w.remove(51, 45)
+                dismantle_plates(mut w, 1)
             } else {
-                for _ in 0..12 { dismantle_load(mut w) }
+                for _ in 0..12 { dismantle_plates(mut w, 3) }
             }
         }
-        if side_belt && can_insert(w.cells[feeder]) { seed_ore(mut w, 55, 45) }
+        if side_belt && can_insert(w.cells[feeder]) { seed_plate(mut w, 55, 45) }
         w.cells[furnace].in_count = 2
         w.cells[furnace].in_item = .IronOre
         w.step_tick()

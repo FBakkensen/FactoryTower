@@ -1728,7 +1728,7 @@ priv fn machine_port(w: sim.World, base: TilePos, dir: sim.Dir, mirrored: bool, 
         let neighbor = w.building_cell(next.x.to_u64(), next.y.to_u64())
         if !(neighbor.terrain is .Plateau || neighbor.terrain is .Cliff) {
             if output {
-                direct = neighbor.build is .Core || (miner && iron && neighbor.build is .Smelter &&
+                direct = (!miner && neighbor.build is .Core) || (miner && iron && neighbor.build is .Smelter &&
                     w.smelter_accepts(next.x.to_u64(), next.y.to_u64(), dir))
                 connected = direct || neighbor.build is .Splitter || (neighbor.build is .RollerTrough && neighbor.dir != dir.cw().cw())
             } else {
@@ -2918,7 +2918,7 @@ priv fn network_ports(w: sim.World, pos: TilePos, c: sim.Cell, mut ports: Vec<Po
         let dst = w.building_cell(next.x.to_u64(), next.y.to_u64())
         shared = shared || (belt_source(dst) && dst.dir == c.dir.cw().cw())
         let iron = c.build is .Miner && !(c.terrain is .CoalOre)
-        direct = sim.same_transport_level(c, dst) && (dst.build is .Core ||
+        direct = sim.same_transport_level(c, dst) && ((c.build is .Smelter && dst.build is .Core) ||
             (iron && dst.build is .Smelter && w.smelter_accepts(next.x.to_u64(), next.y.to_u64(), c.dir)))
     }
     ports.push(Port { belt: next, side: c.dir, output: true, shared: shared, connected: direct, direct: direct })

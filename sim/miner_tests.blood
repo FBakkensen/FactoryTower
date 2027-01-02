@@ -97,7 +97,8 @@ test "all miner rates and coverages deliver exact quarter rates over four minute
             w.set_balance(b)
             assert w.miner_site(2, 2) == MinerSite { valid: true, coverage: tiles, resource: .IronOre }
             assert w.place(2, 2, .Miner, .East)
-            assert w.place(4, 2, .Core, .East)
+            assert w.place(4, 2, .RollerTrough, .East)
+            let collected = 0u64
             let period = 4 * TICKS_PER_MIN / (rate * tiles)
             assert b.miner_cycle(tiles) == period && b.miner_rate_quarters(tiles) == rate * tiles
             assert w.power_demand_mw == b.value(.MinerPower)
@@ -105,7 +106,8 @@ test "all miner rates and coverages deliver exact quarter rates over four minute
                 w.step_tick()
                 let c = w.cell(2, 2)
                 assert c.worked && c.work_ticks == (tick % period) * 1000
-                assert w.total_ore_mined == tick / period && w.total_items_delivered == w.total_ore_mined
+                collected += collect_output(mut w, 4, 2)
+                assert w.total_ore_mined == tick / period && collected == w.total_ore_mined
                 let frame = (b.miner_progress(c) * 64.0).to_u64()
                 assert frame == (tick % period) * 64 / period
             }

@@ -37,8 +37,8 @@ test "all Core sides share one intake limit and a fourth plate waits until the n
     stock_lane(mut w, 57, 49, .North, .Coal)
     w.step_tick()
     assert w.stock(.IronPlate) == 3 && w.intake_full(.IronPlate) && w.plate_waiting()
-    assert w.total_items_delivered == 5 && w.count_items_in_world() == 1
-    assert w.stock(.IronOre) == 0 && w.stock(.Coal) == 0 && !w.intake_full(.IronOre)
+    assert w.total_items_delivered == 3 && w.count_items_in_world() == 3
+    assert w.stock(.IronOre) == 0 && w.stock(.Coal) == 0 && w.intake_full(.IronOre) && w.intake_full(.Coal)
     let stopped = w.cell(56, 49)
     assert stopped.cargo(0).progress == CARGO_TILE && stopped.cargo(0).item is .IronPlate
     assert w.last_minute(56, 49).iron_plate == 0
@@ -49,7 +49,7 @@ test "all Core sides share one intake limit and a fourth plate waits until the n
     assert w.tick == 61 && w.stock(.IronPlate) == 3 && w.cell(56, 49) == stopped
     w.step_tick()
     assert w.stock(.IronPlate) == 4 && w.intake_full(.IronPlate) && !w.plate_waiting()
-    assert w.total_items_delivered == 6 && w.count_items_in_world() == 0
+    assert w.total_items_delivered == 4 && w.count_items_in_world() == 2
     assert w.last_minute(56, 49).iron_plate == 1
     let full = w.state_hash()
     w.stored_plates = 3
@@ -135,7 +135,7 @@ test "dismantling a blocked line recovers only its waiting plate even with full 
     assert w.cell(58, 47).cargo_count() == 1 && w.cell(58, 47).cargo(0).item is .IronPlate
 }
 
-test "the splitter accounts for an earlier plate on its Core arm but ore leaves the last slot open" {
+test "a committed plate reserves the last slot while committed ore blocks the Core arm" {
     for first in [ItemKind.IronPlate, .IronOre] {
         let w = World.generate(WorldSettings {})
         w.set_balance(w.balance.with_plate_limit(.Some(1)))
@@ -144,16 +144,92 @@ test "the splitter accounts for an earlier plate on its Core arm but ore leaves 
         w.cells[i].seed_cargo(Cargo { item: first, progress: PIVOT + CARGO_PITCH, exit_dir: .Some(.East) })
         w.cells[i].seed_cargo(Cargo { item: .IronPlate, progress: PIVOT })
         w.step_tick()
-        assert w.cells[i].cargo(1).exit_dir.is_none() == (first is .IronPlate)
+        assert w.cells[i].cargo(1).exit_dir.is_none()
         for _ in 0..(PIVOT / w.balance.cargo_speed()) { w.step_tick() }
-        assert w.stock(.IronPlate) == 1
         if first is .IronPlate {
+            assert w.stock(.IronPlate) == 1
             assert w.total_items_delivered == 1 && w.cells[i].cargo(0).exit_dir.is_none()
             assert w.cells[i].cargo(0).progress == PIVOT
             w.set_balance(w.balance.stepped(.PlateLimit, true))
             for _ in 0..(PIVOT / w.balance.cargo_speed() + 1) { w.step_tick() }
             assert w.stock(.IronPlate) == 2
+            assert w.total_items_delivered == 2 && w.count_items_in_world() == 0
+        } else {
+            assert w.total_items_delivered == 0 && w.count_items_in_world() == 2
+            assert w.place(54, 47, .RollerTrough, .South)
+            for _ in 0..(PIVOT / w.balance.cargo_speed()) { w.step_tick() }
+            assert w.cell(54, 47).cargo(0).item is .IronPlate && w.stock(.IronPlate) == 0
+            assert w.cells[i].cargo(0).item is .IronOre && w.cells[i].cargo(0).progress == CARGO_TILE
         }
-        assert w.total_items_delivered == 2 && w.count_items_in_world() == 0
+    }
+}
+
+test "unlimited plates pass between two packed raw lines and dismantling returns the ore intact" {
+    let w = World.generate(WorldSettings {})
+    w.set_balance(w.balance.with_plate_limit(.None))
+    for x in 55u64..=57 {
+        assert w.place(x, 49, .RollerTrough, .North)
+        let item = match x { 55 => ItemKind.IronOre, 56 => ItemKind.IronPlate, _ => ItemKind.Coal }
+        for pitch in [2u64, 1, 0] {
+            w.cells[cell_idx(w.width, x, 49)].seed_cargo(Cargo { item: item, progress: pitch * CARGO_PITCH })
+        }
+    }
+    let period = CARGO_PITCH / w.balance.cargo_speed()
+    for tick in 1u64..=(4 * period) {
+        w.step_tick()
+        let delivered = std.num.min(tick / period, 3u64)
+        assert w.stock(.IronPlate) == delivered && w.total_plates_delivered == delivered
+        assert w.total_items_delivered == delivered && w.count_items_in_world() + delivered == 9
+        assert !w.plate_waiting() && w.recovered_count() == 0
+        if tick < period { continue }
+        for x in [55u64, 57] {
+            let c = w.cell(x, 49)
+            assert c.cargo_count() == 3
+            for i in 0u64..3 {
+                assert c.cargo(i).item == (if x == 55 { ItemKind.IronOre } else { ItemKind.Coal })
+                assert c.cargo(i).progress == CARGO_TILE - i * CARGO_PITCH
+            }
+        }
+    }
+    assert w.last_minute(55, 49).iron_ore == 0 && w.last_minute(57, 49).coal == 0
+    assert w.remove(55, 49) && w.recovered_count() == 3
+    assert w.place(55, 49, .RollerTrough, .South)
+    for _ in 0..(2 * period + 1) { w.step_tick() }
+    assert w.recovered_count() == 0 && w.cell(55, 49).cargo_count() == 3
+    for i in 0u64..3 { assert w.cell(55, 49).cargo(i).item is .IronOre }
+    assert w.total_items_delivered == 3 && w.stock(.IronPlate) == 3 && w.count_items_in_world() == 6
+}
+
+test "splitters route raw cargo away from a Core and a packed belt leading to it" {
+    for raw in [ItemKind.IronOre, .Coal] {
+        for via_belt in [false, true] {
+            let w = World.generate(WorldSettings {})
+            let x = if via_belt { 53u64 } else { 54u64 }
+            assert w.place(x, 46, .Splitter, .East)
+            assert w.place(x, 47, .RollerTrough, .South)
+            if via_belt {
+                assert w.place(54, 46, .RollerTrough, .East)
+                for pitch in [2u64, 1, 0] {
+                    w.cells[cell_idx(w.width, 54, 46)].seed_cargo(Cargo { item: raw, progress: pitch * CARGO_PITCH })
+                }
+            }
+            w.cells[cell_idx(w.width, x, 46)].seed_cargo(Cargo { item: raw, progress: PIVOT })
+            for _ in 0..(PIVOT / w.balance.cargo_speed()) { w.step_tick() }
+            assert w.cell(x, 47).cargo(0).item == raw && w.total_items_delivered == 0
+            assert w.count_items_in_world() == (if via_belt { 4 } else { 1 })
+        }
+    }
+}
+
+test "a miner cannot hand raw material directly into the Core" {
+    for resource in [TileKind.IronOre, .CoalOre] {
+        let w = World.generate(WorldSettings {})
+        w.cells[cell_idx(w.width, 53, 47)].terrain = resource
+        assert w.place_miner(53, 47, .East, false)
+        for _ in 0..(2 * w.balance.miner_cycle(1)) { w.step_tick() }
+        assert w.total_items_delivered == 0 && w.total_ore_mined == 1
+        assert w.cell(53, 47).out_item == (if resource is .IronOre { ItemKind.IronOre } else { ItemKind.Coal })
+        assert w.core_port(.West, 1) == .Some(CorePort { x: 54, y: 47, role: .Idle })
+        assert w.remove(53, 47) && w.recovered_count() == 1
     }
 }

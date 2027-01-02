@@ -1,16 +1,23 @@
 namespace sim
 
+// Keep the outlet draining at the full T1 belt rate. Only finished plates
+// count as deliveries, so allow one smelting period in the warm-up.
+priv fn ore_receiver(mut w: World, x: u64, y: u64, dir: Dir) {
+    if w.balance.value(.SmelterRate) < 60 { w.set_balance(w.balance.stepped(.SmelterRate, true)) }
+    assert w.place(x, y, .Smelter, dir)
+    assert w.place((x.to_i64() + dir.dx()).to_u64(), (y.to_i64() + dir.dy()).to_u64(), .Core, dir)
+}
+
 test "miner feeds T1 roller-trough at exact 60 items per minute" {
     let w = World.new_zone1_empty()
-    // Place Iron Miner on Iron Ore patch at (10, 9), 3 roller-troughs, delivering straight into a Core sink
+    // Give the three belts a full-rate receiver.
     assert w.place(10u64, 9u64, .Miner, .East)
     assert w.place(11u64, 9u64, .RollerTrough, .East)
     assert w.place(12u64, 9u64, .RollerTrough, .East)
     assert w.place(13u64, 9u64, .RollerTrough, .East)
-    assert w.place(14u64, 9u64, .Core, .East)
+    ore_receiver(mut w, 14, 9, .East)
 
-    // Warm up pipeline for 10 seconds (600 ticks)
-    for _ in 0..600u64 { w.step_tick() }
+    for _ in 0..(600 + w.balance.smelter_period()) { w.step_tick() }
     let before = w.total_items_delivered
 
     // Run exactly 1 simulated minute (3,600 ticks)
@@ -531,16 +538,18 @@ test "Core counts plates only on arrival and keeps deliveries across live rate c
         w.step_tick()
         if w.total_plates_smelted > 0u64 { break }
     }
-    assert w.total_items_delivered == 2u64 && w.total_plates_delivered == 0u64
+    assert w.total_items_delivered == 0u64 && w.total_plates_delivered == 0u64
     assert w.total_plates_smelted == 1u64 && w.cell(x, y).cargo(0).item is .IronPlate
     for _ in 0..(belt_ticks - 1u64) { w.step_tick() }
     assert w.total_plates_delivered == 0u64
     w.step_tick()
-    assert w.total_items_delivered == 3u64 && w.total_plates_delivered == 1u64
-    assert w.count_items_in_world() == 0u64
+    assert w.total_items_delivered == 1u64 && w.total_plates_delivered == 1u64
+    assert w.count_items_in_world() == 2u64
+    assert w.cell(x, y - 1).cargo(0).item is .IronOre && w.cell(x, y - 1).cargo(0).progress == CARGO_TILE
+    assert w.cell(x, y + 1).cargo(0).item is .Coal && w.cell(x, y + 1).cargo(0).progress == CARGO_TILE
     w.set_balance(Balance.default().stepped(.BeltRate, true))
     w.step_tick()
-    assert w.total_items_delivered == 3u64 && w.total_plates_delivered == 1u64
+    assert w.total_items_delivered == 1u64 && w.total_plates_delivered == 1u64
 
     let fresh = World.generate(settings)
     assert fresh.total_items_delivered == 0u64 && fresh.total_plates_delivered == 0u64
@@ -564,10 +573,10 @@ test "all twelve adjacent belts deliver to the same Core pad" {
         assert w.place(x, site.y + 2u64, .RollerTrough, .North)
         assert w.place(site.x - 2u64, y, .RollerTrough, .East)
         assert w.place(site.x + 2u64, y, .RollerTrough, .West)
-        seed_ore(mut w, x, site.y - 2u64)
-        seed_ore(mut w, x, site.y + 2u64)
-        seed_ore(mut w, site.x - 2u64, y)
-        seed_ore(mut w, site.x + 2u64, y)
+        seed_plate(mut w, x, site.y - 2u64)
+        seed_plate(mut w, x, site.y + 2u64)
+        seed_plate(mut w, site.x - 2u64, y)
+        seed_plate(mut w, site.x + 2u64, y)
     }
     for _ in 0..(CARGO_TILE / w.balance.cargo_speed()) { w.step_tick() }
     assert w.total_items_delivered == 12u64 && w.count_items_in_world() == 0u64
@@ -664,6 +673,10 @@ test "plateau stamp surrounds a narrow top at another position with the requeste
     assert w.cell(24u64, 14u64).terrain is .Plateau
 }
 
+priv fn seed_plate(mut w: World, x: u64, y: u64) {
+    w.cells[cell_idx(w.width, x, y)].seed_cargo(Cargo { item: .IronPlate })
+}
+
 priv fn seed_ore(mut w: World, x: u64, y: u64) {
     let c = w.cell(x, y)
     c.seed_cargo(Cargo { item: .IronOre })
@@ -711,10 +724,10 @@ test "ground splitter and smelter cannot exchange items across the plateau edge"
     assert w.cell(15u64, 5u64).cargo_count() == 0
 }
 
-test "demo river bridge carries ore between banks and into the Core" {
+test "demo river bridge carries a plate between banks and into the Core" {
     let w = World.new_zone1_demo()
     assert w.place(36u64, 11u64, .Core, .East)
-    seed_ore(mut w, 31u64, 11u64)
+    seed_plate(mut w, 31u64, 11u64)
     for _ in 0..(5u64 * CARGO_TILE / w.balance.cargo_speed()) { w.step_tick() }
     assert w.total_items_delivered == 1u64
 }
@@ -908,18 +921,20 @@ test "removing buildings clears items, resets is_bridge, and updates power deman
 
 test "50 percent power brownout scales miner throughput to exact 30 per minute with conservation" {
     let w = World.new_zone1_empty()
-    // Deliver into the starter Core at (4, 15) so total supply stays exactly 24 MW
+    // Route ore toward the starter Core with a full-rate furnace at the end.
     assert w.place(9u64, 9u64, .Miner, .West)
     for x in 5u64..9u64 {
         assert w.place(x, 9u64, .RollerTrough, .West)
     }
     assert w.place(4u64, 9u64, .RollerTrough, .South)
-    for y in 10u64..15u64 {
+    for y in 10u64..14u64 {
         assert w.place(4u64, y, .RollerTrough, .South)
     }
+    w.set_balance(w.balance.stepped(.SmelterRate, true))
+    assert w.place(4, 14, .Smelter, .South)
 
-    // Add 7 idle smelters (7 * 6 = 42 MW) + 1 miner (6 MW) = 48 MW demand vs 24 MW supply (50%)
-    for i in 0..7u64 {
+    // One active and six idle smelters plus the miner draw 48 MW.
+    for i in 0..6u64 {
         assert w.place(15u64 + i, 15u64, .Smelter, .East)
     }
     assert w.power_supply_mw == 24u64
@@ -934,7 +949,8 @@ test "50 percent power brownout scales miner throughput to exact 30 per minute w
     let delivered_per_min = w.total_items_delivered - before
 
     assert delivered_per_min == 30u64
-    assert w.total_plates_smelted == 0u64
+    assert w.total_plates_smelted == w.total_items_delivered
+    assert w.last_minute(4, 13).iron_ore == 30
     assert w.total_ore_mined == w.count_items_in_world() + w.total_items_delivered
 }
 
@@ -961,8 +977,8 @@ test "dead-end belt backpressures cleanly and resumes exact 60 per minute on rec
     assert w.count_items_in_world() == 10u64
     assert w.total_items_delivered == 0u64
 
-    // Extend dead-end into a Core sink and warm up
-    assert w.place(14u64, 9u64, .Core, .East)
+    // Open the dead end into a full-rate smelter and warm up
+    ore_receiver(mut w, 14, 9, .East)
     for _ in 0..600u64 { w.step_tick() }
     let before = w.total_items_delivered
 
@@ -979,9 +995,9 @@ test "splitter routes 100 percent out open branch when other branch is absent or
     assert a.place(11u64, 9u64, .RollerTrough, .East)
     assert a.place(12u64, 9u64, .Splitter, .East)
     assert a.place(13u64, 9u64, .RollerTrough, .East)
-    assert a.place(14u64, 9u64, .Core, .East)
+    ore_receiver(mut a, 14, 9, .East)
 
-    for _ in 0..600u64 { a.step_tick() }
+    for _ in 0..(600 + a.balance.smelter_period()) { a.step_tick() }
     let a_before = a.total_items_delivered
     for _ in 0..TICKS_PER_MIN { a.step_tick() }
     assert a.total_items_delivered - a_before == 60u64
@@ -994,7 +1010,7 @@ test "splitter routes 100 percent out open branch when other branch is absent or
     assert b.place(12u64, 9u64, .Splitter, .East)
     assert b.place(13u64, 9u64, .RollerTrough, .East) // dead-end blocker holds three items
     assert b.place(12u64, 10u64, .RollerTrough, .South)
-    assert b.place(12u64, 11u64, .Core, .South)
+    ore_receiver(mut b, 12, 11, .South)
 
     for _ in 0..1200u64 { b.step_tick() }
     assert b.cell(13u64, 9u64).cargo(0).item is .IronOre
@@ -1019,7 +1035,7 @@ test "winding snake belt path using all 4 cardinal directions delivers exact 60 
     assert w.place(12u64, 10u64, .RollerTrough, .West)
     assert w.place(11u64, 10u64, .RollerTrough, .South)
     assert w.place(11u64, 11u64, .RollerTrough, .East)
-    assert w.place(12u64, 11u64, .Core, .East)
+    ore_receiver(mut w, 12, 11, .East)
 
     // Warm up past full snake transit time (11 belt tiles = 1,980 ticks + mining)
     for _ in 0..TICKS_PER_MIN { w.step_tick() }
