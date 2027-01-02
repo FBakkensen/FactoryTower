@@ -1,0 +1,113 @@
+namespace sim
+
+test "starter stock gives no credit for landmarks and returns original prices even above the limit" {
+    let w = World.start_game(WorldSettings {}, Balance.default().with_plate_limit(.Some(0)))
+    assert !w.remove(56, 47)
+    assert w.remove(67, 41) && w.stock(.IronPlate) == 60
+    assert w.place(67, 41, .Wall, .East) && w.stock(.IronPlate) == 58
+    assert w.place_smelter(53, 47, .East, false) && w.stock(.IronPlate) == 46
+    assert !w.place_miner(53, 47, .West, false)
+    w.set_balance(w.balance.stepped(.WallCost, true).stepped(.SmelterCost, false).stepped(.StarterPlates, true))
+    assert w.stock(.IronPlate) == 46 && w.refund(54, 48) == 12
+    assert w.remove(54, 48) && !w.remove(53, 47)
+    assert w.remove(67, 41) && w.stock(.IronPlate) == 60
+    assert w.place_smelter(53, 47, .East, false) && w.stock(.IronPlate) == 49
+    assert w.place(54, 48, .Empty, .North) && w.stock(.IronPlate) == 60
+    assert w.total_items_delivered == 0 && w.recovered_count() == 0
+}
+
+test "starter stock pays only the difference for replacements and never buys cargo" {
+    let b = Balance.default()
+    for _ in 0..56 { b = b.stepped(.StarterPlates, false) }
+    let w = World.start_game(WorldSettings {}, b)
+    assert w.place(54, 47, .RollerTrough, .East)
+    assert w.place(53, 47, .Wall, .West)
+    w.cells[cell_idx(w.width, 54, 47)].seed_cargo(Cargo { item: .IronPlate })
+    let original = w.state_hash()
+    assert !w.can_place(54, 47, .Splitter) && !w.place(54, 47, .Splitter, .East)
+    assert w.state_hash() == original && w.stock(.IronPlate) == 1
+    assert w.remove(53, 47)
+    assert w.can_place(54, 47, .Splitter) && w.place(54, 47, .Splitter, .East)
+    assert w.stock(.IronPlate) == 0 && w.recovered_count() == 1
+    w.set_balance(b.stepped(.SplitterCost, true))
+    assert w.place(54, 47, .Splitter, .South) && w.refund(54, 47) == 4
+    assert !w.can_place(53, 47, .RollerTrough)
+    assert w.remove(54, 47) && w.stock(.IronPlate) == 4
+    assert w.place(58, 47, .RollerTrough, .East)
+    w.step_tick()
+    assert w.recovered_count() == 0 && w.cell(58, 47).cargo(0).item is .IronPlate
+    assert w.remove(58, 47) && w.stock(.IronPlate) == 4 && w.recovered_count() == 1
+}
+
+// The southern patch always has a clear path along its north edge. Aim
+// a full miner north, turn towards the central column and enter a furnace.
+test "starter stock reaches a delivered plate on generated sites across all starting sizes" {
+    for seed in [0u64, 1, 7, 19, 35, 108, 4566, 8379, std.u64.MAX] {
+        for clearance in MIN_CLEARANCE..=MAX_CLEARANCE {
+            let settings = WorldSettings { seed: seed, clearance: clearance }
+            let w = World.start_game(settings, Balance.default())
+            let site = zone1_core_site(seed)
+            let ore = starter_deposits(settings).second_iron
+            let x = ore.x
+            let y = ore.y - 2
+            assert w.place_miner(x, y + 1, .North, false)
+            assert w.place_smelter(site.x, site.y + 2, .North, false)
+            let belts = 0u64
+            while x != site.x {
+                let d = if x < site.x { Dir.East } else { Dir.West }
+                assert w.place(x, y, .RollerTrough, d)
+                x = (x.to_i64() + d.dx()).to_u64()
+                belts += 1
+            }
+            while y >= site.y + 4 {
+                assert w.place(x, y, .RollerTrough, .North)
+                y -= 1
+                belts += 1
+            }
+            assert w.stock(.IronPlate) + belts == 36
+            for _ in 0..(180 + belts * 180) {
+                w.step_tick()
+                if w.total_plates_delivered > 0 { break }
+            }
+            assert w.total_plates_delivered == 1 && w.stock(.IronPlate) + belts == 37
+            assert w.total_ore_mined == w.count_items_in_world() + 1
+        }
+    }
+}
+
+test "starter stock spending opens intake once and a tuned refund can exceed its limit" {
+    let w = World.start_game(WorldSettings {}, Balance.default().with_plate_limit(.Some(59)))
+    stock_lane(mut w, 54, 47, .East, .IronPlate)
+    w.step_tick()
+    assert w.stock(.IronPlate) == 59 && w.plate_waiting()
+    assert w.place(53, 47, .RollerTrough, .East)
+    assert w.stock(.IronPlate) == 58 && !w.plate_waiting()
+    w.step_tick()
+    assert w.stock(.IronPlate) == 59 && w.total_plates_delivered == 1
+    w.set_balance(w.balance.stepped(.BeltCost, true))
+    assert w.remove(53, 47) && w.stock(.IronPlate) == 60
+    assert w.remove(54, 47) && w.stock(.IronPlate) == 61
+    assert w.intake_full(.IronPlate) && w.recovered_count() == 0
+}
+
+test "starter stock settings clamp at whole plates and distinguish receipts in replay" {
+    let b = Balance.default()
+    for key in [BalanceKey.StarterPlates, .BeltCost, .SplitterCost, .MinerCost, .SmelterCost, .WallCost] {
+        let low = b
+        let high = b
+        for _ in 0..250 {
+            low = low.stepped(key, false)
+            high = high.stepped(key, true)
+        }
+        assert low.value(key) == (if key is .StarterPlates { 0 } else { 1 })
+        assert high.value(key) == (if key is .StarterPlates { 240 } else { 60 })
+    }
+    let a = World.start_game(WorldSettings {}, b)
+    let other = World.start_game(WorldSettings {}, b.stepped(.StarterPlates, true).stepped(.BeltCost, true))
+    assert a.place(53, 47, .RollerTrough, .East) && other.place(53, 47, .RollerTrough, .East)
+    other.set_balance(b)
+    assert a.stock(.IronPlate) == other.stock(.IronPlate) && a.cells == other.cells
+    assert a.state_hash() != other.state_hash()
+    assert a.remove(53, 47) && other.remove(53, 47)
+    assert a.stock(.IronPlate) == 60 && other.stock(.IronPlate) == 61
+}

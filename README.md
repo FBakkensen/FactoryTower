@@ -25,15 +25,17 @@ Run `./factorytower` to start on seed 0 with a 9×9 clearing around the Core in 
 2. Press **1** to [drag an ore belt from the miner](#controls). Press **4** and aim at a grid intersection beside its last belt. Line up the smelter’s cyan intake with the belt. **R** rotates the preview and **F** moves both ports to the other lane. Click to build, then use **1** to run a belt from the amber outlet to any edge of the Core pad.
 3. Watch **IRON PLATE** for the number of plates finished in the last 60 seconds of game time. During the first minute it shows the count since the game started and the elapsed time. **Made** tracks the total for this game. At [default balance](#balance), a miner covering four iron tiles can feed two smelters through a [splitter](design/assets/quarry-junctions.md) for a total of 60 plates per minute.
 
-**[Core stock](docs/STATUS.md#core-ports-and-recovery).** Point a belt into one of the three openings on each side. The Core keeps iron plates. Building is still free. Iron ore and coal wait on their belts, even with **Unlimited** selected.
+**[Building costs](docs/STATUS.md#construction-stock).** Start with 60 iron plates. The dock shows available plates and the price of each tool. Belts and bridges cost 1 per tile, splitters 4, miners and smelters 12 each and walls 2. A red price means you need more for a new build. Replacing a belt or wall credits its refund first. An unaffordable placement leaves the tile alone.
 
-**Watch the fourth plate wait**
+**[Core stock](docs/STATUS.md#core-ports-and-recovery).** Point a belt into one of the three openings on each side. The Core keeps iron plates. Iron ore and coal wait on their belts, even with **Unlimited** selected.
 
-- With empty hands, click the Core. Click the plate limit and type **3** before any plates arrive.
-- Once three plates are in stock, the fourth waits on the belt. Click **+** to admit it. Lowering the limit keeps every plate already stored.
+**Admit one more plate**
+
+- Press **Space** to pause a working line. Press **Q** over empty ground, click the Core and set the plate limit to the current stock.
+- Press **Space** again. The next plate waits on the belt. Click **+** to admit it. Lowering the limit keeps every plate already stored.
 - Set **0** to stop deliveries of plates. Choose **Unlimited** to accept every plate. Click it again to restore the previous limit.
 
-**Recovered cargo.** Remove a loaded belt, splitter or machine and hover over the Core to see the recovered cargo waiting there. Point a belt outward to put that cargo back on the line. Stored plates stay in the Core.
+**Dismantling.** Right-click a paid building to refund its original cost, even above the intake limit. The starting wall cost nothing. Cargo goes to recovery separately. Hover over the Core to see how much is waiting. Point a belt outward to put that cargo back on the line. Stored plates stay in the Core.
 
 ### Quarry demo
 
@@ -108,9 +110,13 @@ Turn the view on manually to keep it on across tool changes. If you turn it off 
 
 Press **F3** to [tune the factory](#balance) or [restart the game](#world-and-grid). Time stops while settings are open. Close settings with **F3** or **Esc** to resume play or stay paused if you were already paused. With no panel open, **Esc quits the game**. Quitting clears progress and restores the default settings.
 
+### Build
+
+**F3 → Build** changes prices for new construction immediately (1–60 plates per tool). Starter stock (0–240 plates) takes effect on the next confirmed restart. Changing it never adds plates to the current game. Spending down to zero can leave you dependent on deliveries or dismantling. **Reset balance** restores prices and starter stock too.
+
 ### Balance
 
-On **Balance**, use **−** and **+** to tune the factory immediately. Plate intake uses the same controls as the Core. Changes survive restarts and apply to both seeds in diagnostic comparisons. Restarting clears stored plates. **Reset balance** restores all defaults.
+On **Balance**, use **−** and **+** to tune the factory immediately. Plate intake uses the same controls as the Core. Changes survive restarts and apply to both seeds in diagnostic comparisons. Restarting replaces old stock with the chosen starter amount. **Reset balance** restores all defaults.
 
 | Setting | Default | Choices |
 |---|---|---|

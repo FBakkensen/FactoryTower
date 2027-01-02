@@ -1585,7 +1585,7 @@ priv fn check_smelter_inspection(out_dir: str, mut pixels: Vec<u8>, mut bare: Ve
 }
 
 priv fn check_splitter_feed(out_dir: str, mut pixels: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
-    let demo = DemoSession.new(.None)
+    let demo = empty_stock_fixture()
     let prefix = "${out_dir}/ux_splitter"
     let plan = DemoSession.new(.None)
     qa_pan_to(mut plan, tile_to_world(53.5, 42.0))
@@ -1889,10 +1889,62 @@ priv fn capture_stock(demo: DemoSession, path: str, mut pixels: Vec<u8>) -> bool
     demo.ui.stock.open && capture_shot(demo.world, demo.ui, demo.world.tick.to_f32() / 60.0, true, 0.0, 0.0, path, mut pixels)
 }
 
+// Keep the isolated intake and throughput fixtures on their original
+// zero-stock baseline. The construction journey below uses normal play.
+priv fn empty_stock_fixture() -> DemoSession {
+    DemoSession { world: sim.World.generate(sim.WorldSettings {}), ui: UiState {
+        cam: starting_camera(sim.WorldSettings {}, FtInput {}), tool: .Empty,
+    } }
+}
+
+priv fn check_construction(out_dir: str, mut pixels: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    let demo = DemoSession.new(.None)
+    let vw = INIT_W.to_f32()
+    let vh = INIT_H.to_f32()
+    let idle = FtInput { mouse_x: 70.0, mouse_y: 30.0 }
+    let acc = 0u64
+    if demo.world.stock(.IronPlate) != 60 || !qa_fresh_game(demo, sim.WorldSettings {}) { return false }
+    // A direct east-facing pair and eleven belts into the north face.
+    let route: Vec<TilePos> = []
+    for x in 51i64..=56 { route.push(TilePos { x: x, y: 40 }) }
+    for y in 41i64..=45 { route.push(TilePos { x: 56, y: y }) }
+    if !qa_build_stroke(mut demo, 3, [tile_pos(47, 40)]) || demo.world.stock(.IronPlate) != 48 ||
+       !qa_build_stroke(mut demo, 4, [tile_pos(49, 40)]) || demo.world.stock(.IronPlate) != 36 ||
+       !qa_build_stroke(mut demo, 1, route) || demo.world.stock(.IronPlate) != 25 { return false }
+    for _ in 0..sim.TICKS_PER_MIN {
+        demo.step_live(idle, TICK_NS, mut acc)
+        if demo.world.total_plates_delivered > 0 { break }
+    }
+    let end = tile_screen_center(56, 45, demo.ui.cam, vw, vh)
+    demo.step_live(FtInput { mouse_x: end.x, mouse_y: end.y, pause_pressed: 1 }, TICK_NS, mut acc)
+    let cargo = demo.world.cell(56, 45).cargo_count()
+    if demo.world.stock(.IronPlate) != 26 || demo.world.total_plates_delivered != 1 || cargo == 0 ||
+       !capture_play(demo, "${out_dir}/ux_build_paid.png", mut pixels) { return false }
+    demo.step(FtInput { mouse_x: end.x, mouse_y: end.y, mouse_right_pressed: 1 }, 0.0)
+    if demo.world.stock(.IronPlate) != 27 || demo.world.recovered_count() != cargo ||
+       demo.world.total_plates_delivered != 1 || demo.world.count_items_in_world() + 1 != demo.world.total_ore_mined ||
+       !capture_play(demo, "${out_dir}/ux_build_refund.png", mut pixels) { return false }
+    qa_log("Construction: 60 - 24 - 11 + 1 delivered + 1 refunded = 27. Recovery=$cargo at tick ${demo.world.tick}")
+    demo.step(FtInput { debug_pressed: 1 }, 0.0)
+    qa_click(mut demo, settings_control_center(.BuildTab, vw, vh))
+    qa_click(mut demo, settings_control_center(.BalanceUp(.SmelterCost), vw, vh))
+    if demo.world.cost(.Smelter) != 13 || !capture_shot(demo.world, demo.ui, demo.world.tick.to_f32() / 60.0,
+        true, 0.0, 0.0, "${out_dir}/ux_build_settings.png", mut pixels) { return false }
+    demo.step(FtInput { debug_pressed: 1 }, 0.0)
+    for x in [51u64, 53] {
+        if !qa_build_stroke(mut demo, 4, [tile_pos(x, 44)]) { return false }
+    }
+    let target = machine_aim(58, 44, demo.ui.cam, vw, vh)
+    qa_click(mut demo, target)
+    return demo.world.stock(.IronPlate) == 1 && demo.ui.machine_anchor == tile_pos(58, 44) &&
+        demo.world.cell(58, 44).build is .Empty && !demo.world.can_place(58, 44, .Smelter) &&
+        capture_play(demo, "${out_dir}/ux_build_short.png", mut pixels)
+}
+
 // Seed 0, three real deposits, one furnace and three adjacent south ports.
 // The two raw lines must stay packed while another plate crosses.
 priv fn check_core_materials(out_dir: str, mut pixels: Vec<u8>, mut bare: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
-    let demo = DemoSession.new(.None)
+    let demo = empty_stock_fixture()
     if !demo.world.place_miner(47, 40, .East, false) || !demo.world.place_smelter(49, 40, .East, false) ||
        !demo.world.place_miner(46, 54, .East, false) || !demo.world.place_miner(60, 54, .West, true) { return false }
     for x in 51u64..53 { if !demo.world.place(x, 40, .RollerTrough, .East) { return false } }
@@ -1950,7 +2002,7 @@ priv fn check_core_materials(out_dir: str, mut pixels: Vec<u8>, mut bare: Vec<u8
 }
 
 priv fn check_stock(out_dir: str, mut pixels: Vec<u8>, mut bare: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
-    let demo = DemoSession.new(.None)
+    let demo = empty_stock_fixture()
     let vw = INIT_W.to_f32()
     let vh = INIT_H.to_f32()
     let idle = FtInput { mouse_x: 70.0, mouse_y: 30.0 }
@@ -2334,6 +2386,46 @@ priv fn window_click(mut demo: DemoSession, p: Vec2, width: u32, height: u32) ->
     true
 }
 
+// Use the same F3 restart and window coordinates as interactive play.
+priv fn restart_large_site(mut demo: DemoSession, width: u32, height: u32, seed: u64) -> bool needs { GpuHost } {
+    demo.step(FtInput { win_w: width.to_i32(), win_h: height.to_i32(), debug_pressed: 1 }, 0.0)
+    for _ in 0..seed {
+        let p = settings_control_center(.SeedUp, width.to_f32(), height.to_f32())
+        if !window_click(mut demo, p, width, height) { return false }
+    }
+    for control in [SettingsControl.SizeUp, .SizeUp, .SizeUp, .Restart, .Confirm] {
+        let p = settings_control_center(control, width.to_f32(), height.to_f32())
+        if !window_click(mut demo, p, width, height) { return false }
+    }
+    qa_fresh_game(demo, sim.WorldSettings { seed: seed, clearance: sim.MAX_CLEARANCE })
+}
+
+priv fn check_short_restart(out_dir: str, width: u32, height: u32, seed: u64, name: str) -> bool needs { GpuHost } {
+    if GpuHost.init(width, height, 1) == 0 { return false }
+    defer GpuHost.shutdown()
+    let demo = DemoSession.new(.None)
+    if !restart_large_site(mut demo, width, height, seed) { return false }
+    let pixels = Vec.filled((width * height * 4u32).to_u64(), 0u8)
+    let vw = width.to_f32()
+    let vh = height.to_f32()
+    let idle = FtInput { win_w: width.to_i32(), win_h: height.to_i32(), mouse_x: 70.0, mouse_y: 30.0 }
+    demo.step(idle, 0.0)
+    submit_scene(demo.world, demo.ui, 0.0, true, true, idle.mouse_x, idle.mouse_y, vw, vh)
+    if !read_frame(mut pixels) || !save_png_fast("${out_dir}/${name}.png", pixels, width, height) { return false }
+    let .Some(settings) = demo.world.settings else { return false }
+    let ore = sim.starter_deposits(settings)
+    if !window_click(mut demo, dock_slot_center(2, vw, vh), width, height) { return false }
+    for patch in [ore.first_iron, ore.second_iron] {
+        let p = tile_screen_center(patch.x, patch.y, demo.ui.cam, vw, vh)
+        if !window_click(mut demo, p, width, height) || !qa_hover_matches(demo.ui, patch.x, patch.y) ||
+           !(demo.world.building_cell(patch.x, patch.y).build is .Miner) { return false }
+    }
+    demo.step(idle, 0.2)
+    submit_scene(demo.world, demo.ui, 0.0, true, true, idle.mouse_x, idle.mouse_y, vw, vh)
+    demo.world.stock(.IronPlate) == 36 && read_frame(mut pixels) &&
+        save_png_fast("${out_dir}/${name}_miners.png", pixels, width, height)
+}
+
 priv fn check_stock_window(out_dir: str, width: u32, height: u32, mut pixels: Vec<u8>) -> bool needs { GpuHost } {
     let play = DemoSession.new(.None)
     let vw = width.to_f32()
@@ -2515,7 +2607,10 @@ priv fn run_qa_suite(out_dir: str, miner_clip: bool) -> u8 needs { GpuHost, std.
     let slim = check_small_stock(out_dir, 240, 720)
     let short = check_small_stock(out_dir, 400, 260)
     qa_log("QA_CHECK stock_windows: slim=$slim short=$short")
-    if !slim || !short { all_ok = false }
+    let restart = check_short_restart(out_dir, 1024, 580, 0, "ux_build_restart") &&
+        check_short_restart(out_dir, 800, 600, 2, "ux_build_restart_800")
+    qa_log("QA_CHECK short_restart -> ${if restart { "PASS" } else { "FAIL" }}")
+    if !slim || !short || !restart { all_ok = false }
     if GpuHost.init(INIT_W, INIT_H, 1) == 0 {
         std.sys.Stdio.eprintln("error: failed to initialize headless 2.5D wgpu engine for QA")
         return 2u8
@@ -2638,6 +2733,9 @@ priv fn run_qa_suite(out_dir: str, miner_clip: bool) -> u8 needs { GpuHost, std.
     let materials_ok = check_core_materials(out_dir, mut pixels, mut ref_pixels)
     qa_log("QA_CHECK core_materials -> ${if materials_ok { "PASS" } else { "FAIL" }}")
     if !materials_ok { all_ok = false }
+    let construction = check_construction(out_dir, mut pixels)
+    qa_log("QA_CHECK construction -> ${if construction { "PASS" } else { "FAIL" }}")
+    if !construction { all_ok = false }
     let stock_ok = check_stock(out_dir, mut pixels, mut ref_pixels)
     qa_log("QA_CHECK core_stock -> ${if stock_ok { "PASS" } else { "FAIL" }}")
     if !stock_ok { all_ok = false }

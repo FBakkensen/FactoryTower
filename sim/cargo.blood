@@ -177,7 +177,7 @@ priv fn Cell.direction(c: Cell) -> Dir { c.cargo(0).exit_dir ?? c.dir }
 // The preceding piece can reach the intake and start a batch in that time.
 // This is a forecast only. A later blockage still stops the real transfer.
 priv fn World.intake_open(w: World, dst: Cell, ahead: u64, progress: u64) -> bool {
-    let capacity = w.balance.smelter_buffer
+    let capacity = w.balance.value(.SmelterBuffer)
     let reserved = if ahead > 0 { 1u64 } else { 0u64 }
     if dst.in_count + reserved < capacity { return true }
     if !(dst.out_item is .None) { return false }

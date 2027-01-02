@@ -1833,7 +1833,7 @@ priv fn check_opening_hud(inp: FtInput) {
     let vw = inp.win_w.to_f32()
     let vh = inp.win_h.to_f32()
     let dock = dock_layout(vw, vh)
-    for seed in [0u64, 1u64, 2u64, 3u64, 19u64, 37u64, 45u64, 464u64, 1001u64, std.u64.MAX] {
+    for seed in [0u64, 1u64, 2u64, 3u64, 19u64, 37u64, 45u64, 446u64, 464u64, 1001u64, std.u64.MAX] {
         for clearance in sim.MIN_CLEARANCE..=sim.MAX_CLEARANCE {
             let settings = sim.WorldSettings { seed: seed, clearance: clearance }
             let demo = DemoSession.new_game(settings, inp)
@@ -1842,18 +1842,20 @@ priv fn check_opening_hud(inp: FtInput) {
             let site = sim.zone1_core_site(seed)
             let core = qa_tile_center(site.x, site.y, cam, vw, vh)
             let size = settings.start_size().to_f32() * cam.zoom
+            let dock_top = if show_cost_bar(demo.world, vw, vh) { dock.y - COST_BAR_H } else { dock.y - 2.0 }
             assert core.x - size * HALF_W >= 0.0 && core.x + size * HALF_W <= vw
             assert core.y - size * HALF_H > PRODUCTION_TOP + PRODUCTION_H
             // The diamond's bottom tip can extend beside the dock. Check its
             // lower edge at the nearest point of the dock's input rectangle.
             let gap = std.f32.max(0.0, core.x - (dock.x + dock.w + 2.0))
-            assert core.y + size * HALF_H - gap * HALF_H / HALF_W < dock.y - 2.0
+            assert core.y + size * HALF_H - gap * HALF_H / HALF_W < dock_top
             for i in 0..demo.world.cells.len() {
                 if !(demo.world.cells[i].terrain is .IronOre) { continue }
                 let p = qa_tile_center(i % demo.world.width, i / demo.world.width, cam, vw, vh)
                 assert p.x > 0.0 && p.x < vw && p.y > 0.0 && p.y < vh
                 assert p.y > PRODUCTION_TOP + PRODUCTION_H || p.x > HUD_LEFT + PRODUCTION_W
                 assert !is_over_dock(p.x, p.y, vw, vh)
+                assert p.y < dock_top || p.x > dock.x + dock.w
             }
         }
     }
@@ -1865,6 +1867,45 @@ test "opening camera keeps the starting square and all iron targets clear of the
     check_opening_hud(FtInput { win_w: 1024, win_h: 720 })
     check_opening_hud(FtInput { win_w: 1024, win_h: 640 })
     check_opening_hud(FtInput { win_w: 1024, win_h: 600 })
+    check_opening_hud(FtInput { win_w: 1024, win_h: 594 })
+    check_opening_hud(FtInput { win_w: 1024, win_h: 580 })
+    check_opening_hud(FtInput { win_w: 1152, win_h: 576 })
+}
+
+priv fn check_restart_targets(width: u32, height: u32, seed: u64) needs { GpuHost } {
+    let demo = DemoSession.new(.None)
+    assert restart_large_site(mut demo, width, height, seed)
+    let inp = FtInput { win_w: width.to_i32(), win_h: height.to_i32(), tool_pressed: 3 }
+    let placed = 0u64
+    for i in 0..demo.world.cells.len() {
+        if !(demo.world.cells[i].terrain is .IronOre) { continue }
+        let x = i % demo.world.width
+        let y = i / demo.world.width
+        let p = qa_tile_center(x, y, demo.ui.cam, width.to_f32(), height.to_f32())
+        inp.mouse_x = p.x
+        inp.mouse_y = p.y
+        demo.step(inp, 0.0)
+        let hovered = qa_hover_matches(demo.ui, x, y)
+        assert window_click(mut demo, p, width, height)
+        if demo.world.building_cell(x, y).build is .Miner {
+            assert hovered && demo.world.remove(x, y)
+            placed += 1
+        }
+    }
+    assert placed == 18
+}
+
+test "the full price bar returns when the viewport can frame the seams" {
+    let demo = DemoSession.new_game(sim.WorldSettings { seed: 2, clearance: sim.MAX_CLEARANCE }, FtInput {})
+    assert !show_cost_bar(demo.world, 800.0, 600.0)
+    assert show_cost_bar(demo.world, 1280.0, 720.0)
+}
+
+test "the price bar leaves all eighteen iron targets clickable after a short-window restart" {
+    provide { GpuHost } {
+        check_restart_targets(1024, 580, 0)
+        check_restart_targets(800, 600, 2)
+    }
 }
 
 test "short-window restarts leave both iron seams clickable at minimum zoom" {
@@ -3431,7 +3472,9 @@ test "Core stock shows pause when its card replaces the power HUD and a new limi
         let field = stock_control_center(.PlateLimit, 400.0, 600.0)
         let up = stock_control_center(.BalanceUp(.PlateLimit), 400.0, 600.0)
         demo.step(FtInput { win_w: 400, win_h: 600, mouse_x: field.x, mouse_y: field.y, mouse_left_pressed: 1 }, 0.0)
+        demo.step(FtInput { win_w: 400, win_h: 600, digit_pressed: 6 }, 0.0)
         demo.step(FtInput { win_w: 400, win_h: 600, digit_pressed: 0 }, 0.0)
+        assert demo.world.balance.intake_limit(.IronPlate) == .Some(60)
         assert demo.world.intake_full(.IronPlate)
         let acc = 0u64
         demo.step_live(FtInput { win_w: 400, win_h: 600, mouse_x: up.x, mouse_y: up.y, mouse_left_pressed: 1 }, TICK_NS, mut acc)
@@ -3622,4 +3665,81 @@ test "a miner facing the Core has no direct handoff cue" {
     let ports: Vec<Port> = []
     network_ports(miner, tile_pos(15, 15), miner.cell(15, 15), mut ports)
     assert ports.len() == 1 && !ports[0].connected && !ports[0].direct
+}
+
+test "starter stock funds actual builds and a refund without recording plate deliveries" {
+    let demo = DemoSession.new(.None)
+    assert demo.world.stock(.IronPlate) == 60
+    assert demo.world.place(53, 47, .RollerTrough, .East)
+    assert demo.world.stock(.IronPlate) == 59
+    assert demo.world.remove(53, 47)
+    assert demo.world.stock(.IronPlate) == 60 && demo.world.total_plates_delivered == 0
+}
+
+test "starter stock exhaustion stops a belt drag before turning the last paid belt" {
+    provide { GpuHost } {
+        let b = sim.Balance.default()
+        for _ in 0..59 { b = b.stepped(.StarterPlates, false) }
+        let demo = start_session(sim.WorldSettings {}, FtInput {}, b)
+        let a = qa_tile_center(53, 47, demo.ui.cam, 1280.0, 720.0)
+        let next = qa_tile_center(53, 48, demo.ui.cam, 1280.0, 720.0)
+        demo.step(FtInput { mouse_x: a.x, mouse_y: a.y, tool_pressed: 1, mouse_left_pressed: 1, mouse_left_down: 1 }, 0.0)
+        assert demo.world.stock(.IronPlate) == 0
+        demo.step(FtInput { mouse_x: next.x, mouse_y: next.y, mouse_left_down: 1 }, 0.0)
+        assert demo.world.cell(53, 47).dir is .East && demo.world.cell(53, 48).build is .Empty
+        assert !demo.ui.drag_has_prev && demo.ui.wait_for_release
+        assert demo.world.can_place(53, 47, .RollerTrough)
+        demo.step(FtInput { mouse_x: a.x, mouse_y: a.y, rotate_pressed: 1 }, 0.0)
+        qa_click(mut demo, a)
+        assert demo.world.cell(53, 47).dir is .South && demo.world.stock(.IronPlate) == 0
+        assert demo.world.remove(53, 47) && demo.world.stock(.IronPlate) == 1
+    }
+}
+
+test "starter stock stops a fast stroke out of a miner at the last affordable tile" {
+    provide { GpuHost } {
+        let b = sim.Balance.default()
+        for _ in 0..47 { b = b.stepped(.StarterPlates, false) }
+        let demo = start_session(sim.WorldSettings {}, FtInput {}, b)
+        assert demo.world.place_miner(47, 40, .East, false)
+        let a = qa_tile_center(48, 40, demo.ui.cam, 1280.0, 720.0)
+        let end = qa_tile_center(51, 40, demo.ui.cam, 1280.0, 720.0)
+        demo.step(FtInput { mouse_x: a.x, mouse_y: a.y, tool_pressed: 1, mouse_left_pressed: 1, mouse_left_down: 1 }, 0.0)
+        demo.step(FtInput { mouse_x: end.x, mouse_y: end.y, mouse_left_down: 1 }, 0.0)
+        assert demo.world.stock(.IronPlate) == 0 && demo.world.cell(49, 40).build is .RollerTrough
+        assert demo.world.cell(50, 40).build is .Empty && demo.world.cell(51, 40).build is .Empty
+        assert !demo.ui.drag_has_prev && demo.ui.wait_for_release
+    }
+}
+
+test "starter stock changes only on confirmed restart while F3 prices change immediately" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.None)
+        assert demo.world.place(53, 47, .RollerTrough, .East)
+        demo.step(FtInput { debug_pressed: 1 }, 0.0)
+        for control in [SettingsControl.BuildTab, .BalanceUp(.BeltCost), .BalanceDown(.StarterPlates),
+                        .BalanceDown(.StarterPlates), .WorldTab, .Restart, .Cancel] {
+            qa_click(mut demo, settings_control_center(control, 1280.0, 720.0))
+        }
+        assert demo.world.stock(.IronPlate) == 59 && demo.world.refund(53, 47) == 1
+        assert demo.world.place(54, 47, .RollerTrough, .East) && demo.world.stock(.IronPlate) == 57
+        qa_click(mut demo, settings_control_center(.Restart, 1280.0, 720.0))
+        qa_click(mut demo, settings_control_center(.Confirm, 1280.0, 720.0))
+        assert demo.world.stock(.IronPlate) == 58 && demo.world.refund(53, 47) == 0
+        assert demo.world.place(53, 47, .RollerTrough, .East) && demo.world.stock(.IronPlate) == 56
+    }
+}
+
+test "starter stock banner owns the click above the dock and prevents a held wall stroke" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.None)
+        let dock = dock_layout(1280.0, 720.0)
+        let x = dock.x + 98.0
+        let y = dock.y - 12.0
+        demo.step(FtInput { mouse_x: x, mouse_y: y, tool_pressed: 5, mouse_left_pressed: 1, mouse_left_down: 1 }, 0.0)
+        assert !demo.ui.hover_active
+        let p = qa_tile_center(53, 47, demo.ui.cam, 1280.0, 720.0)
+        demo.step(FtInput { mouse_x: p.x, mouse_y: p.y, mouse_left_down: 1 }, 0.0)
+        assert demo.world.stock(.IronPlate) == 60
+    }
 }

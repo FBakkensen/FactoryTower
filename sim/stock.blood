@@ -62,3 +62,41 @@ pub fn World.plate_waiting(w: World) -> bool {
     }
     false
 }
+
+/// Fund only ordinary play. Geometry fixtures and the prebuilt quarry use
+/// free placement, as does generation of the initial Core and Bastion.
+pub fn World.start_game(settings: WorldSettings, balance: Balance) -> World {
+    let w = World.generate(settings)
+    w.set_balance(balance)
+    w.stored_plates = balance.value(.StarterPlates)
+    w.paid = Vec.filled(w.cells.len(), 0u8)
+    w
+}
+
+pub fn World.construction_enabled(w: World) -> bool { !w.paid.is_empty() }
+
+pub fn World.cost(w: World, kind: BuildKind) -> u64 {
+    if !w.construction_enabled() { return 0 }
+    match kind {
+        .RollerTrough => w.balance.value(.BeltCost),
+        .Splitter => w.balance.value(.SplitterCost),
+        .Miner => w.balance.value(.MinerCost),
+        .Smelter => w.balance.value(.SmelterCost),
+        .Wall => w.balance.value(.WallCost),
+        .Empty | .Core => 0,
+    }
+}
+
+pub fn World.refund(w: World, x: u64, y: u64) -> u64 {
+    if !w.construction_enabled() || x >= w.width || y >= w.height { return 0 }
+    w.paid[building_index(w, x, y)].to_u64()
+}
+
+/// Only a replacement can use the outgoing building's receipt. Machines
+/// require a clear footprint, and turning existing equipment costs nothing.
+pub fn World.needed(w: World, x: u64, y: u64, kind: BuildKind) -> u64 {
+    let price = w.cost(kind)
+    if price == 0 || machine(kind) || x >= w.width || y >= w.height { return price }
+    if w.cell(x, y).build == kind { return 0 }
+    price - std.num.min(price, w.refund(x, y))
+}

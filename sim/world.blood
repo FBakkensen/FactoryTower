@@ -23,6 +23,8 @@ pub struct World {
     pub balance: Balance = Balance {},
     pub minute: MinuteHistory = MinuteHistory {},
     priv recovery: Recovery,
+    // A byte per anchor in paid games only. Preserve the 64-byte simulation cell.
+    priv paid: Vec<u8> = [],
     priv stored_plates: u64 = 0,
 
     // Telemetry & verification counters
@@ -239,6 +241,7 @@ pub fn World.building_cell(world: World, x: u64, y: u64) -> Cell {
 
 pub fn World.can_place(world: World, x: u64, y: u64, kind: BuildKind) -> bool {
     if x >= world.width || y >= world.height { return false }
+    if world.needed(x, y, kind) > world.stored_plates { return false }
     if kind is .Miner && !world.compact_quarry { return world.miner_site(x, y).valid }
     if kind is .Smelter && !world.compact_quarry { return smelter_fits(world, x, y) }
     let c = world.building_cell(x, y)
@@ -263,6 +266,12 @@ pub fn World.place(mut world: World, x: u64, y: u64, kind: BuildKind, dir: Dir) 
     if kind is .Empty && world.machine_anchor(x, y).is_some() { return world.remove(x, y) }
     let idx = cell_idx(world.width, x, y)
     let c = world.cells[idx]
+    if world.construction_enabled() && kind != c.build {
+        // Settle a replacement atomically after validating geometry and funds.
+        let price = world.cost(kind)
+        world.stored_plates = world.stored_plates + world.paid[idx].to_u64() - price
+        world.paid[idx] = price.to_u8()
+    }
     // Replacing an occupied belt or splitter also dismantles its old lane.
     recover_contents(mut world, c)
     c.mirrored = false
@@ -299,6 +308,10 @@ pub fn World.remove(mut world: World, x: u64, y: u64) -> bool {
     let c = world.cells[idx]
     c.mirrored = false
     if c.build is .Empty { return false }
+    if world.construction_enabled() {
+        world.stored_plates += world.paid[idx].to_u64()
+        world.paid[idx] = 0
+    }
     recover_contents(mut world, c)
     c.build = .Empty
     c.deposit = 0
@@ -371,7 +384,7 @@ priv fn try_accept(mut world: World, src: Cell, x: u64, y: u64, dir: Dir, item: 
     match dst.build {
         .RollerTrough | .Splitter => insert_cargo(mut world, idx, dir, item),
         .Smelter => {
-            if (item is .IronOre) && dst.in_count < world.balance.smelter_buffer {
+            if (item is .IronOre) && dst.in_count < world.balance.value(.SmelterBuffer) {
                 dst.in_item = .IronOre
                 dst.in_count += 1u64
                 world.cells[idx] = dst
@@ -519,9 +532,18 @@ pub fn World.state_hash(world: World) -> u64 {
         h = (h ^ b.core_mw) * 1099511628211u64
         h = (h ^ b.miner_mw) * 1099511628211u64
         h = (h ^ b.smelter_mw) * 1099511628211u64
-        h = (h ^ b.smelter_buffer) * 1099511628211u64
+        h = (h ^ b.value(.SmelterBuffer)) * 1099511628211u64
+        for key in [BalanceKey.StarterPlates, .BeltCost, .SplitterCost, .MinerCost, .SmelterCost, .WallCost] {
+            h = (h ^ b.value(key)) * 1099511628211u64
+        }
         h = (h ^ b.value(.PlateLimit)) * 1099511628211u64
         h = (h ^ (if b.unlimited_plates { 1u64 } else { 0u64 })) * 1099511628211u64
+    }
+    if world.construction_enabled() {
+        h = (h ^ world.paid.len()) * 1099511628211u64
+        for i in 0..world.paid.len() {
+            if world.paid[i] != 0 { h = (h ^ (i * 256 + world.paid[i].to_u64())) * 1099511628211u64 }
+        }
     }
     h = (h ^ world.stored_plates) * 1099511628211u64
     h = recovery_hash(world.recovery, h)

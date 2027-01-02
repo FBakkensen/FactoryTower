@@ -13,7 +13,7 @@ pub enum SettingsAction { None, Restart }
 priv enum NumberFocus { Off, Selected, Editing, Overflow }
 
 @derive(Copy, Eq)
-priv enum SettingsPage { World, Balance }
+priv enum SettingsPage { World, Balance, Build }
 
 pub struct SettingsPanel {
     pub open: bool = false,
@@ -28,7 +28,7 @@ pub struct SettingsPanel {
 
 @derive(Copy, Eq)
 pub enum SettingsControl {
-    WorldTab, BalanceTab, BalanceDown(sim.BalanceKey), BalanceUp(sim.BalanceKey), BalanceDefaults,
+    WorldTab, BalanceTab, BuildTab, BalanceDown(sim.BalanceKey), BalanceUp(sim.BalanceKey), BalanceDefaults,
     Close, Grid, Seed, SeedDown, SeedUp, SizeDown, SizeUp, PlateLimit, Unlimited,
     Defaults, Restart, Cancel, Confirm,
 }
@@ -149,7 +149,7 @@ priv fn SettingsForm.world_page(mut form: SettingsForm, panel: SettingsPanel) {
 }
 
 @derive(Copy)
-priv enum BalanceUnit { ItemsPerMinute, Items, Megawatts }
+priv enum BalanceUnit { ItemsPerMinute, Items, Plates, Megawatts }
 
 priv fn SettingsForm.balance_row(
     mut form: SettingsForm, balance: sim.Balance, key: sim.BalanceKey, move title: str, unit: BalanceUnit,
@@ -158,6 +158,7 @@ priv fn SettingsForm.balance_row(
     let suffix = match unit {
         .ItemsPerMinute => "items/min",
         .Items => if value == 1u64 { "item" } else { "items" },
+        .Plates => if value == 1 { "plate" } else { "plates" },
         .Megawatts => "MW",
     }
     form.add(.Label, move title, .None, 0.0, 0.0, 0.0, 26.0)
@@ -218,21 +219,43 @@ priv fn SettingsForm.balance_page(mut form: SettingsForm, balance: sim.Balance, 
     form.row += 50.0
 }
 
+priv fn SettingsForm.build_page(mut form: SettingsForm, balance: sim.Balance) {
+    form.add(.Section, "NEXT GAME", .None, 0.0, 0.0, 0.0, 21.0)
+    form.row += 24.0
+    form.balance_row(balance, .StarterPlates, "Starter stock", .Plates)
+    form.add(.Hint, "Restart from World to use this amount.", .None, 0.0, 3.0, 0.0, 16.0)
+    form.row += 38.0
+    form.add(.Rule, "", .None, 0.0, 0.0, CONTENT_W, 1.0)
+    form.add(.Section, "BUILD COSTS", .None, 0.0, 10.0, 0.0, 21.0)
+    form.row += 36.0
+    form.balance_row(balance, .BeltCost, "Belt / bridge", .Plates)
+    form.balance_row(balance, .SplitterCost, "Splitter", .Plates)
+    form.balance_row(balance, .MinerCost, "Miner", .Plates)
+    form.balance_row(balance, .SmelterCost, "Smelter", .Plates)
+    form.balance_row(balance, .WallCost, "Wall", .Plates)
+    form.add(.Label, "Prices apply to new builds immediately.", .None, 0.0, 12.0, 0.0, 18.0)
+    form.add(.Hint, "Dismantling returns the original price.", .None, 0.0, 35.0, 0.0, 16.0)
+    form.add(.Hint, "Reset balance restores these defaults too.", .None, 0.0, 55.0, 0.0, 16.0)
+    form.row += 80.0
+}
+
 priv fn settings_form(panel: SettingsPanel, vw: f32, vh: f32) -> SettingsForm {
     let form = SettingsForm { x: vw - PANEL_PAD * 2.0 - CONTENT_W, y: 0.0 }
     form.add(.Title, "Debug settings", .None, 0.0, 14.0, 0.0, 30.0)
     form.add(.Button, "Close  ×", .Some(.Close), CONTENT_W - 76.0, 14.0, 76.0, 30.0)
     form.row += 58.0
-    let half = CONTENT_W * 0.5
-    form.add(.Tab(panel.page is .World), "World", .Some(.WorldTab), 0.0, 0.0, half, 32.0)
-    form.add(.Tab(panel.page is .Balance), "Balance", .Some(.BalanceTab), half, 0.0, half, 32.0)
+    let tab = CONTENT_W / 3.0
+    form.add(.Tab(panel.page is .World), "World", .Some(.WorldTab), 0.0, 0.0, tab, 32.0)
+    form.add(.Tab(panel.page is .Balance), "Balance", .Some(.BalanceTab), tab, 0.0, tab, 32.0)
+    form.add(.Tab(panel.page is .Build), "Build", .Some(.BuildTab), 2.0 * tab, 0.0, tab, 32.0)
     form.row += 42.0
     match panel.page {
         .World => form.world_page(panel),
+        .Build => form.build_page(panel.balance),
         .Balance => form.balance_page(panel.balance, panel.focus),
     }
     form.row += PANEL_PAD
-    // Fit both tabs vertically while keeping type and column widths readable.
+    // Fit all tabs vertically while keeping type and column widths readable.
     // Below the minimum height the wheel moves the entire form instead.
     let height = std.num.max(MIN_SETTINGS_HEIGHT, vh)
     let fitted = std.num.min(form.row, height - 16.0)
@@ -251,7 +274,7 @@ priv fn settings_form(panel: SettingsPanel, vw: f32, vh: f32) -> SettingsForm {
 pub fn settings_control_center(control: SettingsControl, vw: f32, vh: f32) -> Vec2 {
     let panel = SettingsPanel {}
     if control is .Confirm || control is .Cancel { panel.pending = .Restart }
-    for page in [SettingsPage.World, SettingsPage.Balance] {
+    for page in [SettingsPage.World, SettingsPage.Balance, SettingsPage.Build] {
         panel.page = page
         let form = settings_form(panel, vw, vh)
         for widget in form.widgets {
@@ -340,6 +363,7 @@ pub fn SettingsPanel.step(
         GpuHost.audio_sfx(SFX_CLICK)
         match control {
             .WorldTab => panel.page = .World,
+            .BuildTab => panel.page = .Build,
             .BalanceTab => panel.page = .Balance,
             .PlateLimit | .Unlimited | .BalanceDown(_) | .BalanceUp(_) | .BalanceDefaults =>
                 adjust_balance(mut panel.balance, mut panel.focus, control),

@@ -372,7 +372,7 @@ priv fn Camera25D.frame_smelter(mut cam: Camera25D, world: sim.World, base: Tile
     let center = tile_to_world(base.x.to_f32() + 1.0, base.y.to_f32() + 1.0)
     let before = world_to_screen(center.x, center.y, cam, vw, vh)
     let dock = dock_layout(vw, vh)
-    let bottom = dock.y - 8.0
+    let bottom = dock.y - 8.0 - (if show_cost_bar(world, vw, vh) { COST_BAR_H } else { 0.0 })
     let left = 8.0f32
     let right = vw - 8.0
     let top = if inspector_replaces_status(card) { 8.0 } else { PRODUCTION_TOP + PRODUCTION_H + 8.0 }
@@ -594,6 +594,7 @@ pub fn apply_belt_drag_step(
     let current = world.building_cell(cx, cy)
     let prev = world.cell(px, py)
     if !sim.same_transport_level(prev, current) { return false }
+    if current.build is .Empty && !world.can_place(cx, cy, .RollerTrough) { return false }
 
     let changed = false
     let output: Option<sim.Dir> = .None
@@ -622,6 +623,14 @@ pub struct DockLayout {
     pub w: f32,
     pub h: f32,
     pub columns: i32,
+}
+
+priv const COST_BAR_H: f32 = 26.0
+
+// Use the same opening fit for input and rendering, even after panning.
+priv fn show_cost_bar(w: sim.World, vw: f32, vh: f32) -> bool {
+    let .Some(settings) = w.settings else { return false }
+    w.construction_enabled() && opening_frame(settings, vw, vh, COST_BAR_H).fits
 }
 
 pub fn dock_layout(vw: f32, vh: f32) -> DockLayout {
@@ -847,19 +856,32 @@ pub fn DemoSession.new_core_test() -> DemoSession {
     }
 }
 
+@derive(Copy)
+priv struct OpeningFrame {
+    cam: Camera25D,
+    fits: bool,
+}
+
 priv fn starting_camera(settings: sim.WorldSettings, inp: FtInput) -> Camera25D {
-    let site = sim.zone1_core_site(settings.seed)
-    let center = tile_to_world(site.x.to_f32() + 0.5, site.y.to_f32() + 0.5)
     let vw = inp.win_w.to_f32()
     let vh = inp.win_h.to_f32()
+    let expanded = opening_frame(settings, vw, vh, COST_BAR_H)
+    // Keep the original framing and put stock inside the dock whenever
+    // the extra row leaves no room for the square or either iron seam.
+    if expanded.fits { expanded.cam } else { opening_frame(settings, vw, vh, 0.0).cam }
+}
+
+priv fn opening_frame(settings: sim.WorldSettings, vw: f32, vh: f32, bar_height: f32) -> OpeningFrame {
+    let site = sim.zone1_core_site(settings.seed)
+    let center = tile_to_world(site.x.to_f32() + 0.5, site.y.to_f32() + 0.5)
     let size = settings.start_size().to_f32()
     let half_w = vw * 0.5 - 24.0
     let top = PRODUCTION_TOP + PRODUCTION_H + 6.0
     let dock = dock_layout(vw, vh)
-    let bottom = dock.y - 6.0
+    let bottom = dock.y - 6.0 - bar_height
     let minimum = minimum_zoom(vh)
     if half_w < size * HALF_W * minimum || bottom - top < size * HALF_H * 2.0 * minimum {
-        return Camera25D { x: center.x, y: center.y, zoom: CAM_MIN_ZOOM }
+        return OpeningFrame { cam: Camera25D { x: center.x, y: center.y, zoom: CAM_MIN_ZOOM }, fits: false }
     }
 
     // Frame the starting square and both 3×3 iron patches between the HUD
@@ -885,11 +907,16 @@ priv fn starting_camera(settings: sim.WorldSettings, inp: FtInput) -> Camera25D 
         let low = top + size * HALF_H * zoom
         let last = bottom - size * HALF_H * zoom
         let high = last
-        for patch in [first, second] {
-            for dx in [-1.0f32, 0.0, 1.0] {
-                for dy in [-1.0f32, 0.0, 1.0] {
+        let inside = true
+        for i in 0..2 {
+            let patch = if i == 0 { first } else { second }
+            for col in 0..3 {
+                let dx = col.to_f32() - 1.0
+                for row in 0..3 {
+                    let dy = row.to_f32() - 1.0
                     let x = cx + (patch.x - center.x + (dx - dy) * HALF_W) * zoom
                     let y = (patch.y - center.y + (dx + dy) * HALF_H) * zoom
+                    if x < 6.0 || x > vw - 6.0 { inside = false }
                     let start = if x <= HUD_LEFT + PRODUCTION_W + 6.0 { top } else { 6.0 }
                     let end = if x <= dock.x + dock.w + 6.0 { bottom } else { vh - 6.0 }
                     low = std.f32.max(low, start - y)
@@ -900,36 +927,40 @@ priv fn starting_camera(settings: sim.WorldSettings, inp: FtInput) -> Camera25D 
         // If a smaller viewport cannot fit both seams, favour the first
         // while keeping the starting square clear of the dock.
         let cy = if low <= high { clamp_f32(vh * 0.5, low, high) } else { std.f32.min(low, last) }
-        return Camera25D {
+        let cam = Camera25D {
             x: center.x + (vw * 0.5 - cx) / zoom,
             y: center.y + (vh * 0.5 - cy) / zoom,
             zoom: zoom,
         }
+        return OpeningFrame { cam: cam, fits: inside && low <= high }
     }
     let target_x = std.f32.min(center.x + 110.0, coal.x - 3.0 * HALF_W + side)
-    Camera25D {
+    let cam = Camera25D {
         x: clamp_f32(target_x, right - side, left + side),
         y: clamp_f32(center.y - 60.0, front - below, back + above),
         zoom: zoom,
     }
+    OpeningFrame { cam: cam, fits: true }
 }
 
 pub fn DemoSession.new_game(settings: sim.WorldSettings, inp: FtInput) -> DemoSession {
+    start_session(settings, inp, sim.Balance.default())
+}
+
+priv fn start_session(settings: sim.WorldSettings, inp: FtInput, balance: sim.Balance) -> DemoSession {
     DemoSession {
-        world: sim.World.generate(settings),
+        world: sim.World.start_game(settings, balance),
         ui: UiState {
             cam: starting_camera(settings, inp),
             tool: .Empty,
-            settings_panel: SettingsPanel { draft: settings.normalized() },
+            settings_panel: SettingsPanel { draft: settings.normalized(), balance: balance },
         },
     }
 }
 
 priv fn DemoSession.restart(mut demo: DemoSession, inp: FtInput) {
-    let fresh = DemoSession.new_game(demo.ui.settings_panel.draft, inp)
+    let fresh = start_session(demo.ui.settings_panel.draft, inp, demo.ui.settings_panel.balance)
     fresh.ui.settings_panel.view = demo.ui.settings_panel.view
-    fresh.ui.settings_panel.balance = demo.ui.settings_panel.balance
-    fresh.world.set_balance(fresh.ui.settings_panel.balance)
     fresh.ui.paused = demo.ui.paused
     fresh.ui.muted = demo.ui.muted
     demo = move fresh
@@ -1037,6 +1068,7 @@ priv fn start_output_belt(mut w: sim.World, mut ui: UiState, machine: sim.Cell, 
         let y = next.y.to_u64()
         let c = w.building_cell(x, y)
         if !sim.same_transport_level(machine, c) ||
+           (c.build is .Empty && !w.can_place(x, y, .RollerTrough)) ||
            !(c.build is .Empty || (c.build is .RollerTrough && c.dir == dir)) {
             // A held button must not start another line beyond the blockage.
             ui.wait_for_release = true
@@ -1142,7 +1174,10 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
 
     // Clickable 6-slot Build Dock (blocks click-through to the world!)
     let left_pressed = !ui.settings_click && inp.mouse_left_pressed != 0
-    let over_dock = is_over_dock(inp.mouse_x, inp.mouse_y, vw, vh)
+    let dock = dock_layout(vw, vh)
+    let over_dock = is_over_dock(inp.mouse_x, inp.mouse_y, vw, vh) ||
+        (show_cost_bar(world, vw, vh) && inp.mouse_x >= dock.x && inp.mouse_x < dock.x + dock.w &&
+         inp.mouse_y >= dock.y - COST_BAR_H && inp.mouse_y < dock.y)
     // A dock press owns the whole left-button gesture. A new press can
     // share a poll with the previous release and starts its own gesture.
     if left_pressed || inp.mouse_left_down == 0 { ui.dock_click = left_pressed && over_dock }
@@ -1295,6 +1330,17 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
         return
     }
 
+    // Stop before changing the previous belt or accepting an unpaid drag
+    // anchor. A machine or Core can still be the endpoint of a paid line.
+    if hover_active && laying_belt && (ui.tool is .RollerTrough || ui.tool is .Wall) &&
+       (!dragging || world.building_cell(hover_ux, hover_uy).build is .Empty) &&
+       world.needed(hover_ux, hover_uy, ui.tool) > world.stock(.IronPlate) {
+        ui.wait_for_release = left_down
+        ui.drag_has_prev = false
+        ui.drag_tiles.clear()
+        return
+    }
+
     // Build & Remove interaction (with smart auto-turning belt drag-routing!)
     if hover_active {
         if ui.tool is .RollerTrough {
@@ -1338,7 +1384,7 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
             }
         } else {
             let drag_wall = (ui.tool is .Wall) && left_down
-            if !(ui.tool is .Empty) && (left_pressed || drag_wall) {
+            if !erasing && !(ui.tool is .Empty) && (left_pressed || drag_wall) {
                 let cur = world.cell(hover_ux, hover_uy)
                 let already_same = cur.build == ui.tool && cur.dir == ui.place_dir
                 if !already_same && world.place(hover_ux, hover_uy, ui.tool, ui.place_dir) {
@@ -2791,6 +2837,7 @@ priv fn draw_machine_preview(w: sim.World, ui: UiState, vw: f32, vh: f32) needs 
     let miner = ui.tool is .Miner
     let inside = sim.in_bounds(w.width, w.height, base.x, base.y)
     let site = if miner && inside { w.miner_site(base.x.to_u64(), base.y.to_u64()) } else { sim.MinerSite {} }
+    let affordable = w.cost(ui.tool) <= w.stock(.IronPlate)
     draw_machine(center, ui.place_dir, ui.machine_mirrored, miner, MACHINE_GHOST_ALPHA, 0)
     for y in base.y..=base.y + 1 {
         for x in base.x..=base.x + 1 {
@@ -2804,7 +2851,7 @@ priv fn draw_machine_preview(w: sim.World, ui: UiState, vw: f32, vh: f32) needs 
                     else { w.can_place_smelter_tile(gx, gy) }
             }
             let p = surface_to_world(w, x.to_f32() + 0.5, y.to_f32() + 0.5)
-            if !valid { draw_tile_frame(p, 1.0, 0.16, 0.09, 1.0) }
+            if !valid || !affordable { draw_tile_frame(p, 1.0, 0.16, 0.09, 1.0) }
             else if ore { draw_tile_frame(p, 0.32, 1.0, 0.52, 1.0) }
             else if miner { draw_tile_frame(p, 0.74, 0.85, 0.88, 0.66) }
             else { draw_tile_frame(p, 0.32, 1.0, 0.52, 0.98) }
@@ -2812,16 +2859,17 @@ priv fn draw_machine_preview(w: sim.World, ui: UiState, vw: f32, vh: f32) needs 
     }
     let _ = draw_ports(ui.ports)
     if miner {
-        let label = if inside { miner_hint(w.balance, site) } else { "Blocked" }
+        let label = if !affordable { "Not enough plates" } else if inside { miner_hint(w.balance, site) } else { "Blocked" }
         let width = measure_hud_text(label, 14.0) + 24.0
         let pos = world_to_screen(center.x, center.y, ui.cam, vw, vh)
         let x = clamp_f32(pos.x - width * 0.5, 6.0, vw - width - 6.0)
         let dock = dock_layout(vw, vh)
-        let limit = if x < dock.x + dock.w { dock.y - 6.0 } else { vh - 6.0 }
+        let dock_top = if show_cost_bar(w, vw, vh) { dock.y - COST_BAR_H } else { dock.y }
+        let limit = if x < dock.x + dock.w { dock_top - 6.0 } else { vh - 6.0 }
         let y = pos.y + 60.0 * ui.cam.zoom + 16.0
         if y + 30.0 > limit { y = std.f32.max(6.0, pos.y - 60.0 * ui.cam.zoom - 46.0) }
         GpuHost.hud_rect(x, y, width, 30.0, 0.04, 0.07, 0.09, 0.94)
-        if site.valid { submit_hud_text(x + 12.0, y + 7.0, 14.0, 0.61, 1.0, 0.76, 1.0, label) }
+        if site.valid && affordable { submit_hud_text(x + 12.0, y + 7.0, 14.0, 0.61, 1.0, 0.76, 1.0, label) }
         else { submit_hud_text(x + 12.0, y + 7.0, 14.0, 1.0, 0.60, 0.44, 1.0, label) }
     }
 }
@@ -4221,6 +4269,63 @@ priv fn cargo_status(c: sim.Cell) -> str {
     status
 }
 
+// Show available stock beside construction prices. Production and delivery
+// totals have their own card and never count grants or refunds.
+priv fn draw_costs(w: sim.World, hs: HudState, dock: DockLayout, expanded: bool) needs { GpuHost } {
+    let stock = w.stock(.IronPlate)
+    let slot = 0i32
+    for kind in [sim.BuildKind.RollerTrough, .Splitter, .Miner, .Smelter, .Wall] {
+        let p = dock.slot_origin(slot)
+        let cost = w.cost(kind)
+        let value = "$cost"
+        let x = p.x + DOCK_SLOT_W - 6.0 - measure_hud_text(value, 12.0)
+        GpuHost.hud_rect(x - 3.0, p.y + 3.0, p.x + DOCK_SLOT_W - x, 16.0, 0.04, 0.06, 0.08, 0.93)
+        if stock < cost { submit_hud_text(x, p.y + 5.0, 12.0, 1.0, 0.49, 0.34, 1.0, value) }
+        else { submit_hud_text(x, p.y + 5.0, 12.0, 0.52, 0.94, 1.0, 1.0, value) }
+        slot += 1
+    }
+    if !expanded { return }
+    let y = dock.y - COST_BAR_H
+    let x = dock.x
+    GpuHost.hud_rect(x, y, dock.w, COST_BAR_H, 0.045, 0.067, 0.085, 0.93)
+    GpuHost.hud_sprite(TEX_ITEM_PLATE, BLEND_ALPHA, x + 5.0, y + 1.0, 24.0, 24.0, 0.0, 0, 1.0, 1.0, 1.0, 1.0)
+    let wide = dock.columns == 6
+    let unit = if stock == 1 { "plate" } else { "plates" }
+    let available = if wide { "Core · $stock iron $unit" } else { "$stock $unit" }
+    let price = w.cost(hs.tool)
+    let refund = 0u64
+    let same = false
+    let replacing = false
+    if hs.hover_active && hs.hover_gx < w.width && hs.hover_gy < w.height {
+        let existing = w.building_cell(hs.hover_gx, hs.hover_gy).build
+        refund = w.refund(hs.hover_gx, hs.hover_gy)
+        same = existing == hs.tool && !(hs.tool is .Empty)
+        replacing = refund > 0 && !same && !large_machine(existing, w) && !large_machine(hs.tool, w)
+        if replacing {
+            price = w.needed(hs.hover_gx, hs.hover_gy, hs.tool)
+        }
+    }
+    let short = price > stock && !same
+    let detail = if same || hs.tool is .Empty {
+        if refund > 0 { "Refund +$refund" }
+        else if wide { "Build costs in plates" } else { "" }
+    } else if short { if wide { "Need ${price - stock} more" } else { "Short ${price - stock}" } }
+    else if replacing && refund > w.cost(hs.tool) { "Return +${refund - w.cost(hs.tool)}" }
+    else if replacing { if wide { "Replace · pay $price" } else { "Pay $price" } }
+    else { "Cost $price" }
+    let size: f32 = if wide { 13.0 } else { 11.0 }
+    let gap = measure_hud_text(detail, size)
+    let space = if wide && w.recovered_count() > 0 { 164.0 } else { dock.w - 42.0 - gap }
+    let fit = std.f32.min(size, space * size / measure_hud_text(available, size))
+    submit_hud_text(x + 30.0, y + 13.0 - fit * 0.5, fit, 0.54, 0.94, 1.0, 1.0, available)
+    let right = x + dock.w - gap - 10.0
+    if short { submit_hud_text(right, y + 7.0, size, 1.0, 0.52, 0.37, 1.0, detail) }
+    else { submit_hud_text(right, y + 7.0, size, 0.94, 0.96, 0.98, 1.0, detail) }
+    if wide && w.recovered_count() > 0 {
+        submit_hud_text(x + 202.0, y + 7.0, 12.0, 1.0, 0.77, 0.36, 1.0, "Recovery · ${w.recovered_count()}")
+    }
+}
+
 pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
     let vw = hs.vw
     let vh = hs.vh
@@ -4287,6 +4392,9 @@ pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
         hs.tool is .Wall, hov_slot == .Some(4),
     )
 
+    let expanded = show_cost_bar(w, vw, vh)
+    if w.construction_enabled() { draw_costs(w, hs, dock, expanded) }
+
     // Two short actions share the last slot even in the wrapped layout.
     let action = dock.slot_origin(5)
     let button = logistics_button_center(vw, vh)
@@ -4296,14 +4404,20 @@ pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
     let y = button.y - LOGISTICS_H * 0.5
     let top = DOCK_SLOT_H - LOGISTICS_H - 3.0
     GpuHost.hud_rect(x, action.y, DOCK_SLOT_W, top, 0.10, 0.12, 0.14, 0.68)
+    let compact = w.construction_enabled() && !expanded
+    if compact {
+        let stock = w.stock(.IronPlate)
+        let amount = if stock == 1 { "1 plate" } else { "$stock plates" }
+        submit_hud_text(x + 4.0, action.y + 5.0, 10.5, 0.54, 0.94, 1.0, 1.0, amount)
+    }
     if hs.tool is .Empty {
-        submit_hud_text(x + 9.0, action.y + 13.0, 11.0, 0.74, 0.80, 0.86, 0.95, "No tool")
+        submit_hud_text(x + 9.0, action.y + (if compact { 21.0 } else { 13.0 }), 11.0, 0.74, 0.80, 0.86, 0.95, "No tool")
     } else {
         let over = hov_slot == .Some(5) && !pointing
         draw_hairline_box(x, action.y, DOCK_SLOT_W, top, 1.0, 0.72, 0.80, 0.88, if over { 0.62 } else { 0.17 })
-        submit_hud_text(x + 6.0, action.y + 5.0, 10.0, 0.65, 0.71, 0.77, 0.95, "R")
+        if !compact { submit_hud_text(x + 6.0, action.y + 5.0, 10.0, 0.65, 0.71, 0.77, 0.95, "R") }
         submit_hud_text(x + 9.0, action.y + 20.0, 11.5, 0.89, 0.92, 0.96, 1.0, dir_short(hs.place_dir))
-        GpuHost.hud_sprite(TEX_ARROW, BLEND_ALPHA, x + 37.0, action.y + 5.0, 28.0, 28.0,
+        GpuHost.hud_sprite(TEX_ARROW, BLEND_ALPHA, x + 37.0, action.y + (if compact { 13.0 } else { 5.0 }), 28.0, 28.0,
             dir_to_iso_angle(hs.place_dir), 0, 0.95, 0.72, 0.22, 0.96)
     }
     GpuHost.hud_rect(x, y, DOCK_SLOT_W, LOGISTICS_H, 0.06, if active { 0.27 } else { 0.10 }, if active { 0.31 } else { 0.13 }, 0.94)

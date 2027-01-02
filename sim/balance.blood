@@ -9,6 +9,12 @@ pub enum BalanceKey {
     MinerPower,
     SmelterPower,
     SmelterBuffer,
+    StarterPlates,
+    BeltCost,
+    SplitterCost,
+    MinerCost,
+    SmelterCost,
+    WallCost,
     PlateLimit,
 }
 
@@ -22,7 +28,13 @@ pub struct Balance {
     priv core_mw: u64 = CORE_POWER_MW,
     priv miner_mw: u64 = MINER_POWER_MW,
     priv smelter_mw: u64 = SMELTER_POWER_MW,
-    priv smelter_buffer: u64 = 2u64,
+    priv smelter_buffer: u8 = 2,
+    priv starter_plates: u8 = 60,
+    priv belt_cost: u8 = 1,
+    priv splitter_cost: u8 = 4,
+    priv miner_cost: u8 = 12,
+    priv smelter_cost: u8 = 12,
+    priv wall_cost: u8 = 2,
     priv plate_limit: u16 = 120,
     priv unlimited_plates: bool = false,
 }
@@ -68,7 +80,13 @@ pub fn Balance.value(b: Balance, key: BalanceKey) -> u64 {
         .CorePower => b.core_mw,
         .MinerPower => b.miner_mw,
         .SmelterPower => b.smelter_mw,
-        .SmelterBuffer => b.smelter_buffer,
+        .SmelterBuffer => b.smelter_buffer.to_u64(),
+        .StarterPlates => b.starter_plates.to_u64(),
+        .BeltCost => b.belt_cost.to_u64(),
+        .SplitterCost => b.splitter_cost.to_u64(),
+        .MinerCost => b.miner_cost.to_u64(),
+        .SmelterCost => b.smelter_cost.to_u64(),
+        .WallCost => b.wall_cost.to_u64(),
         // Keep the numeric choice available while intake is unlimited.
         .PlateLimit => b.plate_limit.to_u64(),
     }
@@ -101,7 +119,16 @@ pub fn Balance.stepped(b: Balance, key: BalanceKey, up: bool) -> Balance {
         .CorePower => next.core_mw = step_amount(b.core_mw, up, 60u64),
         .MinerPower => next.miner_mw = step_amount(b.miner_mw, up, 24u64),
         .SmelterPower => next.smelter_mw = step_amount(b.smelter_mw, up, 24u64),
-        .SmelterBuffer => next.smelter_buffer = step_amount(b.smelter_buffer, up, 8u64),
+        .SmelterBuffer => next.smelter_buffer = step_amount(b.value(key), up, 8u64).to_u8(),
+        .StarterPlates => {
+            let count = b.value(key)
+            next.starter_plates = (if up { std.num.min(count + 1, 240u64) } else { std.num.max(1u64, count) - 1 }).to_u8()
+        }
+        .BeltCost => next.belt_cost = step_amount(b.value(key), up, 60).to_u8(),
+        .SplitterCost => next.splitter_cost = step_amount(b.value(key), up, 60).to_u8(),
+        .MinerCost => next.miner_cost = step_amount(b.value(key), up, 60).to_u8(),
+        .SmelterCost => next.smelter_cost = step_amount(b.value(key), up, 60).to_u8(),
+        .WallCost => next.wall_cost = step_amount(b.value(key), up, 60).to_u8(),
         .PlateLimit => {
             let current = b.value(.PlateLimit)
             let count = if up { current + 1 } else { std.num.max(1u64, current) - 1 }

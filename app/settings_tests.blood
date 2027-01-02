@@ -187,10 +187,10 @@ test "every balance row steps only its own value and disables its buttons at sim
     }
 }
 
-test "both settings pages fit and keep shared controls in place" {
+test "all settings pages fit and keep shared controls in place" {
     for size in [Vec2 { x: 400.0, y: 600.0 }, Vec2 { x: 1280.0, y: 720.0 },
                  Vec2 { x: 800.0, y: 400.0 }, Vec2 { x: 640.0, y: 360.0 }] {
-        for page in [SettingsPage.World, SettingsPage.Balance] {
+        for page in [SettingsPage.World, SettingsPage.Balance, SettingsPage.Build] {
             let form = settings_form(SettingsPanel { page: page }, size.x, size.y)
             assert form.x >= PANEL_PAD && form.x + CONTENT_W + PANEL_PAD <= size.x
             assert form.y >= 0.0 && form.y + form.row <= size.y

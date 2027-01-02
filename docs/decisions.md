@@ -205,14 +205,21 @@ The 3×3 Core has three automatic belt ports per side. Inward belts deliver item
 
 **First material · Iron plates**
 
-Start with empty stock and a limit of 120 plates. The Core and F3 Balance share one intake setting. A limit of 0 stops plate deliveries. Unlimited removes the restriction and remembers the last number. Lowering a limit never discards stock. Restarting clears stock and keeps the session’s limit.
+The default intake limit is 120 plates. The Core and F3 Balance share one intake setting. A limit of 0 stops plate deliveries. Unlimited removes the restriction and remembers the last number. Lowering a limit never discards stock. Restarting replaces stock with the chosen starter amount and keeps the session’s limit.
 
-Building remains free during this step. Only iron plates enter stock. Ore and coal stay on their belts even when plate intake is Unlimited.
+Only iron plates enter stock. Ore and coal stay on their belts even when plate intake is Unlimited.
 
-**Planned economy**
+**Construction · Approved in play 2 Jan 2027**
 
-- Start with enough materials to build the first working supply line. Make starter quantities [adjustable in F3](#d-029--reuse-settings-from-debugging-to-gameplay). Building anywhere spends materials immediately from the shared Core stock. Production machines cannot withdraw stock.
+Start ordinary play with the Core, the Bastion Wall and 60 iron plates. The starting wall has no refund value. The [build dock](../README.md#build) shows stock and prices. Each successful placement spends plates immediately. A replacement credits the original price first, and a failed replacement leaves both buildings and cargo untouched. Turning existing equipment is free. Production cannot withdraw stock.
+
+- A belt tile including an automatic bridge costs 1 plate, a splitter 4, a miner or smelter 12 and a wall 2.
+- F3 → Build changes future prices immediately. Starter stock applies only on confirmed restart. Both settings persist for the session.
+- Dismantling refunds the paid amount even after price changes or above the intake limit. Only actual cargo goes to recovery. Grants and refunds never count as deliveries.
+
+**Later economy**
+
 - Accept only construction materials and Tech Packs through ordinary intake. Research spends Tech Packs. Keep raw ore, coal and ammunition on factory lines.
 - Storage has no hard capacity. Give each item a practical default intake limit that the player can change or remove. At or above its limit, stop accepting that item and let its belt back up. Resume below the limit. Other items remain eligible.
-- Voluntary dismantling refunds the full construction cost even above a limit. Recover the actual contents separately for outbound belts. Enemy destruction loses both the cost and contents.
+- Enemy destruction loses both the construction cost and contents.
 - Exhausting resources can leave a factory unable to rebuild. The player decides when to give up and restart. Only destruction of the Central Core automatically ends the run in defeat.

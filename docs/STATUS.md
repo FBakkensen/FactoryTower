@@ -6,7 +6,7 @@
 
 ## Starting and restarting
 
-**Generated opening approved · 2026-12-30.** Run `./factorytower` to start with just a Central Core and Bastion Wall on seed 0. The 9×9 starting area surrounds the Core in a 128×96 world. [Build the factory yourself](../README.md#opening-quarry). The prebuilt 48×32 quarry remains a demo and QA reference.
+**Generated opening approved · 2026-12-30.** Run `./factorytower` to start with a Central Core, Bastion Wall and [construction stock](#construction-stock) on seed 0. The 9×9 starting area surrounds the Core in a 128×96 world. [Build the factory yourself](../README.md#opening-quarry). The prebuilt 48×32 quarry remains a demo and QA reference.
 
 [F3 → World](../README.md#world-and-grid) lets you edit the seed and starting area. **Restart game** asks for confirmation. **Discard progress and restart** replaces the current game with a fresh Core and wall. **Cancel** keeps all progress. Close the panel to discard the draft and restore the previous pause state.
 
@@ -84,25 +84,35 @@
 
 **[Continuous belt connections approved in play](roadmap.html#core-ports) · 2027-01-01.** The steel apron runs at full width past the motor and into a [recessed bay](visual-direction.md#belt-connections) in the Core, miner or smelter. Ore and hot plates cross the threshold between the rails.
 
-In ordinary play, the 3×3 Core has [three belt openings on each side](../design/assets/core-ports.md). Only iron plates enter stock. Ore and coal wait on their belts even with **Unlimited** selected. Building is free.
+In ordinary play, the 3×3 Core has [three belt openings on each side](../design/assets/core-ports.md). Only iron plates enter stock. Ore and coal wait on their belts even with **Unlimited** selected.
 
 **[Seed 0 · Approved in play 2 Jan 2027](roadmap.html#core-materials) · Stock rises from 8 to 9 while both raw lines stay full**
 
 - The [three-port check](../app/main.blood) feeds plates, coal and iron ore into the south face at (55, 49), (56, 49) and (57, 49). At default rates the ninth plate enters on tick 3660. All three pieces on each raw belt end stay in place.
-- Dismantle an ore belt holding three pieces. Those three pieces move to recovery. An outward belt can take them back out. Stock and deliveries stay unchanged.
+- Dismantle an ore belt holding three pieces. Those three pieces move to recovery. An outward belt can take them back out. Only the paid belt price returns to stock. Deliveries stay unchanged.
 
 Remove a loaded belt, splitter or machine. Hover over the Core to see how much recovered cargo is waiting. Point a belt away from any port to release that cargo as space opens. The count disappears when the queue empties. Stored plates never come back out.
 
 ## Core plate stock
 
-**[Plate storage and live intake controls approved in play](roadmap.html#plate-stock) · 2027-01-01.** Click the Core with empty hands to see stock and change the [plate limit](../README.md#balance) while the factory runs. A new game starts empty. The default limit is 120. **F3 → Balance** changes the same setting while play is stopped. Restart clears stock and keeps the limit.
+**[Plate storage and live intake controls approved in play](roadmap.html#plate-stock) · 2027-01-01.** Click the Core with empty hands to see stock and change the [plate limit](../README.md#balance) while the factory runs. The default limit is 120. **F3 → Balance** changes the same setting while play is stopped. Restart replenishes starter stock and keeps the limit.
 
 **The fourth plate waits outside**
 
 - Set the limit to **3** on an empty Core. The first three plates enter. The fourth stays on the belt until **+** raises the limit to 4.
 - Lower the limit to **0**. All four stay in stock. Choose **Unlimited** to admit the next plate. Toggle it again to restore 0.
 
-[Starter supplies, spending and refunds](decisions.md#d-033--central-core-storage-and-recovery) remain planned.
+## Construction stock
+
+**[Starter stock, costs and full refunds approved in play](roadmap.html#construction) · 2027-01-02.** The build dock shows what you can spend. [F3 → Build](../README.md#build) tunes starter plates and each tool’s price. The Core and wall are prebuilt. Dismantling the original wall returns nothing.
+
+**Seed 0 · The first delivery brings stock to 26 plates**
+
+- Start at 60. Use **3** for an east-facing miner at (47, 40) and **4** for a matching smelter at (49, 40). Check for a direct handoff. Stock falls to 36.
+- Press **1** and run 11 belts from (51, 40) through (56, 40) to (56, 45). Stock falls to 25 and rises to 26 when the first plate reaches the Core.
+- Pause with **Space** while the last belt holds one plate. Right-click it. Stock rises to 27 and recovery shows 1. The delivery count stays at 1.
+
+The [generated-site check](../sim/construction_tests.blood) also builds from the southern deposit on nine seeds at all four starting sizes. The dedicated intake and throughput fixtures retain free construction and zero initial plates to isolate deliveries.
 
 ## Sharing a belt with a smelter
 
@@ -238,6 +248,7 @@ Run [`./scripts/qa_verify.sh`](../scripts/qa_verify.sh) and inspect all four she
 
 - **Generated scenery** — inspect [ordinary play](../design/qa/sheet_play.png) at launch on seed 0, on seed 19 with a 15×15 start, at minimum zoom and with a miner on iron at 1.5×. The sheet stops at the miner. [Judge the scenery in play](visual-direction.md#generated-terrain-in-play) and follow a first plate out of the smelter.
 - **Smelter inspection** — compare `ux_inspect_working.png`, `ux_inspect_waiting.png`, `ux_inspect_building.png` and `ux_inspect_connected.png`. Follow the upper smelter’s plate onto the belt. Check the compact readings at 400×600 in `ux_inspect_narrow.png`.
+- **Construction** — compare the paid line and refund in `ux_build_paid.png` and `ux_build_refund.png`. Check the F3 prices in `ux_build_settings.png` and a blocked 13-plate purchase with 1 plate left in `ux_build_short.png`.
 - **Core stock** — compare `ux_stock_empty.png`, `ux_stock_waiting.png` and `ux_stock_raised.png` in the QA output. Follow the fourth plate at the centre of the left face. Check the same panel at 400×600 in `ux_stock_narrow.png`.
 - **Ordinary play** — compare [launch](../design/qa/10_launch.png), [World settings](../design/qa/10_settings.png), the [restart warning](../design/qa/10_restart_confirm.png) and the [new starting area](../design/qa/10_restarted_grid.png). The harness places a smelter on seed 0, checks that Cancel preserves it, then confirms a restart on seed 1001 with a 15×15 starting area. The grid stays on and the smelter is gone.
 - **Balance** — compare the [tuned demo](../design/qa/11_balance_rates.png) with [Balance after restart](../design/qa/11_balance.png) and the [Core inspector](../design/qa/11_balance_restarted.png). The harness checks that both diagnostic layouts use the tuned 23 MW supply, then restarts and lowers it to 22 MW. In the separate [400×600 view](../design/qa/11_balance_narrow.png), check that the Core inspector fits below both production cards after restart and shows 23 MW.
