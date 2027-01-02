@@ -3473,6 +3473,55 @@ test "pinned inspection switches foundations and follows a removal through a non
     }
 }
 
+priv fn pinned_smelter() -> DemoSession needs { GpuHost } {
+    let demo = DemoSession.new(.None)
+    assert demo.world.place_smelter(55, 42, .South, false)
+    let center = tile_to_world(56.0, 43.0)
+    demo.ui.cam = Camera25D { x: center.x, y: center.y, zoom: 1.0 }
+    qa_click(mut demo, qa_tile_center(55, 42, demo.ui.cam, 1280.0, 720.0))
+    assert demo.ui.inspected.is_some()
+    move demo
+}
+
+test "smelter card keeps keyboard pan and zoom live but consumes the wheel" {
+    provide { GpuHost } {
+        let demo = pinned_smelter()
+        let x = demo.ui.cam.x
+        let y = demo.ui.cam.y
+        demo.step(FtInput { mouse_x: 1100.0, mouse_y: 101.0, key_d: 1, key_w: 1, wheel_y: 1.0 }, 0.016)
+        assert demo.ui.cam.x > x && demo.ui.cam.y < y
+        assert demo.ui.cam.zoom == 1.0 && !demo.ui.hover_active
+        demo.step(FtInput { mouse_x: 1100.0, mouse_y: 101.0, key_zoom_in: 1 }, 0.016)
+        assert demo.ui.cam.zoom > 1.0 && !demo.ui.hover_active
+    }
+}
+
+test "smelter card lets an ongoing middle drag cross its edge" {
+    provide { GpuHost } {
+        let demo = pinned_smelter()
+        demo.step(FtInput { mouse_x: 900.0, mouse_y: 101.0, mouse_mid_down: 1, pan_dx: 10.0 }, 0.016)
+        let x = demo.ui.cam.x
+        demo.step(FtInput { mouse_x: 950.0, mouse_y: 101.0, mouse_mid_down: 1, pan_dx: 50.0 }, 0.016)
+        assert demo.ui.cam.x == x - 50.0 && !demo.ui.hover_active
+    }
+}
+
+test "smelter card allows rotation and mirroring but blocks picking and held erasure" {
+    provide { GpuHost } {
+        let demo = pinned_smelter()
+        demo.step(FtInput { mouse_x: 1100.0, mouse_y: 101.0, tool_pressed: 4 }, 0.016)
+        let dir = demo.ui.place_dir
+        demo.step(FtInput { mouse_x: 1100.0, mouse_y: 101.0, rotate_pressed: 1, mirror_pressed: 1 }, 0.016)
+        assert demo.ui.place_dir == dir.cw() && demo.ui.machine_mirrored
+        demo.step(FtInput { mouse_x: 1100.0, mouse_y: 101.0, pick_pressed: 1 }, 0.016)
+        assert demo.ui.tool is .Smelter && !demo.ui.hover_active
+        demo.step(FtInput { mouse_x: 1100.0, mouse_y: 101.0, mouse_right_pressed: 1, mouse_right_down: 1 }, 0.016)
+        let p = qa_tile_center(55, 42, demo.ui.cam, 1280.0, 720.0)
+        demo.step(FtInput { mouse_x: p.x, mouse_y: p.y, mouse_right_down: 1 }, 0.016)
+        assert demo.world.cell(55, 42).build is .Smelter && demo.ui.inspected.is_some()
+    }
+}
+
 test "the smelter card keeps a wall tool live but owns a press dragged out over open ground" {
     provide { GpuHost } {
         let demo = DemoSession.new(.None)

@@ -326,11 +326,15 @@ pub fn Camera25D.zoom_at(mut cam: Camera25D, factor: f32, mx: f32, my: f32, vw: 
 }
 
 pub fn Camera25D.apply_controls(mut cam: Camera25D, inp: FtInput, dt: f32) {
+    cam.apply_navigation(inp, dt, true)
+}
+
+priv fn Camera25D.apply_navigation(mut cam: Camera25D, inp: FtInput, dt: f32, allow_wheel: bool) {
     let vw = inp.win_w.to_f32()
     let vh = inp.win_h.to_f32()
 
     // Cursor-centered mouse wheel zoom
-    if inp.wheel_y != 0.0 {
+    if allow_wheel && inp.wheel_y != 0.0 {
         let factor: f32 = if inp.wheel_y > 0.0 {
             1.0 + clamp_f32(inp.wheel_y, 0.0, 3.0) * 0.14
         } else {
@@ -1110,7 +1114,9 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
     let vh = inp.win_h.to_f32()
 
     // Number keys are also tool shortcuts. A focused editor gets them first.
-    let captured = capture_inspection(mut ui, inp)
+    let inspection_input = capture_inspection(mut ui, inp)
+    let over_inspector = inspection_input && ui.inspected.is_some()
+    let captured = inspection_input && !over_inspector
     if ui.stock.open {
         let balance = world.balance
         captured = step_stock(mut ui.stock, mut balance, inp)
@@ -1163,8 +1169,9 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
         return
     }
 
-    // Smooth camera pan & cursor-centered zoom
-    ui.cam.apply_controls(inp, dt)
+    // The pinned card owns pointer actions and wheel zoom. Keep keyboard
+    // controls and middle-button panning live across its edge.
+    ui.cam.apply_navigation(inp, dt, !over_inspector)
     ui.cam.confine(world)
 
     if !left_down || inp.mouse_left_released != 0 || left_pressed {
@@ -1187,7 +1194,7 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
                       inp.mouse_y >= hint.y - 1.0 && inp.mouse_y <= hint.y + COMPARISON_HINT_H + 1.0)
     }
     let on_screen = inp.mouse_x >= 0.0 && inp.mouse_x < vw && inp.mouse_y >= 0.0 && inp.mouse_y < vh
-    let hover_active = on_screen && !over_status && !over_dock && sim.in_bounds(world.width, world.height, tp.x, tp.y)
+    let hover_active = on_screen && !over_inspector && !over_status && !over_dock && sim.in_bounds(world.width, world.height, tp.x, tp.y)
     let hover_ux = if hover_active { tp.x.to_u64() } else { 0u64 }
     let hover_uy = if hover_active { tp.y.to_u64() } else { 0u64 }
     ui.hover_active = hover_active
@@ -1220,7 +1227,7 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
     if inp.pick_pressed != 0 && hover_active && !ui.wait_for_release {
         ui.pick_tool(world.building_cell(hover_ux, hover_uy))
     }
-    if ui.wait_for_release || over_status || inp.pick_pressed != 0 {
+    if ui.wait_for_release || over_inspector || over_status || inp.pick_pressed != 0 {
         ui.wait_for_release = left_down || inp.mouse_right_down != 0
         if ui.wait_for_release { ui.hover_active = false }
         ui.drag_has_prev = false

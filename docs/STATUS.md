@@ -30,6 +30,8 @@
 - Press **Q** over empty ground. Click the upper smelter at (54, 38) and wait for one finished plate.
 - Press **1** and drag from the empty tile at (56, 38) south onto the existing belt. The panel stays open. **PLATES HELD** falls from **1 / 1** to **0 / 1** as the plate moves onto the belt.
 
+**Controls over the pinned smelter panel · Approved 2027-01-02.** Keep the pointer over the panel and use **WASD**, keyboard zoom or a middle-button drag to follow the line. **R** and **F** still rotate and mirror the placement preview. The wheel, clicks and **Q** cannot act on the map beneath the panel. Release and press again to resume building or erasing after crossing the panel.
+
 ## Splitter to smelter
 
 **[Splitter routing and preview approved in play · 2027-01-02](roadmap.html#splitter-intake).** The splitter preview now accounts for a touching smelter before you connect the ore belt. A single incoming belt or machine outlet takes priority over the suggested inlet. A full branch keeps its direction.
