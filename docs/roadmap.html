@@ -298,19 +298,12 @@
       <p class="label">Next · Logistics</p>
       <a href="#terrain">Terrain and first delivery ↓</a>
     </div>
-    <h2 id="logistics">Trace ore from the splitter into the smelter</h2>
-    <p>Start with a powered smelter on the <a href="#short-tip">first iron line</a>. Keep the plate outlet clear and set the <a href="#plate-stock">Core intake</a> to Unlimited during the comparison.</p>
+    <h2 id="logistics">Inspect a working smelter</h2>
+    <p>Start with the <a href="#splitter-intake">two-smelter line</a>. Keep the upper smelter running and leave the first smelter’s plate outlet empty.</p>
     <ol class="steps" role="list">
       <li class="current">
         <div>
-          <h3 id="splitter-intake">Investigate direct splitter delivery</h3>
-          <p>Line up one splitter exit against the smelter’s cyan intake. Feed iron ore and follow the pieces sent to that exit. Repeat with one belt tile between the splitter and the smelter.</p>
-        </div>
-        <p class="check"><strong>Does the ore enter?</strong>With room in the furnace, ore sent to the aligned exit should enter in both layouts. Check the visible handoff and plate production separately.</p>
-      </li>
-      <li>
-        <div>
-          <h3>Then inspect a working smelter</h3>
+          <h3>Follow a plate from furnace to belt</h3>
           <p>Click the smelter with empty hands to open a <a href="machine-interaction.md#inspect-without-interrupting-play">live panel</a> showing ore, work progress and waiting plates. Wait for a plate, then build a belt at the outlet.</p>
         </div>
         <p class="check"><strong>Watch the stock change</strong>The panel should stay open as you build. The waiting plate count should drop when the plate moves onto the belt.</p>
@@ -467,6 +460,8 @@
       <h2 id="approved">The generated opening</h2>
       <p>Start with just the Core and Bastion Wall in a 128×96 world. The seed varies the painted cliffs, river, two iron deposits and one coal deposit. The opening camera keeps the clearing and both iron deposits clear of the HUD. Flat belts can reach all three deposits across 124 tested seeds and all four starting sizes.</p>
       <p>In <strong>F3 → World</strong>, choose a seed and a 9×9 to 15×15 starting area. Confirming <strong>Restart game</strong> replaces your game and clears progress. Cancel keeps it. Grid and balance changes apply immediately and survive restarts until you quit.</p>
+      <h3 id="splitter-intake">Splitter routing and preview · Approved in play 2 Jan 2027</h3>
+      <p>In the <a href="STATUS.md#splitter-to-smelter">seed 0 layout</a>, the west-facing splitter shows a solid cyan connection to the adjacent smelter before any belts are built. Feed the hollow cyan inlet from the west and run the north branch to the upper smelter. With clear outlets, each makes 30 plates/min at default rates.</p>
       <h3 id="plate-stock">Core plate storage and live intake · Approved in play 1 Jan 2027</h3>
       <p>Click the Core with empty hands to inspect <a href="STATUS.md#core-plate-stock">plate stock</a>. Set the limit to 3 and the fourth plate waits outside. Click + to admit it. A limit of 0 stops plate intake. Unlimited removes the limit. Stored plates stay separate from recovered cargo and building remains free.</p>
       <h3 id="core-ports">Continuous belt connections · Approved in play 1 Jan 2027</h3>
@@ -514,13 +509,13 @@
   </section>
 
   <aside aria-labelledby="review">
-    <h2 id="review">Why check the splitter next?</h2>
-    <p>After approving Core storage and intake controls, the player reported a problem where a splitter touches a smelter. The cause is still open. Check that transfer before adding live smelter inspection so the panel can be tested against a known working line.</p>
+    <h2 id="review">Why inspect the smelter next?</h2>
+    <p>The splitter preview now matches the working route. Both smelters can run at full speed, so stopping one gives a clear comparison. A live panel should show whether the furnace needs ore or has a plate waiting to leave.</p>
     <p>Turning placed machines still needs a separate check that stock and progress survive.</p>
     <p>Two saturated belts already take turns at a belt merge in the <a href="simulation-research.md#42-logistics-checks">simulation tests</a>. Use measured transfers to check fair turns at machine ports and after interruptions.</p>
   </aside>
   <footer>
-    <time datetime="2027-01-01">Reviewed 1 Jan 2027</time>
+    <time datetime="2027-01-02">Reviewed 2 Jan 2027</time>
     <a href="#overview">All milestones ↑</a>
   </footer>
 </main>

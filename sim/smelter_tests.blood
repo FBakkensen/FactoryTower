@@ -129,3 +129,61 @@ test "splitter commits to the free arm when the straight arm faces the wrong sme
     assert w.cell(52, 44).cargo(0).item is .IronOre
     assert w.cell(52, 43).cargo_count() == 0 && w.cell(53, 42).in_count == 0
 }
+
+// Feed from a real belt perpendicular to the splitter's facing on the turn.
+// The receiver must see the same ore exactly one tile later with a gap belt.
+priv fn check_splitter_intake(dir: Dir, mirrored: bool, turn: bool, gap: u64) {
+    let w = World.generate(WorldSettings {})
+    assert w.place_smelter(53, 42, dir, mirrored)
+    let port = smelter_ports(53, 42, dir, mirrored).intake
+    let x = (port.x.to_i64() - dir.dx()).to_u64()
+    let y = (port.y.to_i64() - dir.dy()).to_u64()
+    if gap == 1 { assert w.place(x, y, .RollerTrough, dir) }
+    let sx = (x.to_i64() - gap.to_i64() * dir.dx()).to_u64()
+    let sy = (y.to_i64() - gap.to_i64() * dir.dy()).to_u64()
+    assert w.place(sx, sy, .Splitter, if turn { dir.left() } else { dir })
+    let fx = (sx.to_i64() - dir.dx()).to_u64()
+    let fy = (sy.to_i64() - dir.dy()).to_u64()
+    assert w.place(fx, fy, .RollerTrough, dir)
+    seed_ore(mut w, fx, fy)
+    let travel = CARGO_TILE / w.balance.cargo_speed()
+    for _ in 0..(travel + travel / 2) { w.step_tick() }
+    let ore = w.cell(sx, sy).cargo(0)
+    assert ore.item is .IronOre && ore.entry_dir == .Some(dir) && ore.exit_dir == .Some(dir)
+    for _ in 0..(travel / 2 + gap * travel - 1) { w.step_tick() }
+    assert w.cell(x, y).cargo(0).item is .IronOre && w.cell(53, 42).in_count == 0
+    w.step_tick()
+    assert w.cell(sx, sy).cargo_count() == 0 && w.cell(x, y).cargo_count() == 0
+    assert w.cell(53, 42).in_count == 1 && w.cell(53, 42).worked
+    assert w.count_items_in_world() == 1
+}
+
+test "straight and turning splitter arms feed either aligned smelter lane directly or through one belt" {
+    for dir in [Dir.North, .East, .South, .West] {
+        for mirrored in [false, true] {
+            for turn in [false, true] {
+                check_splitter_intake(dir, mirrored, turn, 0)
+                check_splitter_intake(dir, mirrored, turn, 1)
+            }
+        }
+    }
+}
+
+test "a west-facing splitter cannot send eastbound ore back into its entry or through its unconnected east edge" {
+    let w = World.generate(WorldSettings {})
+    assert w.place(50, 40, .RollerTrough, .East)
+    assert w.place(51, 40, .Splitter, .West)
+    assert w.place_smelter(52, 40, .East, false)
+    seed_ore(mut w, 50, 40)
+    let travel = CARGO_TILE / w.balance.cargo_speed()
+    for _ in 0..travel { w.step_tick() }
+    assert w.cell(51, 40).cargo(0).entry_dir == .Some(.East)
+    // Even replacing the feeder with a receptive intake cannot allow a U-turn.
+    assert w.remove(50, 40)
+    assert w.place_smelter(49, 40, .West, true)
+    assert w.smelter_accepts(50, 40, .West) && w.smelter_accepts(52, 40, .East)
+    assert w.place(51, 39, .RollerTrough, .North)
+    for _ in 0..travel { w.step_tick() }
+    assert w.cell(49, 40).in_count == 0 && w.cell(52, 40).in_count == 0
+    assert w.cell(51, 39).cargo(0).item is .IronOre && w.cell(51, 40).cargo_count() == 0
+}

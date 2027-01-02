@@ -1,0 +1,157 @@
+namespace sim
+
+priv fn splitter_side(w: World, side: Dir) -> u64 {
+    cell_idx(w.width, (15 + side.dx()).to_u64(), (15 + side.dy()).to_u64())
+}
+
+// Place a receiver on all three other sides. This checks which branches
+// are selected, not just whether cargo eventually finds somewhere to go.
+priv fn check_feed_side(dir: Dir, side: Dir, first: Dir, second: Dir, feeder_last: bool) {
+    let w = World.new_zone1_empty()
+    if feeder_last { assert w.place(15, 15, .Splitter, dir) }
+    for edge in [Dir.North, .East, .South, .West] {
+        let i = splitter_side(w, edge)
+        let travel = if edge == side { side.cw().cw() } else { edge }
+        assert w.place(i % w.width, i / w.width, .RollerTrough, travel)
+    }
+    if !feeder_last { assert w.place(15, 15, .Splitter, dir) }
+    assert w.splitter_arms(15, 15, dir) == SplitterArms { first: first, second: second }
+    let input = splitter_side(w, side)
+    let speed = w.balance.cargo_speed()
+    for i in 0u64..2 {
+        w.cells[input].seed_cargo(Cargo { item: .IronOre, progress: CARGO_TILE - speed - i * CARGO_PITCH })
+    }
+    let pitch = CARGO_PITCH / speed
+    for _ in 0..(CARGO_TILE / speed) { w.step_tick() }
+    assert w.cell(15, 15).cargo_count() == 2
+    w.step_tick()
+    assert w.cells[splitter_side(w, first)].cargo(0).entry_dir == .Some(first)
+    assert w.cells[splitter_side(w, second)].cargo_count() == 0
+    for _ in 0..pitch { w.step_tick() }
+    assert w.cells[splitter_side(w, first)].cargo(0).progress == CARGO_PITCH
+    assert w.cells[splitter_side(w, second)].cargo(0).entry_dir == .Some(second)
+    assert w.cells[splitter_side(w, second)].cargo(0).progress == 0
+    assert w.count_items_in_world() == 2 && w.last_minute(15, 15).iron_ore == 2
+}
+
+test "all four splitter rotations divide a single feed from any side in either build order" {
+    for dir in [Dir.North, .East, .South, .West] {
+        let back = dir.cw().cw()
+        for late in [false, true] {
+            check_feed_side(dir, back, dir, dir.right(), late)
+            check_feed_side(dir, dir.left(), dir, dir.right(), late)
+            check_feed_side(dir, dir, dir.right(), back, late)
+            check_feed_side(dir, dir.right(), dir, back, late)
+        }
+    }
+}
+
+test "only a fixed feeder at the actual machine outlet changes the splitter arms" {
+    let w = World.generate(WorldSettings {})
+    assert w.place(51, 40, .Splitter, .West)
+    let nominal = SplitterArms { first: .West, second: .North }
+    let fed = SplitterArms { first: .North, second: .East }
+    assert w.place_smelter(49, 40, .East, true)
+    assert w.splitter_arms(51, 40, .West) == nominal
+    assert w.remove(49, 40)
+    assert w.place_smelter(49, 40, .East, false)
+    assert w.splitter_arms(51, 40, .West) == fed
+    assert w.projected_splitter_arms(51, 40, .West, .South, .Feeder) == nominal
+    assert w.place(51, 41, .RollerTrough, .North)
+    assert w.splitter_arms(51, 40, .West) == nominal
+    assert w.projected_splitter_arms(51, 40, .West, .South, .Splitter) == fed
+    assert w.place(51, 41, .Splitter, .North)
+    assert w.splitter_arms(51, 40, .West) == fed
+}
+
+test "a blocked Core arm keeps its committed direction through feeder edits and releases exactly once" {
+    let w = World.generate(WorldSettings {})
+    assert w.place(54, 46, .Splitter, .West)
+    assert w.place(53, 46, .RollerTrough, .East)
+    assert w.core_port(.West, 0) == .Some(CorePort { x: 54, y: 46, role: .Input })
+    let i = cell_idx(w.width, 54, 46)
+    w.cells[i].seed_cargo(Cargo { item: .IronPlate, entry_dir: .Some(.East) })
+    let half = PIVOT / w.balance.cargo_speed()
+    for _ in 0..half { w.step_tick() }
+    assert w.cells[i].cargo(0).exit_dir == .Some(.East)
+    w.set_balance(w.balance.with_plate_limit(.Some(0)))
+    assert w.place(53, 46, .Splitter, .West)
+    assert !w.splitter_arms(54, 46, .West).has(.East)
+    for _ in 0..half { w.step_tick() }
+    assert w.cells[i].cargo(0).progress == CARGO_TILE && w.stock(.IronPlate) == 0 && w.plate_waiting()
+    assert w.cells[i].cargo(0).exit_dir == .Some(.East)
+    assert w.place(54, 45, .RollerTrough, .North)
+    seed_ore(mut w, 54, 46)
+    for _ in 0..(2 * half) { w.step_tick() }
+    assert w.cell(54, 45).cargo(0).item is .IronOre
+    assert w.cells[i].cargo_count() == 1 && w.cells[i].cargo(0).exit_dir == .Some(.East)
+    w.set_balance(w.balance.with_plate_limit(.Some(1)))
+    w.step_tick()
+    assert w.stock(.IronPlate) == 1 && w.cells[i].cargo_count() == 0
+    assert w.core_port(.West, 0) == .Some(CorePort { x: 54, y: 46, role: .Idle })
+    assert w.last_minute(54, 46).iron_plate == 1 && w.last_minute(54, 46).iron_ore == 1
+}
+
+test "an unfed Y reserves the free approach to a real smelter intake in every rotation" {
+    for travel in [Dir.North, .East, .South, .West] {
+        let w = World.generate(WorldSettings {})
+        let dir = travel.cw().cw()
+        let port = smelter_ports(53, 42, travel, false).intake
+        let x = (port.x.to_i64() + dir.dx()).to_u64()
+        let y = (port.y.to_i64() + dir.dy()).to_u64()
+        let nominal = SplitterArms { first: dir, second: dir.right() }
+        let ready = SplitterArms { first: dir.right(), second: travel }
+        assert w.splitter_arms(x, y, dir) == nominal
+        assert nominal.open_inlet(dir) == travel
+        assert w.projected_splitter_arms(x, y, dir, travel, .Receiver) == ready
+        assert w.place_smelter(53, 42, travel, true)
+        assert w.splitter_arms(x, y, dir) == nominal
+        assert w.remove(53, 42)
+        assert w.place_smelter(53, 42, travel, false)
+        assert w.splitter_arms(x, y, dir) == ready && ready.open_inlet(dir) == dir
+        assert w.place(x, y, .Splitter, dir)
+        assert w.splitter_arms(x, y, dir) == ready
+        assert w.projected_splitter_arms(x, y, dir, dir, .Feeder) == ready
+        assert w.projected_splitter_arms(x, y, dir, dir, .Splitter) == nominal
+        assert w.projected_splitter_arms(x, y, dir, dir.left(), .Feeder) == nominal
+    }
+}
+
+test "an outgoing belt at the back takes the free Y arm until a feeder or peer fixes the layout" {
+    let w = World.new_zone1_empty()
+    assert w.place(15, 15, .Splitter, .West)
+    assert w.place(16, 15, .RollerTrough, .East)
+    assert w.splitter_arms(15, 15, .West).open_inlet(.West) == .West
+    assert w.place(14, 15, .RollerTrough, .West)
+    let sides = SplitterArms { first: .West, second: .East }
+    assert w.splitter_arms(15, 15, .West) == sides && sides.open_inlet(.West) == .North
+    assert w.place(15, 14, .RollerTrough, .South)
+    assert w.splitter_arms(15, 15, .West) == sides
+    assert w.place(14, 15, .RollerTrough, .East)
+    let nominal = SplitterArms { first: .West, second: .North }
+    assert w.splitter_arms(15, 15, .West) == nominal
+    assert w.remove(15, 14)
+    assert w.remove(14, 15)
+    assert w.place(15, 16, .Splitter, .East)
+    assert w.splitter_arms(15, 15, .West) == nominal
+}
+
+test "the first ore enters the near furnace after the suggested inlet belt is built and removed" {
+    let w = World.generate(WorldSettings {})
+    assert w.place_smelter(54, 40, .East, false)
+    let ready = SplitterArms { first: .North, second: .East }
+    assert w.splitter_arms(53, 40, .West) == ready
+    assert w.place(53, 40, .Splitter, .West)
+    assert w.place(52, 40, .RollerTrough, .East)
+    seed_ore(mut w, 52, 40)
+    let travel = CARGO_TILE / w.balance.cargo_speed()
+    for _ in 0..travel { w.step_tick() }
+    assert w.cell(53, 40).cargo(0).entry_dir == .Some(.East)
+    assert w.remove(52, 40)
+    assert w.splitter_arms(53, 40, .West) == ready
+    for _ in 0..travel { w.step_tick() }
+    assert w.cell(54, 40).worked && w.cell(54, 40).in_count == 1
+    assert w.last_minute(53, 40).iron_ore == 1 && w.recovered_count() == 0
+    assert w.remove(54, 40)
+    assert !w.splitter_arms(53, 40, .West).has(.East)
+}

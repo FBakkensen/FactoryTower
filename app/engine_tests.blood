@@ -827,6 +827,438 @@ test "splitter deck leaves only the left-hand port closed in every direction" {
     }
 }
 
+test "side-fed splitter paints the feeder and both exits in every rotation" {
+    let tile = tile_pos(15, 15)
+    let ports: Vec<Port> = []
+    for dir in [sim.Dir.North, .East, .South, .West] {
+        let w = sim.World.new_zone1_empty()
+        assert w.place(15, 15, .Splitter, dir)
+        assert splitter_deck(w, tile, dir) == dir
+        let feed = dir.right()
+        assert w.place((tile.x - feed.dx()).to_u64(), (tile.y - feed.dy()).to_u64(), .RollerTrough, feed)
+        assert splitter_deck(w, tile, dir) == dir.left()
+        splitter_ports(w, tile, dir, false, mut ports)
+        assert ports.len() == 3
+        for port in ports {
+            assert port.output == (port.side == dir || port.side == dir.right())
+            assert port.connected == (port.side == dir.left())
+        }
+        // A feeder occupying either configured outlet leaves two visible
+        // exits. Both must be on the painted Y and away from the source.
+        for facing in [dir.left(), dir.cw().cw()] {
+            splitter_ports(w, tile, facing, false, mut ports)
+            assert ports.len() == 3 && splitter_deck(w, tile, facing) == facing
+            for port in ports {
+                assert port.side != facing.left()
+                assert port.output == (port.side != dir.left())
+                assert port.connected == (port.side == dir.left())
+            }
+        }
+    }
+}
+
+test "each feeder sees exactly three distinct painted exit pairs across four splitter rotations" {
+    let tile = tile_pos(15, 15)
+    let dirs: Vec<sim.Dir> = [.North, .East, .South, .West]
+    let ports: Vec<Port> = []
+    for feeder in dirs {
+        let w = sim.World.new_zone1_empty()
+        assert w.place((tile.x + feeder.dx()).to_u64(), (tile.y + feeder.dy()).to_u64(), .RollerTrough, feeder.cw().cw())
+        let missing: Vec<sim.Dir> = []
+        for dir in dirs {
+            let deck = splitter_deck(w, tile, dir)
+            let closed = deck.left()
+            assert closed != feeder
+            if !missing.contains(closed) { missing.push(closed) }
+            let arms = w.splitter_arms(15, 15, dir)
+            // The same missing edge on the Y and the same incoming side
+            // determine exactly one pair, regardless of the R rotation.
+            for side in dirs { assert arms.has(side) == (side != feeder && side != closed) }
+            for installed in [false, true] {
+                if installed { assert w.place(15, 15, .Splitter, dir) }
+                assert splitter_deck(w, tile, dir) == deck
+                splitter_ports(w, tile, dir, !installed, mut ports)
+                assert ports.len() == 3
+                for p in ports {
+                    assert p.side != closed && p.output == arms.has(p.side)
+                    assert p.connected == (p.side == feeder)
+                }
+            }
+        }
+        assert missing.len() == 3
+    }
+}
+
+test "splitter ghost owns one intake arrow while rotating beside the smelter" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    assert w.place_smelter(52, 40, .East, false)
+    let tile = tile_pos(51, 40)
+    let ports: Vec<Port> = []
+    for installed in [false, true] {
+        if installed {
+            assert w.place(51, 40, .Splitter, .West)
+            assert w.place(50, 40, .RollerTrough, .East)
+            assert w.place(51, 39, .RollerTrough, .North)
+        }
+        for dir in [sim.Dir.West, .North, .East, .South] {
+            let hv = WorldHover { active: true, show_ghost: true, tool: .Splitter, gx: 51, gy: 40, dir: dir }
+            let .Some(plan) = splitter_preview(w, hv) else { assert false; return }
+            splitter_ports(w, plan.tile, plan.dir, true, mut ports)
+            let sockets = 0u64
+            for port in ports {
+                if port.belt == tile {
+                    sockets += 1
+                    assert port.side == .West && !port.output
+                    assert port.connected == (dir != .South)
+                } else {
+                    assert port.side != .East
+                    if installed && port.side == .West { assert !port.output && port.connected }
+                }
+            }
+            assert sockets == 1
+            splitter_ports(w, tile, dir, false, mut ports)
+            for port in ports { assert port.side != .East }
+            if installed { assert w.cell(51, 40).dir == .West }
+        }
+    }
+}
+
+test "a fixed feeder keeps the painted direct lane in either build order and restores its inlet on removal" {
+    let tile = tile_pos(51, 40)
+    let ports: Vec<Port> = []
+    for feeder_first in [false, true] {
+        let w = sim.World.generate(sim.WorldSettings {})
+        if feeder_first { assert w.place(50, 40, .RollerTrough, .East) }
+        assert w.place(51, 40, .Splitter, .West)
+        if !feeder_first { assert w.place(50, 40, .RollerTrough, .East) }
+        assert w.place(51, 39, .RollerTrough, .North)
+        ports.clear()
+        preview_ports(w, tile_pos(52, 40), .Smelter, .East, false, mut ports)
+        assert ports[0].connected && ports[0].belt == tile && !ports[0].output
+        assert w.place_smelter(52, 40, .East, false)
+        for fed in [true, false] {
+            if !fed { assert w.remove(50, 40) }
+            assert has_feeder(w, 52, 40, .East)
+            assert has_feeder(w, 51, 39, .North)
+            network_ports(w, tile_pos(52, 40), w.cell(52, 40), mut ports)
+            assert ports[0].connected && ports[0].belt == tile
+            splitter_ports(w, tile, .West, true, mut ports)
+            let direct = false
+            let inlet = false
+            for port in ports {
+                if port.belt == tile {
+                    assert !port.output && port.side == .West && port.connected
+                    direct = true
+                } else if port.belt == tile_pos(50, 40) {
+                    assert !port.output && port.connected == fed
+                    inlet = true
+                }
+            }
+            assert direct && inlet
+        }
+    }
+}
+
+test "the unfed Y suggests the opposite inlet until the player previews another feed" {
+    let fork = tile_pos(53, 40)
+    let ports: Vec<Port> = []
+    for feeder in [sim.Dir.West, .North, .South] {
+        let w = sim.World.generate(sim.WorldSettings {})
+        assert w.place_smelter(54, 40, .East, false)
+        let live = SplitterPreview { tile: fork, dir: .West }
+        for placed in [false, true] {
+            if placed { assert w.place(53, 40, .Splitter, .West) }
+            projected_ports(w, live, true, mut ports)
+            assert ports.len() == 3
+            for p in ports {
+                if p.belt == fork { assert !p.output && p.connected && p.side == .West }
+                else if p.side == .West { assert !p.output && !p.connected }
+                else { assert p.side == .North && p.output && !p.connected }
+            }
+        }
+        let hv = WorldHover { active: true, show_ghost: true, tool: .RollerTrough,
+            gx: (fork.x + feeder.dx()).to_u64(), gy: (fork.y + feeder.dy()).to_u64(), dir: feeder.cw().cw() }
+        let .Some(peer) = plan_at(peer_previews(w, hv, .None), fork) else { assert false; return }
+        let arms = projected_arms(w, peer)
+        assert !arms.has(feeder) && arms.has(.East) == (feeder != .South)
+        let deck = projected_deck(w, peer)
+        projected_ports(w, peer, true, mut ports)
+        let socket = false
+        for p in ports {
+            assert p.belt != tile_pos(hv.gx, hv.gy)
+            if p.belt == fork {
+                socket = true
+                assert !p.output && p.connected == (feeder != .South)
+            }
+        }
+        assert socket && w.cell(hv.gx, hv.gy).build is .Empty
+        hv.show_ghost = false
+        assert peer_previews(w, hv, .None).is_empty()
+        assert projected_arms(w, live).has(.East)
+        assert w.place(hv.gx, hv.gy, .RollerTrough, hv.dir)
+        assert projected_arms(w, live) == arms && projected_deck(w, live) == deck
+    }
+}
+
+test "occupying a suggested inlet changes the blueprint before the click" {
+    let fork = tile_pos(53, 40)
+    for tool in [sim.BuildKind.Splitter, .RollerTrough] {
+        let w = sim.World.generate(sim.WorldSettings {})
+        assert w.place_smelter(54, 40, .East, false)
+        assert w.place(53, 40, .Splitter, .West)
+        let live = SplitterPreview { tile: fork, dir: .West }
+        assert projected_arms(w, live).open_inlet(.West) == .West
+        let hv = WorldHover { active: true, show_ghost: true, tool: tool,
+            gx: 52, gy: 40, dir: if tool is .Splitter { .East } else { .West } }
+        let peers = peer_previews(w, hv, splitter_preview(w, hv))
+        let .Some(peer) = plan_at(peers, fork) else { assert false; return }
+        let ports: Vec<Port> = []
+        projected_ports(w, peer, true, mut ports)
+        let socket = false
+        let north_inlet = false
+        for port in ports {
+            if port.belt == fork {
+                socket = true
+                assert port.connected == (tool is .RollerTrough)
+            }
+            if port.side == .North { north_inlet = !port.output && !port.connected }
+        }
+        assert socket && north_inlet == (tool is .RollerTrough)
+        let projected = projected_arms(w, peer)
+        assert w.place(52, 40, tool, hv.dir)
+        assert projected_arms(w, live) == projected
+    }
+}
+
+test "one splitter ghost updates both adjacent unfed junctions" {
+    let w = sim.World.new_zone1_empty()
+    assert w.place(10, 15, .RollerTrough, .West)
+    assert w.place(11, 15, .Splitter, .East)
+    assert w.place(13, 15, .Splitter, .West)
+    assert w.place(14, 15, .RollerTrough, .East)
+    let hv = WorldHover { active: true, show_ghost: true, tool: .Splitter, gx: 12, gy: 15, dir: .North }
+    let peers = peer_previews(w, hv, splitter_preview(w, hv))
+    assert peers.len() == 2
+    for peer in peers {
+        assert projected_arms(w, peer).has(peer.dir)
+        assert !w.splitter_arms(peer.tile.x.to_u64(), 15, peer.dir).has(peer.dir)
+    }
+}
+
+test "a feeder edit updates the installed and preview splitter aprons together" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    assert w.place_smelter(53, 42, .West, false)
+    assert w.place(55, 43, .Splitter, .East)
+    let plan = SplitterPreview { tile: tile_pos(55, 43), dir: .East }
+    for stage in 0u64..3 {
+        if stage == 1 {
+            let hv = WorldHover { active: true, show_ghost: true, tool: .RollerTrough, gx: 55, gy: 42, dir: .South }
+            let .Some(peer) = plan_at(peer_previews(w, hv, .None), plan.tile) else { assert false; return }
+            assert splitter_ends(w, peer).east == 0.0
+            assert w.place(55, 42, .RollerTrough, .South)
+        }
+        if stage == 2 { assert w.remove(55, 42) }
+        let ends: Map<TilePos, BeltEnds> = Map.new()
+        machine_end(w, tile_pos(53, 42), w.cell(53, 42), mut ends)
+        assert ends.contains(plan.tile) == (stage != 1)
+        assert (splitter_ends(w, plan).east > 0.0) == (stage != 1)
+    }
+}
+
+test "smelter ghost replaces the splitter cue only at its own socket" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    let tile = tile_pos(51, 40)
+    let ui = UiState.new_default()
+    ui.tool = .Smelter
+    ui.machine_anchor = tile_pos(52, 40)
+    let arms: Vec<Port> = []
+    for dir in [sim.Dir.West, .North] {
+        assert w.place(51, 40, .Splitter, dir)
+        ui.ports.clear()
+        preview_ports(w, ui.machine_anchor, .Smelter, .East, false, mut ui.ports)
+        assert ui.ports[0].connected
+        let plans: Vec<SplitterPreview> = []
+        machine_peers(w, ui, mut plans)
+        let .Some(peer) = plan_at(plans, tile) else { assert false; return }
+        assert peer.tile == tile && projected_arms(w, peer).has(.East)
+        projected_ports(w, peer, true, mut arms)
+        assert arms.len() == 2
+        for port in arms {
+            assert port.side != .East && !preview_socket(tile, port, ui.ports)
+            if port.side == .West { assert !port.output && !port.connected }
+        }
+    }
+}
+
+test "a north facing smelter ghost feeds the splitter at its actual outlet" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    assert w.place(53, 41, .Splitter, .West)
+    assert w.place(54, 41, .RollerTrough, .East)
+    let ui = UiState.new_default()
+    ui.tool = .Smelter
+    ui.place_dir = .North
+    ui.machine_anchor = tile_pos(53, 42)
+    let fork = tile_pos(53, 41)
+    let plans: Vec<SplitterPreview> = []
+    let ports: Vec<Port> = []
+    for mirrored in [true, false] {
+        plans.clear()
+        ui.ports.clear()
+        ui.machine_mirrored = mirrored
+        preview_ports(w, ui.machine_anchor, ui.tool, ui.place_dir, mirrored, mut ui.ports)
+        machine_peers(w, ui, mut plans)
+        if mirrored {
+            assert plans.is_empty()
+            continue
+        }
+        let .Some(peer) = plan_at(plans, fork) else { assert false; return }
+        assert peer.incoming && peer.changed_side == .Some(.South)
+        let arms = projected_arms(w, peer)
+        assert arms.has(.West) && arms.has(.North) && !arms.has(.East)
+        projected_ports(w, peer, true, mut ports)
+        assert ports.len() == 2
+        for port in ports { assert port.output && arms.has(port.side) }
+        assert w.splitter_arms(53, 41, .West).has(.East)
+        assert w.place_smelter(53, 42, .North, false)
+        assert w.splitter_arms(53, 41, .West) == arms
+    }
+}
+
+test "a belt ghost with another incoming line leaves one mark at the splitter exit" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    assert w.place_smelter(54, 40, .East, false)
+    assert w.place(53, 40, .Splitter, .West)
+    let hv = WorldHover { active: true, show_ghost: true, tool: .RollerTrough, gx: 52, gy: 40, dir: .North }
+    let ports: Vec<Port> = []
+    for merging in [false, true] {
+        if merging { assert w.place(52, 41, .RollerTrough, .North) }
+        let .Some(peer) = plan_at(peer_previews(w, hv, .None), tile_pos(53, 40)) else { assert false; return }
+        assert (belt_ghost_input(w, hv) == .North) == merging
+        projected_ports(w, peer, true, mut ports)
+        ports.retain { p => p.belt == tile_pos(52, 40) }
+        if merging {
+            assert ports.len() == 1
+            assert ports[0].side == .West && ports[0].output && ports[0].connected
+            assert !belt_preview_covers(w, hv, ports[0])
+        } else {
+            assert ports.is_empty() && belt_ghost_marks(w, hv, .West)
+        }
+    }
+}
+
+test "splitter replacement apron follows the proposed smelter connection in both directions" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    assert w.place_smelter(53, 42, .West, false)
+    let tile = tile_pos(55, 43)
+    for installed in [sim.Dir.West, .North] {
+        assert w.place(55, 43, .Splitter, installed)
+        let ends: Map<TilePos, BeltEnds> = Map.new()
+        machine_end(w, tile_pos(53, 42), w.cell(53, 42), mut ends)
+        assert ends.contains(tile) == (installed == .West)
+        for dir in [sim.Dir.West, .North, .East, .South] {
+            let mask = splitter_ends(w, SplitterPreview { tile: tile, dir: dir })
+            assert (mask.east > 0.0) == (dir != .North)
+            assert mask.south == 0.0
+            assert w.cell(55, 43).dir == installed
+        }
+    }
+}
+
+test "a replacement splitter previews the shared edge without inheriting the old belt direction" {
+    let w = sim.World.new_zone1_empty()
+    assert w.place(11, 15, .RollerTrough, .East)
+    assert w.place(12, 15, .Splitter, .West)
+    let ports: Vec<Port> = []
+    for installed in [false, true] {
+        if installed { assert w.place(11, 15, .Splitter, .East) }
+        splitter_ports(w, tile_pos(11, 15), .East, true, mut ports)
+        ports.retain { p => p.shared }
+        assert ports.len() == 2
+        assert has_feeder(w, 11, 15, .West) == installed
+        assert has_feeder(w, 13, 15, .East) != installed
+    }
+}
+
+test "replacing a fixed feeder previews the downstream splitter and its smelter in both screen directions" {
+    for near in [false, true] {
+        let w = sim.World.generate(sim.WorldSettings {})
+        let base = if near { tile_pos(53, 42) } else { tile_pos(54, 40) }
+        let fork = if near { tile_pos(55, 43) } else { tile_pos(53, 40) }
+        let belt = if near { tile_pos(56, 43) } else { tile_pos(52, 40) }
+        let dir: sim.Dir = if near { .West } else { .East }
+        let facing = dir.cw().cw()
+        assert w.place_smelter(base.x.to_u64(), base.y.to_u64(), dir, false)
+        assert w.place(fork.x.to_u64(), fork.y.to_u64(), .Splitter, facing)
+        assert w.place(belt.x.to_u64(), belt.y.to_u64(), .RollerTrough, dir)
+        let live = SplitterPreview { tile: fork, dir: facing }
+        assert projected_arms(w, live).has(dir)
+        assert (splitter_ends(w, live).east > 0.0) == near
+        let hv = WorldHover { active: true, show_ghost: true, tool: .Splitter, dir: dir,
+            gx: belt.x.to_u64(), gy: belt.y.to_u64() }
+        let .Some(peer) = plan_at(peer_previews(w, hv, splitter_preview(w, hv)), fork) else { assert false; return }
+        assert peer.tile == fork && peer.incoming
+        let arms = projected_arms(w, peer)
+        assert arms.has(facing) && arms.has(facing.right()) && !arms.has(dir)
+        let ports: Vec<Port> = []
+        projected_ports(w, peer, true, mut ports)
+        let intake = false
+        let branch = false
+        for port in ports {
+            assert port.belt != belt
+            if port.belt == fork {
+                assert !port.output && !port.connected && port.side == facing
+                intake = true
+            } else if port.output && port.side == facing.right() { branch = true }
+        }
+        assert intake && branch && splitter_ends(w, peer).east == 0.0
+        assert w.cell(hv.gx, hv.gy).build is .RollerTrough && projected_arms(w, live).has(dir)
+        assert w.place(hv.gx, hv.gy, .Splitter, dir)
+        assert projected_arms(w, live) == arms
+        assert splitter_ends(w, live).east == 0.0
+        assert peer_previews(w, hv, splitter_preview(w, hv)).is_empty()
+    }
+}
+
+test "copying either opposed splitter preserves both offset arrows" {
+    let w = sim.World.new_zone1_empty()
+    assert w.place(11, 15, .Splitter, .East)
+    assert w.place(12, 15, .Splitter, .West)
+    let ports: Vec<Port> = []
+    for x in [11u64, 12u64] {
+        let dir = w.cell(x, 15).dir
+        splitter_ports(w, tile_pos(x, 15), dir, true, mut ports)
+        ports.retain { p => p.shared }
+        assert ports.len() == 2 && ports[0].output && ports[1].output
+        assert ports[0].side == ports[1].side.cw().cw()
+        let a = port_position(ports[0])
+        let b = port_position(ports[1])
+        let dx = a.x - b.x
+        let dy = a.y - b.y
+        assert dx * dx + dy * dy > 2.0 * 23.0 * 23.0
+        let mask = splitter_ends(w, SplitterPreview { tile: tile_pos(x, 15), dir: dir })
+        assert mask.east == 0.0 && mask.south == 0.0
+    }
+}
+
+test "belt ghost owns only a shared splitter edge including the incoming side of a bend" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    assert w.place(51, 40, .Splitter, .North)
+    let ports: Vec<Port> = []
+    splitter_ports(w, tile_pos(51, 40), .North, false, mut ports)
+    for dir in [sim.Dir.West, .East, .South, .North] {
+        let hv = WorldHover { active: true, show_ghost: true, tool: .RollerTrough, gx: 52, gy: 40, dir: dir }
+        for arm in ports {
+            assert belt_preview_covers(w, hv, arm) == (arm.side == .East)
+            hv.show_ghost = false
+            assert !belt_preview_covers(w, hv, arm)
+            hv.show_ghost = true
+        }
+    }
+    assert w.place(52, 40, .RollerTrough, .West)
+    let hv = WorldHover { active: true, show_ghost: true, tool: .RollerTrough, gx: 52, gy: 40, dir: .West }
+    for arm in ports { assert !belt_preview_covers(w, hv, arm) }
+}
+
 test "smelter smoke starts on both rims and mirrors with the building" {
     let dirs: Vec<sim.Dir> = [.East, .South, .West, .North]
     for dir in dirs {
@@ -1954,10 +2386,16 @@ test "see-through sorts cargo across both seams of the revealed belt and only on
     for i in 1..visible.len() { assert visible[i - 1].pos.y <= visible[i].pos.y }
 }
 
-test "see-through shows both arrows on a shared splitter edge without overlap" {
+test "machine feed gets one arrow until a second feeder restores explicit shared arms" {
     let w = loaded_machine(.Smelter, .East)
     assert w.place(16, 15, .Splitter, .South)
     let ports: Vec<Port> = []
+    connected_ports(w, tile_pos(15, 15), w.cell(15, 15), mut ports)
+    assert ports.len() == 1 && ports[0].output && !ports[0].shared
+    assert has_feeder(w, 16, 14, .North)
+    assert w.place(17, 15, .RollerTrough, .West)
+    assert !has_feeder(w, 16, 14, .North)
+    ports.clear()
     connected_ports(w, tile_pos(15, 15), w.cell(15, 15), mut ports)
     assert ports.len() == 2 && ports[0].output != ports[1].output
     for port in ports {

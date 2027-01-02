@@ -424,6 +424,10 @@ priv fn smelter_feeds(w: sim.World, x: u64, y: u64, travel: sim.Dir) -> bool {
 
 /// Does a neighbor send cargo into this tile along the given travel direction?
 priv fn has_feeder(w: sim.World, x: i64, y: i64, d: sim.Dir) -> bool {
+    feeds_tile(w, x, y, d, .None)
+}
+
+priv fn feeds_tile(w: sim.World, x: i64, y: i64, d: sim.Dir, proposed: Option<sim.SplitterNeighbor>) -> bool {
     let nx = x - d.dx()
     let ny = y - d.dy()
     if !sim.in_bounds(w.width, w.height, nx, ny) { return false }
@@ -432,7 +436,13 @@ priv fn has_feeder(w: sim.World, x: i64, y: i64, d: sim.Dir) -> bool {
     match src.build {
         .Smelter | .Miner => src.dir == d && machine_outlet(w, nx.to_u64(), ny.to_u64(), src) == tile_pos(nx.to_u64(), ny.to_u64()),
         .RollerTrough => src.dir == d,
-        .Splitter => src.dir == d || src.dir.right() == d,
+        // A splitter ghost replacing a belt no longer supplies its old
+        // fixed feed to the neighboring splitter on this shared edge.
+        .Splitter => if proposed is .Some(edge) {
+            w.projected_splitter_arms(nx.to_u64(), ny.to_u64(), src.dir, d, edge).has(d)
+        } else {
+            w.splitter_arms(nx.to_u64(), ny.to_u64(), src.dir).has(d)
+        },
         _ => false,
     }
 }
@@ -1399,6 +1409,101 @@ pub fn splitter_sprite(dir: sim.Dir) -> SplitterSprite {
     }
 }
 
+// Prefer both active exits when another splitter can also feed a side.
+// A feed on the missing left edge can replace an unused back arm.
+priv fn splitter_deck(w: sim.World, tile: TilePos, dir: sim.Dir) -> sim.Dir {
+    projected_deck(w, SplitterPreview { tile: tile, dir: dir })
+}
+
+@derive(Copy)
+priv struct SplitterPreview {
+    tile: TilePos,
+    dir: sim.Dir,
+    changed_side: Option<sim.Dir> = .None,
+    neighbor: sim.SplitterNeighbor = .Splitter,
+    incoming: bool = false,
+    show_exit: bool = false,
+}
+
+priv fn splitter_preview(w: sim.World, hv: WorldHover) -> Option<SplitterPreview> {
+    if !hv.active || !hv.show_ghost || !(hv.tool is .Splitter) || !w.can_place(hv.gx, hv.gy, .Splitter) {
+        return .None
+    }
+    .Some(SplitterPreview { tile: tile_pos(hv.gx, hv.gy), dir: hv.dir })
+}
+
+// A single tile can touch up to four splitters. An outgoing belt can
+// occupy a suggested inlet, and a second splitter cancels inference.
+priv fn peer_previews(w: sim.World, hv: WorldHover, split: Option<SplitterPreview>) -> Vec<SplitterPreview> {
+    let peers: Vec<SplitterPreview> = []
+    if !hv.active || !hv.show_ghost || hv.gx >= w.width || hv.gy >= w.height { return peers }
+    let old = w.building_cell(hv.gx, hv.gy)
+    if split.is_none() && (!(hv.tool is .RollerTrough) || !(old.build is .Empty) ||
+        !w.can_place(hv.gx, hv.gy, .RollerTrough)) { return peers }
+    for travel in [sim.Dir.North, .East, .South, .West] {
+        let next = TilePos { x: hv.gx.to_i64() + travel.dx(), y: hv.gy.to_i64() + travel.dy() }
+        if !sim.in_bounds(w.width, w.height, next.x, next.y) { continue }
+        let x = next.x.to_u64()
+        let y = next.y.to_u64()
+        let c = w.cell(x, y)
+        if !(c.build is .Splitter) || !sim.same_transport_level(old, c) { continue }
+        let incoming = if split is .Some(plan) { projected_arms(w, plan).has(travel) } else { hv.dir == travel }
+        let neighbor: sim.SplitterNeighbor = if split.is_some() { .Splitter } else if incoming { .Feeder } else { .Receiver }
+        let side = travel.cw().cw()
+        let peer = SplitterPreview { tile: next, dir: c.dir, changed_side: .Some(side),
+            neighbor: neighbor, incoming: incoming,
+            show_exit: neighbor is .Receiver && !belt_ghost_marks(w, hv, side) }
+        if neighbor is .Feeder || (old.build is .RollerTrough && old.dir == travel) ||
+            (peer.show_exit && projected_arms(w, peer).has(side)) ||
+            projected_arms(w, peer) != w.splitter_arms(x, y, c.dir) {
+            peers.push(peer)
+        }
+    }
+    peers
+}
+
+priv fn plan_at(plans: Vec<SplitterPreview>, tile: TilePos) -> Option<SplitterPreview> {
+    for plan in plans { if plan.tile == tile { return .Some(plan) } }
+    .None
+}
+
+priv fn machine_peers(w: sim.World, ui: UiState, mut plans: Vec<SplitterPreview>) {
+    let base = ui.machine_anchor
+    if !sim.in_bounds(w.width, w.height, base.x, base.y) ||
+        !w.can_place(base.x.to_u64(), base.y.to_u64(), ui.tool) { return }
+    // The preview may append comparison arrows from neighboring machines.
+    // Only the machine's own intake and outlet can change a splitter.
+    let sockets = if ui.tool is .Smelter { 2u64 } else { 1u64 }
+    for i in 0..std.num.min(sockets, ui.ports.len()) {
+        let port = ui.ports[i]
+        let next = port.belt
+        if !sim.in_bounds(w.width, w.height, next.x, next.y) { continue }
+        let c = w.cell(next.x.to_u64(), next.y.to_u64())
+        if !(c.build is .Splitter) { continue }
+        plans.push(SplitterPreview { tile: next, dir: c.dir, changed_side: .Some(port.side.cw().cw()),
+            neighbor: if port.output { .Feeder } else { .Receiver }, incoming: port.output })
+    }
+}
+
+priv fn projected_arms(w: sim.World, plan: SplitterPreview) -> sim.SplitterArms {
+    let x = plan.tile.x.to_u64()
+    let y = plan.tile.y.to_u64()
+    if plan.changed_side is .Some(side) {
+        return w.projected_splitter_arms(x, y, plan.dir, side, plan.neighbor)
+    }
+    w.splitter_arms(x, y, plan.dir)
+}
+
+priv fn projected_deck(w: sim.World, plan: SplitterPreview) -> sim.Dir {
+    let dir = plan.dir
+    let left = if plan.changed_side == .Some(dir.left()) { plan.incoming }
+        else { feeds_tile(w, plan.tile.x, plan.tile.y, dir.right(), .Some(.Splitter)) }
+    let back = if plan.changed_side == .Some(dir.cw().cw()) { plan.incoming }
+        else { feeds_tile(w, plan.tile.x, plan.tile.y, dir, .Some(.Splitter)) }
+    if left && !back && !projected_arms(w, plan).has(dir.cw().cw()) { return dir.left() }
+    dir
+}
+
 priv const SMELTER_W: f32 = 248.0
 priv const SMELTER_H: f32 = 233.5
 // The compact demo keeps its approved scale. In generated play the
@@ -1483,6 +1588,7 @@ priv struct Port {
     lift: f32 = 0.0,
     connected: bool = true,
     direct: bool = false,
+    small: bool = false,
 }
 
 // Splitter arrows have the same side, facing machines have opposite sides.
@@ -1564,7 +1670,8 @@ priv fn machine_port(w: sim.World, base: TilePos, dir: sim.Dir, mirrored: bool, 
                 direct = neighbor.build is .Miner && neighbor.dir == dir && neighbor.resource() is .IronOre &&
                     machine_outlet(w, next.x.to_u64(), next.y.to_u64(), neighbor) == next
                 connected = direct || (neighbor.build is .RollerTrough && neighbor.dir == dir) ||
-                    (neighbor.build is .Splitter && (neighbor.dir == dir || neighbor.dir.right() == dir))
+                    (neighbor.build is .Splitter && w.projected_splitter_arms(next.x.to_u64(), next.y.to_u64(),
+                        neighbor.dir, dir, .Receiver).has(dir))
             }
         }
     }
@@ -2067,6 +2174,28 @@ priv fn core_ends(w: sim.World, mut ends: Map<TilePos, BeltEnds>) {
     }
 }
 
+// Only the ghost deck follows the proposed sockets. Cargo still travels
+// through the installed machine ends, including their original shadows.
+priv fn splitter_ends(w: sim.World, plan: SplitterPreview) -> BeltEnds {
+    let mask = BeltEnds {}
+    let ports: Vec<Port> = []
+    projected_ports(w, plan, true, mut ports)
+    for port in ports {
+        if !port.connected || port.belt != plan.tile || port.shared ||
+            !(port.side == .East || port.side == .South) { continue }
+        let x = (plan.tile.x - port.side.dx()).to_u64()
+        let y = (plan.tile.y - port.side.dy()).to_u64()
+        let c = w.building_cell(x, y)
+        let width = apron_inset(c.dir, c.mirrored)
+        if c.build is .Core && w.core_site is .Some(site) {
+            let middle = if port.side == .East { y == site.y } else { x == site.x }
+            width = if middle { 23.0 } else { 22.0 }
+        } else if !large_machine(c.build, w) { continue }
+        if port.side == .East { mask.east = width } else { mask.south = width }
+    }
+    mask
+}
+
 // The 384×367 end has 72 more rows above the 384×295 apron. Match
 // their lower edges and crop only the section behind the near pillar.
 // On a turn or junction the shorter section tucks under the round deck.
@@ -2079,17 +2208,30 @@ priv fn draw_apron_end(p: Vec2, flip: i32, width: f32, short: bool, opacity: f32
                             0.0, flip, 1.0, 1.0, 1.0, opacity)
 }
 
-priv fn draw_transport(w: sim.World, x: u64, y: u64, c: sim.Cell, ends: Map<TilePos, BeltEnds>) needs { GpuHost } {
+priv fn draw_ends(p: Vec2, mask: BeltEnds, short: bool, opacity: f32) needs { GpuHost } {
+    if mask.east > 0.0 { draw_apron_end(p, 0, mask.east, short, opacity) }
+    if mask.south > 0.0 { draw_apron_end(p, 1, mask.south, short, opacity) }
+}
+
+priv fn draw_transport(w: sim.World, x: u64, y: u64, cell: sim.Cell, ends: Map<TilePos, BeltEnds>, plans: Vec<SplitterPreview>) needs { GpuHost } {
+    let c = cell
     if c.build is .RollerTrough || c.build is .Splitter {
+        let apron = ends.lookup(tile_pos(x, y))
+        let deck = c.dir
+        if plan_at(plans, tile_pos(x, y)) is .Some(plan) {
+            c.build = .Splitter
+            c.dir = plan.dir
+            apron = .Some(splitter_ends(w, plan))
+            deck = projected_deck(w, plan)
+        } else if c.build is .Splitter { deck = splitter_deck(w, tile_pos(x, y), c.dir) }
         let p = surface_to_world(w, x.to_f32() + 0.5, y.to_f32() + 0.5)
         let corner = (c.build is .RollerTrough) && !c.is_bridge && is_belt_corner(w, x, y, c.dir)
-        if ends.lookup(tile_pos(x, y)) is .Some(mask) {
+        if apron is .Some(mask) {
             let short = corner || c.build is .Splitter || c.is_bridge
-            if mask.east > 0.0 { draw_apron_end(p, 0, mask.east, short, 1.0) }
-            if mask.south > 0.0 { draw_apron_end(p, 1, mask.south, short, 1.0) }
+            draw_ends(p, mask, short, 1.0)
             if !short { return }
         }
-        draw_building_sprite(w, c.build, c.dir, c.is_bridge, corner, p.x, p.y, 1.0, 1.0, 1.0, 1.0)
+        draw_building_sprite(w, c.build, deck, c.is_bridge, corner, p.x, p.y, 1.0, 1.0, 1.0, 1.0)
     }
 }
 
@@ -2616,7 +2758,7 @@ priv fn draw_ports(ports: Vec<Port>) -> bool needs { GpuHost } {
     let output_connected = false
     for port in ports {
         let p = port_position(port)
-        let size: f32 = if port.shared || port.facing_machine { 23.0 } else if port.preview_pair { 44.0 } else { 34.0 }
+        let size: f32 = if port.shared || port.facing_machine || port.small { 23.0 } else if port.preview_pair { 44.0 } else { 34.0 }
         let dir = if port.output { port.side } else { port.side.cw().cw() }
         let amber = port.output || port.direct
         output_connected = output_connected || (port.output && port.connected)
@@ -2707,11 +2849,128 @@ priv fn preview_replaces(p: Port, preview: Vec<Port>) -> bool {
     false
 }
 
-priv fn draw_network_ports(w: sim.World, machines: Vec<TilePos>, previewing: bool, preview: Vec<Port>) needs { GpuHost } {
+// A splitter uses the machine's own arrow on a shared edge. For a ghost
+// (including a replacement), evaluate that socket against the proposed
+// exits instead of the transport that is still running underneath.
+priv fn splitter_ports(w: sim.World, tile: TilePos, dir: sim.Dir, sockets: bool, mut ports: Vec<Port>) {
+    projected_ports(w, SplitterPreview { tile: tile, dir: dir }, sockets, mut ports)
+}
+
+priv fn projected_ports(w: sim.World, plan: SplitterPreview, sockets: bool, mut ports: Vec<Port>) {
+    ports.clear()
+    let tile = plan.tile
+    let dir = plan.dir
+    let source = w.cell(tile.x.to_u64(), tile.y.to_u64())
+    let arms = projected_arms(w, plan)
+    let fed = plan.incoming
+    for side in [sim.Dir.North, .East, .South, .West] {
+        let next = TilePos { x: tile.x + side.dx(), y: tile.y + side.dy() }
+        let inward = side.cw().cw()
+        let exit = arms.has(side)
+        // A belt merging two lines can only mark one incoming side.
+        // Keep the other exit visible on the feeder's own edge.
+        if plan.changed_side == .Some(side) {
+            if plan.show_exit && exit {
+                ports.push(Port { belt: next, side: side, output: true, shared: false, small: true })
+            }
+            continue
+        }
+        let connected = false
+        let opposed = false
+        if sim.in_bounds(w.width, w.height, next.x, next.y) {
+            let x = next.x.to_u64()
+            let y = next.y.to_u64()
+            let neighbor = w.building_cell(x, y)
+            let level = sim.same_transport_level(source, neighbor)
+            // A belt pointing into the fork can never take a return trip.
+            let feeds = feeds_tile(w, tile.x, tile.y, inward, .Some(.Splitter))
+            if feeds && !(neighbor.build is .Splitter) {
+                fed = true
+                if neighbor.build is .RollerTrough {
+                    ports.push(Port { belt: next, side: side, output: false, shared: false, small: true })
+                } else if sockets {
+                    ports.push(Port { belt: tile, side: inward, output: true, shared: false })
+                }
+                continue
+            }
+            if level && ((neighbor.build is .Smelter && w.smelter_accepts(x, y, side)) ||
+                (neighbor.build is .Core && exit)) {
+                if sockets {
+                    ports.push(Port { belt: tile, side: inward, output: false, connected: exit, shared: false })
+                }
+                continue
+            }
+            if feeds {
+                // The preview owns this edge, so restore the peer's
+                // offset arrow too when both splitters point at it.
+                opposed = exit
+                fed = true
+                if sockets && exit {
+                    ports.push(Port { belt: tile, side: inward, output: true, shared: true })
+                } else if sockets {
+                    ports.push(Port { belt: next, side: side, output: false, shared: false, small: true })
+                }
+            }
+            connected = level && (neighbor.build is .RollerTrough || neighbor.build is .Splitter)
+        }
+        if exit {
+            ports.push(Port { belt: next, side: side, output: true, shared: opposed, connected: connected, small: true })
+        }
+    }
+    if !fed {
+        let inlet = arms.open_inlet(dir)
+        let next = TilePos { x: tile.x + inlet.dx(), y: tile.y + inlet.dy() }
+        if plan.changed_side != .Some(inlet) && sim.in_bounds(w.width, w.height, next.x, next.y) &&
+            w.building_cell(next.x.to_u64(), next.y.to_u64()).build is .Empty {
+            ports.push(Port { belt: next, side: inlet, output: false, shared: false, connected: false, small: true })
+        }
+    }
+}
+
+// Splitter cues point out from the splitter tile. A machine ghost on
+// the opposite side owns the same boundary, including an empty socket.
+priv fn preview_socket(tile: TilePos, arm: Port, preview: Vec<Port>) -> bool {
+    for cue in preview {
+        if tile == cue.belt && cue.side == arm.side.cw().cw() { return true }
+    }
+    false
+}
+
+priv fn belt_ghost_input(w: sim.World, hv: WorldHover) -> sim.Dir {
+    for d in [hv.dir, hv.dir.ccw(), hv.dir.cw()] {
+        if feeds_tile(w, hv.gx.to_i64(), hv.gy.to_i64(), d, .Some(.Receiver)) { return d }
+    }
+    hv.dir
+}
+
+priv fn belt_ghost_marks(w: sim.World, hv: WorldHover, side: sim.Dir) -> bool {
+    let incoming = if w.cell(hv.gx, hv.gy).terrain is .River { hv.dir } else { belt_ghost_input(w, hv) }
+    side == incoming || side == hv.dir.cw().cw()
+}
+
+priv fn belt_preview_covers(w: sim.World, hv: WorldHover, arm: Port) -> bool {
+    if !hv.active || !hv.show_ghost || !(hv.tool is .RollerTrough) ||
+        arm.belt != tile_pos(hv.gx, hv.gy) || hv.gx >= w.width || hv.gy >= w.height { return false }
+    let c = w.building_cell(hv.gx, hv.gy)
+    if !(c.build is .Empty) || c.terrain is .Cliff { return false }
+    belt_ghost_marks(w, hv, arm.side)
+}
+
+priv fn draw_network_ports(w: sim.World, machines: Vec<TilePos>, previewing: bool, preview: Vec<Port>, plans: Vec<SplitterPreview>) needs { GpuHost } {
     let ports: Vec<Port> = []
     for pos in machines {
         network_ports(w, pos, w.cell(pos.x.to_u64(), pos.y.to_u64()), mut ports)
         if previewing { ports.retain { p => !preview_replaces(p, preview) } }
+        if !plans.is_empty() { ports.retain { p => plan_at(plans, p.belt).is_none() } }
+        let _ = draw_ports(ports)
+    }
+}
+
+priv fn draw_peer_ports(w: sim.World, plans: Vec<SplitterPreview>) needs { GpuHost } {
+    let ports: Vec<Port> = []
+    for peer in plans {
+        if peer.changed_side.is_none() { continue }
+        projected_ports(w, peer, true, mut ports)
         let _ = draw_ports(ports)
     }
 }
@@ -2730,6 +2989,7 @@ pub fn submit_world_25d(
     let tool = hv.tool
     let place_dir = hv.dir
     let show_ghost = hv.show_ghost && !(tool is .Empty)
+    let split = splitter_preview(w, hv)
     // 1. Draw ground beneath the feathered plateau and river gorge.
     let seed = if w.settings is .Some(settings) { settings.seed } else { 0u64 }
     draw_ground(w, seed, ui.cam, vw, vh)
@@ -2886,6 +3146,9 @@ pub fn submit_world_25d(
     // Only the in-wall section is hypothetical. Leave installed decks
     // and their cargo in the normal passes above this translucent stub.
     let previewing = hover_active && show_ghost && preview_machine(ui, w)
+    let plans = peer_previews(w, hv, split)
+    if split is .Some(plan) { plans.push(plan) }
+    if previewing { machine_peers(w, ui, mut plans) }
     if previewing && preview_end(w, ui) is .Some(port) {
         let p = surface_to_world(w, port.belt.x.to_f32() + 0.5, port.belt.y.to_f32() + 0.5)
         draw_apron_end(p, dir_flip_x(port.side), apron_inset(ui.place_dir, ui.machine_mirrored), true, MACHINE_GHOST_ALPHA)
@@ -2922,7 +3185,7 @@ pub fn submit_world_25d(
             if transport && (logistics || ui.foreground.contains(tile_pos(x, y))) {
                 foreground.push(tile_pos(x, y))
             } else {
-                draw_transport(w, x, y, w.cells[i], ends)
+                draw_transport(w, x, y, w.cells[i], ends, plans)
             }
         }
         for x in previous {
@@ -3009,14 +3272,14 @@ pub fn submit_world_25d(
     for pos in foreground {
         let x = pos.x.to_u64()
         let y = pos.y.to_u64()
-        draw_transport(w, x, y, w.cell(x, y), ends)
+        draw_transport(w, x, y, w.cell(x, y), ends, plans)
     }
     if logistics {
         for pos in foreground {
             let c = w.cell(pos.x.to_u64(), pos.y.to_u64())
+            if c.build is .Splitter || (split is .Some(plan) && plan.tile == pos) { continue }
             let p = surface_to_world(w, pos.x.to_f32() + 0.5, pos.y.to_f32() + 0.5)
             draw_flow(p, c.dir, ui.cam.zoom)
-            if c.build is .Splitter { draw_flow(p, c.dir.right(), ui.cam.zoom) }
         }
     }
     sort_cargo(mut revealed_cargo)
@@ -3042,10 +3305,27 @@ pub fn submit_world_25d(
         if show_plateau_grid(hv, stamp) { draw_plateau_grid(w, stamp) }
     }
     draw_core_pad(w, hv, true, logistics)
-    if logistics { draw_network_ports(w, machines, previewing, ui.ports) }
+    if logistics { draw_network_ports(w, machines, previewing, ui.ports, plans) }
     if comparison_gap(w, ui.comparison_seed) is .Some(gap) {
         draw_tile_frame(tile_to_world(gap.x.to_f32() + 0.5, gap.y.to_f32() + 0.5), 1.0, 0.80, 0.22, 1.0)
     }
+    if previewing { draw_machine_preview(w, ui, vw, vh) }
+    // Keep the other branch readable through a tall machine preview.
+    let junction: Vec<Port> = []
+    if logistics {
+        for pos in foreground {
+            let c = w.cell(pos.x.to_u64(), pos.y.to_u64())
+            if !(c.build is .Splitter) || plan_at(plans, pos).is_some() { continue }
+            splitter_ports(w, pos, c.dir, false, mut junction)
+            if previewing { junction.retain { p => !preview_socket(pos, p, ui.ports) } }
+            if !plans.is_empty() { junction.retain { p => plan_at(plans, p.belt).is_none() } }
+            if tool is .RollerTrough { junction.retain { p => !belt_preview_covers(w, hv, p) } }
+            let _ = draw_ports(junction)
+        }
+    }
+    // Keep side-entry arrows above the belt ghost and its placement frame.
+    defer draw_peer_ports(w, plans)
+    if previewing { return }
 
     // 8. Real Translucent Sprite Placement Ghost + Glowing I/O Chevrons (empty/buildable hover)
     if hover_active && hover_gx < w.width && hover_gy < w.height {
@@ -3053,9 +3333,20 @@ pub fn submit_world_25d(
         let hp = surface_to_world(w, hover_gx.to_f32() + 0.5, hover_gy.to_f32() + 0.5)
         let inspecting = !(hc.build is .Empty)
 
-        if previewing {
-            draw_machine_preview(w, ui, vw, vh)
+        if split is .Some(plan) {
+            if !(hc.build is .RollerTrough || hc.build is .Splitter) {
+                let deck = splitter_deck(w, plan.tile, plan.dir)
+                draw_ends(hp, splitter_ends(w, plan), true, 0.62)
+                draw_building_sprite(w, .Splitter, deck, false, false, hp.x, hp.y, 0.42, 1.0, 0.62, 0.62)
+            }
+            draw_tile_frame(hp, 0.42, 1.0, 0.62, 0.82)
+            splitter_ports(w, plan.tile, plan.dir, true, mut junction)
+            let _ = draw_ports(junction)
             return
+        }
+        if !logistics && hc.build is .Splitter {
+            splitter_ports(w, tile_pos(hover_gx, hover_gy), hc.dir, true, mut junction)
+            let _ = draw_ports(junction)
         }
         if !inspecting && tool is .Empty {
             draw_tile_frame(hp, 0.94, 0.96, 1.0, 0.54)
@@ -3083,16 +3374,16 @@ pub fn submit_world_25d(
 
             draw_tile_frame(hp, gr, gg, gb, 0.82)
             let is_br = (tool is .RollerTrough) && (hc.terrain is .River)
-            let corner = (tool is .RollerTrough) && !is_br && is_belt_corner(w, hover_gx, hover_gy, place_dir)
+            let incoming = if tool is .RollerTrough && !is_br { belt_ghost_input(w, hv) } else { place_dir }
+            let corner = incoming != place_dir || ((tool is .RollerTrough) && !is_br && is_belt_corner(w, hover_gx, hover_gy, place_dir))
             draw_building_sprite(w, tool, place_dir, is_br, corner, hp.x, hp.y, gr, gg, gb, 0.62)
 
             // Crisp Glowing Cyan Input & Warm-Amber Output Chevrons!
-            let has_in = tool is .RollerTrough || tool is .Splitter || (tool is .Smelter && !logistics)
-            let has_out = tool is .RollerTrough || tool is .Splitter || tool is .Smelter || tool is .Miner
+            let has_in = tool is .RollerTrough || (tool is .Smelter && !logistics)
+            let has_out = tool is .RollerTrough || tool is .Smelter || tool is .Miner
             let span: f32 = if tool is .Smelter || tool is .Miner { 0.98 } else { 0.54 }
 
             if has_in {
-                let incoming = if corner { belt_incoming_dir(w, hover_gx, hover_gy, place_dir) ?? place_dir } else { place_dir }
                 let ip = surface_to_world(w,
                     hover_gx.to_f32() + 0.5 - incoming.dx().to_f32() * span,
                     hover_gy.to_f32() + 0.5 - incoming.dy().to_f32() * span,
@@ -3106,20 +3397,7 @@ pub fn submit_world_25d(
                 )
             }
             if has_out { draw_output_arrow(w, hover_gx, hover_gy, place_dir, span) }
-            if tool is .Splitter {
-                let rd = place_dir.right()
-                let rp = surface_to_world(w,
-                    hover_gx.to_f32() + 0.5 + rd.dx().to_f32() * 0.54,
-                    hover_gy.to_f32() + 0.5 + rd.dy().to_f32() * 0.54,
-                )
-                GpuHost.draw_world_quad(
-                    TEX_ARROW, BLEND_ADDITIVE,
-                    rp.x, rp.y - 6.0, 34.0, 34.0,
-                    0.0, 0.0, 1.0, 1.0,
-                    dir_to_iso_angle(rd), 0,
-                    1.0, 0.70, 0.18, 0.95,
-                )
-            }
+
         }
     }
 }

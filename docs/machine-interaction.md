@@ -51,6 +51,18 @@ Drag belts from anywhere. Position and belt direction determine connections auto
 
 Show relevant ports during hover, inspection, placement, connection and when seeing through a machine. Holding a belt or splitter near a port also reveals it. Cyan arrows point inward and amber arrows point outward. Hollow arrows mean disconnected and solid arrows mean connected. Show whether a proposed connection is compatible while building.
 
+At a [splitter](STATUS.md#splitter-to-smelter), follow the small cyan arrow from the incoming belt and the amber arrow to an outgoing belt. A smelter touching the splitter uses its own cyan intake arrow on their shared edge. Recompute that arrow for the proposed rotation before placement, even with logistics view off. Cargo continues along the existing route until the player confirms the replacement.
+
+Before the first feed, if the back arm meets a receiver, suggest the free arm opposite it as the inlet. Use the other free arm if that approach is occupied. Show a hollow cyan inlet and a hollow amber exit where the belts are missing. Skip this suggestion beside another splitter.
+
+One incoming belt or machine outlet sets the inlet even when empty. If it occupies a configured exit, use the back arm instead. With multiple feeds or no suggested or fixed inlet, use the configured forward and right exits. A queue never changes these connections. Rotating the preview can leave the same two exits.
+
+**A belt feeding from the west gives three possible exit pairs**
+
+- Facing west or north sends cargo north and east.
+- Facing east sends cargo east and south.
+- Facing south sends cargo north and south.
+
 Adjacent compatible ports can pass items directly. Respect capacity and backpressure. When there is room, transfer the item at the tick boundary when production completes. The receiver can start work on the next tick regardless of which machine updates first.
 
 ## Inspect without interrupting play

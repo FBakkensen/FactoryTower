@@ -1411,6 +1411,138 @@ priv fn capture_join(mut demo: DemoSession, center: Vec2, path: str, mut pixels:
     ok
 }
 
+priv fn splitter_view(demo: DemoSession, path: str, connected: bool, mut pixels: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    if !capture_shot(demo.world, demo.ui, demo.world.tick.to_f32() / 60.0, true, 0.0, 0.0, path, mut pixels) { return false }
+    if demo.ui.tool is .Empty { return !demo.ui.logistics_active() }
+    let feeder = port_pixels(demo.ui.cam, pixels, tile_to_world(53.0, 40.5), false, 3)
+    let upper = port_pixels(demo.ui.cam, pixels, tile_to_world(53.5, 40.0), true, 3)
+    let intake = tile_to_world(54.0, 40.5)
+    let rim = port_pixels(demo.ui.cam, pixels, intake, false, 14)
+    let center = port_pixels(demo.ui.cam, pixels, intake, false, 3)
+    qa_log("$path: feeder=$feeder upper=$upper cyan rim=$rim center=$center/49")
+    feeder >= 20 && upper >= 20 && rim >= 20 && (if connected { center >= 20 } else { center <= 4 })
+}
+
+priv fn aim_splitter(mut demo: DemoSession, facing: sim.Dir) -> Vec2 needs { GpuHost } {
+    let p = tile_screen_center(53, 40, demo.ui.cam, INIT_W.to_f32(), INIT_H.to_f32())
+    demo.step(FtInput { mouse_x: p.x, mouse_y: p.y, tool_pressed: 2 }, 0.0)
+    for _ in 0..3 {
+        if demo.ui.place_dir == facing { break }
+        demo.step(FtInput { mouse_x: p.x, mouse_y: p.y, rotate_pressed: 1 }, 0.0)
+    }
+    p
+}
+
+// The smelters are in place before any belts. Check both the proposed
+// and installed Y: two hollow sockets and a live direct handoff.
+priv fn splitter_blueprint(mut demo: DemoSession, prefix: str, mut pixels: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    qa_pan_to(mut demo, tile_to_world(55.0, 40.0))
+    for _ in 0..3 { demo.step(FtInput { mouse_x: 640.0, mouse_y: 360.0, wheel_y: 3.0 }, 0.0) }
+    let p = aim_splitter(mut demo, .West)
+    for stage in ["blueprint", "unfed"] {
+        if stage == "unfed" {
+            qa_click(mut demo, p)
+            demo.step(FtInput { mouse_x: 70.0, mouse_y: 30.0 }, 0.3)
+            if !(demo.world.cell(53, 40).build is .Splitter) { return false }
+        } else {
+            demo.step(FtInput { mouse_x: p.x, mouse_y: p.y }, 0.3)
+        }
+        let path = "${prefix}_${stage}.png"
+        if !capture_shot(demo.world, demo.ui, demo.world.tick.to_f32() / 60.0, true, 0.0, 0.0, path, mut pixels) { return false }
+        let west = tile_to_world(53.0, 40.5)
+        let north = tile_to_world(53.5, 40.0)
+        let cam = demo.ui.cam
+        let inlet = port_pixels(cam, pixels, west, false, 14)
+        let outlet = port_pixels(cam, pixels, north, true, 14)
+        let direct = port_pixels(cam, pixels, tile_to_world(54.0, 40.5), false, 3)
+        qa_log("$path: west cyan=$inlet north amber=$outlet direct center=$direct/49")
+        if inlet < 20 || outlet < 20 || direct < 20 ||
+           port_pixels(cam, pixels, west, false, 3) > 4 || port_pixels(cam, pixels, north, true, 3) > 4 { return false }
+    }
+    true
+}
+
+// Build the seed 0 line with ordinary tools. The ore belt runs east for
+// three tiles before the fork. The upper smelter receives the north branch.
+priv fn build_splitter_line(mut demo: DemoSession, facing: sim.Dir) -> bool needs { GpuHost } {
+    qa_pan_to(mut demo, tile_to_world(53.5, 42.0))
+    let plates: Vec<TilePos> = []
+    for y in 38i64..=45 { plates.push(TilePos { x: 56, y: y }) }
+    let ore: Vec<TilePos> = []
+    for x in 50i64..=53 { ore.push(TilePos { x: x, y: 40 }) }
+    for y in [39i64, 38] { ore.push(TilePos { x: 53, y: y }) }
+    ore.push(TilePos { x: 54, y: 38 })
+    if !qa_build_stroke(mut demo, 3, [TilePos { x: 48, y: 40 }]) ||
+       !qa_build_stroke(mut demo, 4, [TilePos { x: 54, y: 38 }]) ||
+       !qa_build_stroke(mut demo, 4, [TilePos { x: 54, y: 40 }]) ||
+       !qa_build_stroke(mut demo, 1, plates) || !qa_build_stroke(mut demo, 1, ore) { return false }
+    let p = aim_splitter(mut demo, facing)
+    qa_click(mut demo, p)
+    demo.step(FtInput { mouse_x: 70.0, mouse_y: 30.0, tool_pressed: 1 }, 0.25)
+    qa_pan_to(mut demo, tile_to_world(55.0, 42.0))
+    for _ in 0..2 { demo.step(FtInput { mouse_x: 640.0, mouse_y: 360.0, wheel_y: 3.0 }, 0.0) }
+    demo.step(FtInput { mouse_x: 70.0, mouse_y: 30.0 }, 0.3)
+    let fork = demo.world.cell(53, 40)
+    fork.build is .Splitter && fork.dir == facing && demo.ui.logistics_active()
+}
+
+priv fn check_splitter_feed(out_dir: str, mut pixels: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    let demo = DemoSession.new(.None)
+    let prefix = "${out_dir}/ux_splitter"
+    let plan = DemoSession.new(.None)
+    qa_pan_to(mut plan, tile_to_world(53.5, 42.0))
+    if !qa_build_stroke(mut plan, 4, [TilePos { x: 54, y: 38 }]) ||
+       !qa_build_stroke(mut plan, 4, [TilePos { x: 54, y: 40 }]) ||
+       !splitter_blueprint(mut plan, prefix, mut pixels) { return false }
+    // West is already the correct layout. Count real cycle completions
+    // for a settled minute without touching the installed splitter.
+    if !build_splitter_line(mut demo, .West) { return false }
+    for _ in 0..sim.TICKS_PER_MIN { demo.world.step_tick() }
+    let direct = 0u64
+    let upper = 0u64
+    for _ in 0..sim.TICKS_PER_MIN {
+        demo.world.step_tick()
+        let a = demo.world.cell(54, 40)
+        let b = demo.world.cell(54, 38)
+        if a.worked && a.work_ticks == 0 { direct += 1 }
+        if b.worked && b.work_ticks == 0 { upper += 1 }
+    }
+    let ore = demo.world.last_minute(53, 40).iron_ore
+    let via_belt = demo.world.last_minute(53, 38).iron_ore
+    let merged = demo.world.last_minute(56, 40).iron_plate
+    qa_log("West splitter per minute: ore=$ore via_belt=$via_belt direct=$direct upper=$upper merged=$merged")
+    if direct != 30 || upper != 30 || ore != 60 || via_belt != 30 || merged != 60 ||
+       !splitter_view(demo, "${prefix}_west.png", true, mut pixels) { return false }
+    let belt = tile_screen_center(52, 40, demo.ui.cam, INIT_W.to_f32(), INIT_H.to_f32())
+    demo.step(FtInput { mouse_x: belt.x, mouse_y: belt.y, pick_pressed: 1 }, 0.0)
+    demo.step(FtInput { mouse_x: 70.0, mouse_y: 30.0 }, 0.25)
+    if !(demo.ui.tool is .Empty) || !splitter_view(demo, "${prefix}_west_play.png", true, mut pixels) { return false }
+
+    // A separate south-facing fork has no east exit. Its live inventory
+    // and direction must stay intact until the player accepts the preview.
+    let other = DemoSession.new(.None)
+    if !build_splitter_line(mut other, .South) { return false }
+    for _ in 0..sim.TICKS_PER_MIN { other.world.step_tick() }
+    let pos = tile_screen_center(53, 40, other.ui.cam, INIT_W.to_f32(), INIT_H.to_f32())
+    let loaded = other.world.cell(53, 40)
+    other.step(FtInput { mouse_x: pos.x, mouse_y: pos.y, pick_pressed: 1 }, 0.25)
+    if loaded.cargo_count() == 0 || !(other.ui.tool is .Splitter) || other.ui.place_dir != .South ||
+       !splitter_view(other, "${prefix}_copy.png", false, mut pixels) { return false }
+    other.step(FtInput { mouse_x: pos.x, mouse_y: pos.y, rotate_pressed: 1 }, 0.25)
+    if other.ui.place_dir != .West || !splitter_view(other, "${prefix}_preview.png", true, mut pixels) { return false }
+    let toggle = FtInput { mouse_x: pos.x, mouse_y: pos.y, logistics_pressed: 1 }
+    other.step(toggle, 0.25)
+    if other.ui.logistics_active() || !splitter_view(other, "${prefix}_preview_play.png", true, mut pixels) { return false }
+    other.step(toggle, 0.25)
+    if other.world.cell(53, 40) != loaded || other.world.recovered_count() != 0 { return false }
+    qa_click(mut other, pos)
+    other.step(FtInput { mouse_x: 70.0, mouse_y: 30.0 }, 0.25)
+    let placed = other.world.cell(53, 40)
+    other.ui.logistics_active() && placed.build is .Splitter && placed.dir == .West &&
+    other.world.recovered_count() == loaded.cargo_count() &&
+    splitter_view(other, "${prefix}_placed.png", true, mut pixels)
+}
+
 priv fn check_machine_joins(out_dir: str, mut pixels: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
     let demo = DemoSession.new(.None)
     let prefix = "${out_dir}/ux_join"
@@ -2331,6 +2463,9 @@ priv fn run_qa_suite(out_dir: str, miner_clip: bool) -> u8 needs { GpuHost, std.
     let stock_ok = check_stock(out_dir, mut pixels, mut ref_pixels)
     qa_log("QA_CHECK core_stock -> ${if stock_ok { "PASS" } else { "FAIL" }}")
     if !stock_ok { all_ok = false }
+    let split_ok = check_splitter_feed(out_dir, mut pixels)
+    qa_log("QA_CHECK splitter_feed -> ${if split_ok { "PASS" } else { "FAIL" }}")
+    if !split_ok { all_ok = false }
     let joins_ok = check_machine_joins(out_dir, mut pixels)
     qa_log("QA_CHECK machine_joins -> ${if joins_ok { "PASS" } else { "FAIL" }}")
     if !joins_ok { all_ok = false }

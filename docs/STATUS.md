@@ -14,6 +14,16 @@
 
 **[Logistics view approved in play](roadmap.html#network) · 2026-12-31.** Ordinary games start and restart empty-handed. Select a belt or splitter to see the network behind machines before and during a drag. **[L](../README.md#controls)** toggles the view independently.
 
+## Splitter to smelter
+
+**[Splitter routing and preview approved in play · 2027-01-02](roadmap.html#splitter-intake).** The splitter preview now accounts for a touching smelter before you connect the ore belt. A single incoming belt or machine outlet takes priority over the suggested inlet. A full branch keeps its direction.
+
+**Seed 0 · Both smelters run with the splitter facing west**
+
+- Place east-facing smelters at (54, 40) and (54, 38). Preview a west-facing splitter at (53, 40). The adjacent smelter’s cyan arrow fills in. The west inlet and north exit stay hollow until their belts connect.
+- Place the splitter. Run three belts east from the miner at (48, 40) to its west inlet. Turn the north branch east into the upper smelter.
+- Leave the splitter in place and keep the plate outlets clear. At default rates, each smelter makes 30 plates/min. The combined belt carries 60 plates/min once the line settles.
+
 ## Copying with Q
 
 **[Q shortcut approved in play](roadmap.html#copy-tool) · 2027-01-01.** Press **Q** over a different buildable type to select its [tool, direction and lane](machine-interaction.md#choose-a-tool-and-aim). The original stays in place and keeps working. A new copy starts empty. Press **Q** over the same type or empty terrain to clear your hand. The Core leaves the selection unchanged.

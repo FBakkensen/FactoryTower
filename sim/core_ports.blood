@@ -32,8 +32,12 @@ pub fn World.core_port(w: World, side: Dir, lane: u64) -> Option<CorePort> {
         if c.build is .RollerTrough {
             if c.dir == inward { port.role = .Input }
             if c.dir == side { port.role = .Recovery }
-        } else if c.build is .Splitter && (c.dir == inward || c.dir.right() == inward) {
-            port.role = .Input
+        } else if c.build is .Splitter {
+            // A feeder edit changes future choices. Finish any handoff
+            // already committed to this socket, even if it is parked.
+            if w.splitter_arms(port.x, port.y, c.dir).has(inward) || opposing_front(c, side).is_some() {
+                port.role = .Input
+            }
         } else if machine(c.build) && c.dir == inward && w.machine_anchor(port.x, port.y) is .Some(a) {
             let outlet = smelter_ports(a.x, a.y, c.dir, c.mirrored).outlet
             if outlet.x == port.x && outlet.y == port.y { port.role = .DirectInput }

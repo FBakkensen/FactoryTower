@@ -25,7 +25,8 @@ test "Core ports respect both splitter arms and the actual direct machine outlet
     let w = World.generate(WorldSettings {})
     for dir in [Dir.North, .East, .South, .West] {
         assert w.place(54, 46, .Splitter, dir)
-        let role = if dir == .North || dir == .East { CorePortRole.Input } else { CorePortRole.Idle }
+        // Only the south-facing Y has no painted arm on the east edge.
+        let role = if dir == .South { CorePortRole.Idle } else { CorePortRole.Input }
         assert w.core_port(.West, 0) == .Some(CorePort { x: 54, y: 46, role: role })
     }
     for mirrored in [true, false] {

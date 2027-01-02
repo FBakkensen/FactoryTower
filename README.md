@@ -87,9 +87,11 @@ In ordinary play you start and restart empty-handed with logistics view off. Pic
 
 **Copying with Q.** Point at a belt, splitter, wall or any foundation tile of a miner or smelter. The preview keeps the direction and machine lane. The original keeps running with its stock and progress. Click elsewhere to build an empty copy. Q over the Core leaves your tool unchanged.
 
-**Logistics view.** Select a belt (**1**) or splitter (**2**) to see belts and moving cargo behind machines before you click and throughout a drag. Pale chevrons show belt direction and both splitter exits. Cyan arrows mark inputs and amber arrows mark outputs. A dark centre means the port is disconnected. A cyan centre on an amber arrow marks a direct handoff to another machine or the Core.
+**Logistics view.** Select a belt (**1**) or splitter (**2**) to see belts and moving cargo behind machines before you click and throughout a drag. Pale chevrons show belt direction. Cyan arrows mark inputs and amber arrows mark outputs. A dark centre means the port is disconnected. A cyan centre on an amber arrow marks a direct handoff to another machine or the Core.
 
 Turn the view on manually to keep it on across tool changes. If you turn it off while routing, it stays off even when switching between belts and splitters. Choose a different tool and return to belts or splitters to open it automatically again.
+
+**Feeding two smelters.** Place the smelters first. Preview a splitter against one intake. A solid cyan arrow marks the direct connection. A hollow cyan arrow on the Y suggests where to bring ore in. Run a belt from the hollow amber exit to the other smelter. A single incoming belt sets the inlet even if you feed from another side. [See the two-smelter example](docs/STATUS.md#splitter-to-smelter).
 
 **Placing a miner or smelter.** Both 2×2 previews snap to the nearest grid intersection. A blocked tile prevents placement and leaves the existing line and cargo untouched. A smelter needs four clear tiles and accepts ore only at its cyan intake. Right-click any foundation tile to remove the whole machine, including its stock and work in progress.
 

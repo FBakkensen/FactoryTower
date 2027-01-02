@@ -1,0 +1,94 @@
+namespace sim
+
+@derive(Copy, Eq)
+pub struct SplitterArms {
+    pub first: Dir,
+    pub second: Dir,
+}
+
+pub fn SplitterArms.has(arms: SplitterArms, side: Dir) -> bool {
+    side == arms.first || side == arms.second
+}
+
+/// The remaining painted socket when showing an unfed Y.
+pub fn SplitterArms.open_inlet(arms: SplitterArms, dir: Dir) -> Dir {
+    if !arms.has(dir) { return dir }
+    if !arms.has(dir.right()) { return dir.right() }
+    dir.cw().cw()
+}
+
+// Sides point out from the splitter. A fixed or suggested inlet
+// occupying a nominal output leaves the back socket free to deliver.
+priv fn splitter_arms_for(dir: Dir, feeder: Option<Dir>) -> SplitterArms {
+    let back = dir.cw().cw()
+    // Give identical Y layouts the same clockwise starting arm.
+    if feeder == .Some(dir) { return SplitterArms { first: dir.right(), second: back } }
+    SplitterArms { first: dir, second: if feeder == .Some(dir.right()) { back } else { dir.right() } }
+}
+
+@derive(Copy, Eq)
+pub enum SplitterNeighbor {
+    Free,
+    Feeder,
+    Receiver,
+    Splitter,
+    Blocked,
+}
+
+// Read physical connections, never cargo, power or available room.
+priv fn World.splitter_neighbor(w: World, x: u64, y: u64, side: Dir) -> SplitterNeighbor {
+    let nx = x.to_i64() + side.dx()
+    let ny = y.to_i64() + side.dy()
+    if !in_bounds(w.width, w.height, nx, ny) { return .Blocked }
+    let sx = nx.to_u64()
+    let sy = ny.to_u64()
+    let c = w.building_cell(sx, sy)
+    if !same_transport_level(c, w.cell(x, y)) { return .Blocked }
+    if c.build is .Empty { return .Free }
+    if c.build is .Splitter { return .Splitter }
+    let inward = side.cw().cw()
+    if c.build is .RollerTrough { return if c.dir == inward { .Feeder } else { .Receiver } }
+    if machine(c.build) && c.dir == inward {
+        if w.compact_quarry { return .Feeder }
+        let .Some(a) = w.machine_anchor(sx, sy) else { return .Blocked }
+        let outlet = smelter_ports(a.x, a.y, c.dir, c.mirrored).outlet
+        if outlet.x == sx && outlet.y == sy { return .Feeder }
+    }
+    if c.build is .Core || (c.build is .Smelter && w.smelter_accepts(sx, sy, side)) { return .Receiver }
+    .Blocked
+}
+
+priv fn resolve_arms(w: World, x: u64, y: u64, dir: Dir, override_side: Option<Dir>, neighbor: SplitterNeighbor) -> SplitterArms {
+    let feeder: Option<Dir> = .None
+    let peer = false
+    let receiver = false
+    let straight_free = false
+    let branch_free = false
+    for side in [Dir.North, .East, .South, .West] {
+        let edge = if override_side == .Some(side) { neighbor } else { w.splitter_neighbor(x, y, side) }
+        if edge is .Feeder {
+            if feeder.is_some() { return splitter_arms_for(dir, .None) }
+            feeder = .Some(side)
+        }
+        if edge is .Splitter { peer = true }
+        if side == dir.cw().cw() { receiver = edge is .Receiver }
+        if side == dir { straight_free = edge is .Free }
+        if side == dir.right() { branch_free = edge is .Free }
+    }
+    // Before the first feed is built, a receiver cannot be the inlet.
+    // Prefer a straight approach. Never infer flow from another splitter.
+    if feeder.is_none() && receiver && !peer {
+        if straight_free { feeder = .Some(dir) }
+        else if branch_free { feeder = .Some(dir.right()) }
+    }
+    splitter_arms_for(dir, feeder)
+}
+
+pub fn World.splitter_arms(w: World, x: u64, y: u64, dir: Dir) -> SplitterArms {
+    resolve_arms(w, x, y, dir, .None, .Blocked)
+}
+
+/// Preview a change on the adjacent tile without disturbing live cargo.
+pub fn World.projected_splitter_arms(w: World, x: u64, y: u64, dir: Dir, side: Dir, neighbor: SplitterNeighbor) -> SplitterArms {
+    resolve_arms(w, x, y, dir, .Some(side), neighbor)
+}

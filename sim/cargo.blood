@@ -16,8 +16,7 @@ pub struct Cargo {
 }
 
 // Keep the full map's Cell at 64 bytes. One 16-bit path record holds
-// progress (10 bits), material (2), and arrival direction or none (3),
-// plus the splitter arm (1). Only committed splitter cargo uses that bit.
+// path (11 bits), material (2) and arrival direction or none (3).
 // A moving slot also records its arrival tick (48 bits, >140,000 years).
 priv fn path_record(c: Cell, cargo: Cargo) -> u64 {
     let material: u64 = match cargo.item {
@@ -33,34 +32,40 @@ priv fn path_record(c: Cell, cargo: Cargo) -> u64 {
         .Some(.South) => 3,
         .Some(.West) => 4,
     }
-    let right = if cargo.exit_dir == .Some(c.dir.right()) { 32768u64 } else { 0u64 }
-    // The unused distance 1023 distinguishes "waiting at the pivot"
-    // from an item that chose straight on this exact tick.
-    let position = if c.build is .Splitter && cargo.exit_dir.is_none() && cargo.progress == PIVOT {
-        1023u64
-    } else { cargo.progress }
-    position + material * 1024 + entry * 4096 + right
+    // Approach positions 0..360 include waiting at the fork. Beyond
+    // that, each step has four absolute exits. Even a provisional step
+    // 16 thirds past the edge encodes at most 1868 (11 bits).
+    // Neighbour edits must never turn a piece already past the pivot.
+    let path = cargo.progress
+    if c.build is .Splitter && (cargo.progress > PIVOT || (cargo.progress == PIVOT && cargo.exit_dir.is_some())) {
+        // Test scenes can seed a piece past the fork on the straight arm.
+        path = PIVOT + 1 + (cargo.progress - PIVOT) * 4 + input_rank(.North, cargo.exit_dir ?? c.dir)
+    }
+    path + material * 2048 + entry * 8192
 }
 
 priv fn read_slot(c: Cell, slot: u64) -> Cargo {
-    let position = slot % 1024
-    let material = match (slot / 1024) % 4 {
+    let path = slot % 2048
+    let material = match (slot / 2048) % 4 {
         1 => ItemKind.IronOre,
         2 => ItemKind.IronPlate,
         3 => ItemKind.Coal,
         _ => ItemKind.None,
     }
-    let entry: Option<Dir> = match (slot / 4096) % 8 {
+    let entry: Option<Dir> = match (slot / 8192) % 8 {
         1 => .Some(.North),
         2 => .Some(.East),
         3 => .Some(.South),
         4 => .Some(.West),
         _ => .None,
     }
-    let exit: Option<Dir> = if c.build is .Splitter && position >= PIVOT && position != 1023 {
-        .Some(if (slot / 32768) % 2 == 1 { c.dir.right() } else { c.dir })
-    } else { .None }
-    Cargo { item: material, progress: if position == 1023 { PIVOT } else { position }, entry_dir: entry, exit_dir: exit, moved_tick: slot / 65536 }
+    let piece = Cargo { item: material, progress: path, entry_dir: entry, moved_tick: slot / 65536 }
+    if c.build is .Splitter && path > PIVOT {
+        let committed = path - PIVOT - 1
+        piece.progress = PIVOT + committed / 4
+        piece.exit_dir = .Some(match committed % 4 { 0 => Dir.North, 1 => .East, 2 => .South, _ => .West })
+    }
+    piece
 }
 
 priv fn Cell.lane_size(c: Cell) -> u64 {
@@ -245,6 +250,9 @@ priv fn World.front_step(w: World, idx: u64, cargo: Cargo, speed: u64) -> u64 {
 
 priv fn World.advance_lane(w: World, idx: u64, speed: u64) -> Cell {
     let c = w.cells[idx]
+    let arms = if c.build is .Splitter {
+        w.splitter_arms(idx % w.width, idx / w.width, c.dir)
+    } else { splitter_arms_for(c.dir, .None) }
     for i in 0..c.lane_size() {
         let piece = c.cargo(i)
         if piece.progress < CARGO_TILE {
@@ -253,19 +261,18 @@ priv fn World.advance_lane(w: World, idx: u64, speed: u64) -> Cell {
         if c.held != 0 {
             let last = if c.following == 0 { c.held } else { c.following }
             let held = read_slot(c, last.to_u64())
-            let alternate = if held.exit_dir == .Some(c.dir) { c.dir.right() } else { c.dir }
             // Until the other arm can take a piece, the approach remains
             // part of the parked queue. An edit never pulls cargo back.
             if held.exit_dir == piece.exit_dir ||
-                (piece.exit_dir.is_none() && !w.arm_open(idx, alternate, piece)) {
+                (piece.exit_dir.is_none() && !w.arm_open(idx, arms.first, piece) && !w.arm_open(idx, arms.second, piece)) {
                 let room = std.num.max(c.cargo(i).progress, held.progress - CARGO_PITCH)
                 piece.progress = std.num.min(piece.progress, room)
             }
         }
         if i > 0 { piece.progress = std.num.min(piece.progress, c.cargo(i - 1).progress - CARGO_PITCH) }
         if c.build is .Splitter && piece.exit_dir.is_none() && piece.progress >= PIVOT {
-            let first = if c.split_toggle { c.dir.right() } else { c.dir }
-            let second = if c.split_toggle { c.dir } else { c.dir.right() }
+            let first = if c.split_toggle { arms.second } else { arms.first }
+            let second = if c.split_toggle { arms.first } else { arms.second }
             if w.arm_open(idx, first, piece) {
                 piece.exit_dir = .Some(first)
             } else if w.arm_open(idx, second, piece) {
@@ -320,7 +327,8 @@ priv fn resolve_pivots(w: World, active: Vec<u64>, mut lanes: Vec<Cell>, mut tar
             let before = w.cells[i]
             let .Some(k) = new_pivot(before, lane) else { continue }
             let piece = lane.cargo(k)
-            let second = if before.split_toggle { before.dir } else { before.dir.right() }
+            let arms = w.splitter_arms(i % w.width, i / w.width, before.dir)
+            let second = if before.split_toggle { arms.first } else { arms.second }
             if piece.exit_dir != .Some(second) && w.arm_open(i, second, piece) {
                 piece.exit_dir = .Some(second)
             } else {
