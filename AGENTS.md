@@ -36,12 +36,14 @@
 - **Before editing** — Have a subagent capture a local baseline including staged, unstaged and untracked content. Leave pending work in place. Never stash or reset to isolate an iteration.
 - **After tests and before handoff** — For game logic, rendering, UI and interaction, integration or tooling, the main agent starts a fresh, independent, read-only Codex `gpt-6.3-astra` `$review-agent` via T3 `delegate_task`. The reviewer reads applicable instructions and checks the complete iteration diff against that baseline, including new files. Exclude unrelated work and previously reviewed changes that remain unchanged. Skip code review for routine docs, discussions and standalone art exploration. Still review art visually.
 - **Before presenting** — The main agent verifies findings, delegates fixes and retesting, requests fresh review as warranted and personally checks the required visuals and video (D-022). Name the reviewing model. If review fails, disclose it and never substitute.
-- **On user approval** — Automatically delegate a regular local commit of exactly the approved work, whole or partial, without asking again. Keep the committed baseline working without unapproved dependencies. Ask only if scope or dependencies genuinely need the user's judgment. Reopen committed work for review only if it changes. No pushes or pull requests.
+- **On user approval** — Automatically delegate a regular commit of exactly the approved work, whole or partial, and the push below without asking again. Keep the committed baseline working without unapproved dependencies. Ask only if scope or dependencies genuinely need the user's judgment. Reopen committed work for review only if it changes.
 - **Before committing** — The delegate selects approved paths or hunks and preserves unrelated staged and unstaged work. Write the intended message afresh as plain text in the ignored `build/commit-message.txt`. Confirm FactoryTower is on `main` with no merge or other Git operation in progress and verify the entire staged diff contains exactly the approved selection. Run this command alone with no extra paths or flags, then verify the resulting commit and remaining changes.
 
   ```sh
   git -C /home/fbakkensen/repos/FactoryTower commit --file=build/commit-message.txt --
   ```
+
+- **After verifying the commit** — Push only approved `main` history to `origin/main` with a normal fast-forward push (`git push origin main:main`). Verify that `git ls-remote origin refs/heads/main` reports the approved commit. Never force-push or open a pull request.
 
 ### Hands-on review in FactoryTower (D-027)
 
