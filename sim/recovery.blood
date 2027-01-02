@@ -13,7 +13,7 @@ priv fn recover_contents(mut w: World, c: Cell) {
     // cargo_count includes both parked splitter slots.
     for i in 0..c.cargo_count() { w.recovery.items.push_back(c.cargo(i).item) }
     if !(c.out_item is .None) { w.recovery.items.push_back(c.out_item) }
-    // A smelter consumes its input only at completion. Work itself adds nothing.
+    // A processor consumes its input only at completion. Work itself adds nothing.
     for _ in 0..c.in_count { w.recovery.items.push_back(c.in_item) }
 }
 
@@ -48,6 +48,7 @@ priv fn recovery_hash(r: Recovery, initial: u64) -> u64 {
             .Some(.IronOre) => 1,
             .Some(.IronPlate) => 2,
             .Some(.Coal) => 3,
+            .Some(.Shell) => 4,
             _ => 0,
         }
         h = (h ^ material) * 1099511628211u64

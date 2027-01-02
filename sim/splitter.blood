@@ -54,7 +54,7 @@ priv fn World.splitter_neighbor(w: World, x: u64, y: u64, side: Dir) -> Splitter
         let outlet = smelter_ports(a.x, a.y, c.dir, c.mirrored).outlet
         if outlet.x == sx && outlet.y == sy { return .Feeder }
     }
-    if c.build is .Core || (c.build is .Smelter && w.smelter_accepts(sx, sy, side)) { return .Receiver }
+    if c.build is .Core || (c.build.processor() && w.processor_accepts(sx, sy, side)) { return .Receiver }
     .Blocked
 }
 

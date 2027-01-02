@@ -1698,8 +1698,8 @@ test "step_ui_interaction selects dock tools without click-through, rotates dir,
         assert(!ui.hover_active)
         assert(w.cell(under_s3.x.to_u64(), under_s3.y.to_u64()).build == before_build)
 
-        // Clicking Build Dock slot 5 rotates place_dir clockwise across the full cycle
-        let s5 = dock_slot_center(5, vw, vh)
+        // Clicking the last Build Dock slot rotates place_dir clockwise across the full cycle
+        let s5 = dock_slot_center(DOCK_SLOTS - 1, vw, vh)
         assert(ui.place_dir == .East)
         step_ui_interaction(mut w, mut ui, qa_mouse_input(s5.x, s5.y, 1, 1, 0), dt)
         step_ui_interaction(mut w, mut ui, qa_mouse_input(s5.x, s5.y, 0, 0, 1), dt)
@@ -2490,7 +2490,7 @@ test "logistics starts empty-handed and left click and rotate preserve existing 
         let p = qa_tile_center(x, site.y, demo.ui.cam, 1280.0, 720.0)
         demo.step(FtInput { mouse_x: p.x, mouse_y: p.y, mouse_left_pressed: 1, rotate_pressed: 1 }, 0.1)
         assert demo.ui.hover_gx == x && demo.ui.hover_gy == site.y && demo.ui.place_dir == .East
-        qa_click(mut demo, dock_slot_center(5, 1280.0, 720.0))
+        qa_click(mut demo, dock_slot_center(DOCK_SLOTS - 1, 1280.0, 720.0))
         qa_click(mut demo, qa_tile_center(x, site.y + 1, demo.ui.cam, 1280.0, 720.0))
         assert demo.ui.place_dir == .East && demo.world.state_hash() == before
         demo.step(FtInput { mouse_x: p.x, mouse_y: p.y, mouse_right_pressed: 1 }, 0.1)
@@ -2700,11 +2700,11 @@ test "four-tile furnace preview and hover follow the real lane in all eight orie
                 let intake = port_position(ui.ports[0])
                 let outlet = port_position(ui.ports[1])
                 let near = if intake.y > outlet.y { intake } else { outlet }
-                let socket = near_socket(w, ui.machine_anchor, dir, mirrored, false, false)
+                let socket = near_socket(w, ui.machine_anchor, dir, mirrored, .Smelter, false)
                 assert socket.is_some()
                 let p = port_position(socket.unwrap_or(ui.ports[0]))
                 assert p.x == near.x && p.y == near.y
-                let art = machine_sprite(dir, mirrored, false)
+                let art = machine_sprite(dir, mirrored, .Smelter)
                 let outer = abs_f32(p.x - center.x) == 84.0
                 assert art.tex == (if outer { TEX_SMELTER_OUTER } else { TEX_SMELTER_INNER })
                 assert (art.flip == 0) == (p.x > center.x)
@@ -2786,16 +2786,16 @@ test "all eight miner lanes have one true output reachable from every tile of th
                 assert w.cell(48, 41).build is .Miner && has_feeder(w, output.x, output.y, dir)
                 let opposite = sim.smelter_ports(48, 41, dir, !mirrored).outlet
                 assert !has_feeder(w, opposite.x.to_i64() + dir.dx(), opposite.y.to_i64() + dir.dy(), dir)
-                let socket = near_socket(w, tile_pos(48, 41), dir, mirrored, true, true)
+                let socket = near_socket(w, tile_pos(48, 41), dir, mirrored, .Miner, true)
                 if dir == .West || dir == .North {
                     assert socket.is_none()
-                    assert machine_sprite(dir, mirrored, true).tex == TEX_MINER_REAR
+                    assert machine_sprite(dir, mirrored, .Miner).tex == TEX_MINER_REAR
                 } else {
                     assert socket.is_some()
                     let p = port_position(socket.unwrap_or(ui.ports[0]))
                     let edge = port_position(ui.ports[0])
                     assert p.x == edge.x && p.y == edge.y
-                    let art = machine_sprite(dir, mirrored, true)
+                    let art = machine_sprite(dir, mirrored, .Miner)
                     let outer = abs_f32(p.x - center.x) == 84.0
                     assert art.tex == (if outer { TEX_MINER_OUTER } else { TEX_MINER_INNER })
                     assert (art.flip == 0) == (p.x > center.x)
@@ -2861,7 +2861,7 @@ test "logistics separates facing sockets only across the same physical edge" {
                 let dy = p.y - q.y
                 assert dx * dx + dy * dy > 2.0 * 23.0 * 23.0
                 ports.clear()
-                machine_ports(w, tile_pos(46, 40), .East, false, left is .Miner, true, mut ports)
+                machine_ports(w, tile_pos(46, 40), .East, false, left, true, mut ports)
                 let preview = port_position(ports[ports.len() - 1])
                 let center = tile_to_world(48.0, 40.5)
                 assert preview.x == center.x && preview.y == center.y
@@ -3289,7 +3289,7 @@ test "preview sockets and arrows rise with the machine center on the quarry ledg
                     let q = port_position(reference[i])
                     assert p.x - top.x == q.x - ground.x && p.y - top.y == q.y - ground.y
                 }
-                if near_socket(w, raised, dir, mirrored, miner, false) is .Some(socket) {
+                if near_socket(w, raised, dir, mirrored, kind, false) is .Some(socket) {
                     let p = port_position(socket)
                     let q = port_position(reference[if miner || !socket.output { 0u64 } else { 1u64 }])
                     assert p.x - top.x == q.x - ground.x && p.y - top.y == q.y - ground.y
@@ -3658,7 +3658,7 @@ test "hover gives the second furnace an amber frame only after closing the first
 
 test "a miner facing the Core has no direct handoff cue" {
     let w = sim.World.generate(sim.WorldSettings {})
-    let outlet = machine_port(w, tile_pos(53, 47), .East, false, true, true, true)
+    let outlet = machine_port(w, tile_pos(53, 47), .East, false, .Miner, true, true)
     assert !outlet.direct && !outlet.connected
     let miner = loaded_machine(.Miner, .East)
     assert miner.place(16, 15, .Core, .East)

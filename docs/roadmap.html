@@ -272,7 +272,7 @@
       </a></li>
       <li class="upcoming"><a href="#next">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 17 10 4l5 8 3-5 4 8M7 9l3 2 3-2M2 21q3-3 6-1t6 0 8-1"/></svg>
-        <span class="status">Next</span><strong>First shell</strong>
+        <span class="status">Next</span><strong>First magazine</strong>
       </a></li>
       <li><a href="#production">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V9l3-6 3 6v11zm0-11h6m-6 8h6m4 3V9l3-6 3 6v11zm0-11h6m-6 8h6"/></svg>
@@ -293,20 +293,27 @@
     </ol>
   </nav>
 
-  <section id="next" aria-labelledby="first-shell">
+  <section id="next" aria-labelledby="magazine">
     <div class="split">
-      <p class="label">Next proposal · Production</p>
+      <p class="label">Next proposal · Ammunition</p>
       <a href="#terrain">Terrain and first delivery ↓</a>
     </div>
-    <h2 id="first-shell">Turn an iron plate into the first shell</h2>
-    <p>Start with one working iron line. Try the Ordnance Press on Core power before adding the Boiler and gun in <a href="#production">production and defenses</a>.</p>
+    <h2 id="magazine">Load the first Twin Autocannon</h2>
+    <p>After checking the Bastion approach, give the <a href="#first-shell">approved press line</a> a destination at the wall. The gun uses no grid power, so the first magazine can fill before the Boiler or combat arrives.</p>
     <ol class="steps" role="list">
       <li class="current">
         <div>
-          <h3>Proposed · Feed the press by belt</h3>
-          <p>Place the press beside a smelter’s output belt. Route plates into it and lay a short belt toward the wall. Try one plate per shell and tune the press rate and power draw in F3.</p>
+          <h3>Feed the first shell into an empty magazine</h3>
+          <p>Show the gun’s inlet in the placement preview. Let players inspect the empty magazine, then connect a belt from the press. Accept only shells.</p>
         </div>
-        <p class="check"><strong>Follow one shell</strong>Watch a plate enter the press and a shell leave on the new belt. Extend the belt when it fills and watch the press restart.</p>
+        <p class="check"><strong>Watch the count rise from 0 to 1</strong>The first shell leaves the belt as the magazine gains one round. The grid stays at 24 of 24 MW.</p>
+      </li>
+      <li>
+        <div>
+          <h3>Stop a full magazine from taking more shells</h3>
+          <p>Make capacity adjustable in F3. When the magazine fills, leave the next shell on the belt and let the queue reach the press.</p>
+        </div>
+        <p class="check"><strong>Make room for one more</strong>Raise capacity by one. Only the waiting shell should enter.</p>
       </li>
     </ol>
   </section>
@@ -417,14 +424,14 @@
     <div>
       <p class="label">Unbuilt · Production &amp; defenses</p>
       <h2 id="supply">Supply the first gun</h2>
-      <p>Once the Bastion approach is verified, add a coal-fed Boiler, Ordnance Press and Twin Autocannon. Turn plates into shells, belt them to the wall and show the gun’s ammo count and empty state.</p>
+      <p>Once the Bastion approach is verified, belt shells to a Twin Autocannon at the wall. Check the gun’s empty state and ammo count before adding a coal-fed Boiler for a second smelter.</p>
       <p class="budget"><strong>Provisional power budget</strong> · Miner and two smelters draw 18 MW. The press adds 12 MW. That’s 30 MW against the Core’s 24 MW.</p>
     </div>
-    <p class="check"><strong>Ready for live targets</strong>See the grid sag when the press starts. Feed coal to restore production, follow a shell to the gun and watch the ammo count rise.</p>
+    <p class="check"><strong>Ready for live targets</strong>Watch the gun count each shell once. Add a second smelter and feed coal to the Boiler to recover full power.</p>
     <details>
       <summary>Machine rates and delivery checks</summary>
       <ul>
-        <li>Give each machine a placement preview, belt ports and an inspector. Include F3 controls for press throughput, power draw and storage from the start. Try 60 plates per minute for 60 shells out.</li>
+        <li>Start with an empty magazine. Show the belt inlet and make magazine capacity adjustable in F3. Check that shells only count when they enter.</li>
         <li>Tune Boiler fuel use and output in F3. Try 30 coal per minute for 72 MW. Include the coal miner’s own power draw.</li>
         <li>Fill the magazine until shells back up. Check that the press stops cleanly and resumes when space opens up.</li>
       </ul>
@@ -488,6 +495,8 @@
       <h2 id="approved">The generated opening</h2>
       <p>Start with just the Core and Bastion Wall in a 128×96 world. The seed varies the painted cliffs, river, two iron deposits and one coal deposit. The opening camera keeps the clearing and both iron deposits clear of the HUD. Flat belts can reach all three deposits across 124 tested seeds and all four starting sizes.</p>
       <p>In <strong>F3 → World</strong>, choose a seed and a 9×9 to 15×15 starting area. Confirming <strong>Restart game</strong> replaces your game and clears progress. Cancel keeps it. Grid and balance changes apply immediately and survive restarts until you quit.</p>
+      <h3 id="first-shell">Ordnance Press and shell cargo · Approved 2 Jan 2027</h3>
+      <p>On the <a href="STATUS.md#first-shell">seed 0 line</a>, use 6 to place the press and 1 to lay three output belts. One default smelter supplies 30 plates/min, half the press’s 60 shells/min rating. Nine shells fill the belts and the tenth waits inside. Extend the belt by two tiles and watch the held shell leave and production resume.</p>
       <h3 id="smelter-inspection">Live smelter inspection · Approved in play 2 Jan 2027</h3>
       <p>Click a smelter’s base with empty hands to follow ore, progress and waiting plates while you build. The <a href="STATUS.md#smelter-inspection">live panel</a> compares rated output with actual plates per minute since placement, then over the latest 60 seconds. A plate counts once, when finished.</p>
       <p>Approved 2 Jan 2027 · Pan across the pinned smelter panel to follow a plate along the belt. Keyboard zoom still works, and clicks stay on the panel so you can trace the line without changing it.</p>
@@ -540,10 +549,10 @@
   </section>
 
   <aside aria-labelledby="review">
-    <h2 id="review">Why make a shell next?</h2>
-    <p>The existing smelter cues made the stop and restart clear while the rate caught up. Keep them.</p>
-    <p>The press turns the iron line into an ammunition supply. One 6 MW miner, one 6 MW smelter and the proposed 12 MW press fit the Core’s 24 MW supply. Adding a second smelter would raise demand to 30 MW, giving players a reason to build a Boiler.</p>
-    <p>Test incompatible feeds and machine rotation headlessly.</p>
+    <h2 id="review">Where should the shells go?</h2>
+    <p>The approved press turns plates into visible cargo and resumes when the belt has room. A magazine gives those shells a destination and lets players check every delivery before the first fight.</p>
+    <p>Keep the Boiler after the first magazine. One miner, one smelter and the press fit the Core’s 24 MW. A second smelter would bring demand to 30 MW.</p>
+    <p>The press tests cover incompatible feeds and both port lanes in every direction.</p>
     <p>Turning placed machines still needs a separate check that stock and progress survive.</p>
   </aside>
   <footer>

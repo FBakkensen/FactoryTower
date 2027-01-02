@@ -1,0 +1,106 @@
+namespace app
+
+// The dark loading bays occupy a significant part of a close-up.
+// Check terrain on the opening frame, then measure cargo over the apron.
+priv fn press_closeup(demo: DemoSession, path: str, mut pixels: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    capture_shot(demo.world, demo.ui, demo.world.tick.to_f32() / 60.0, true, 0.0, 0.0, path, mut pixels)
+}
+
+// One ordinary seed 0 game, through the same clicks and clock as the player.
+// Optional film samples three simulation ticks per frame at 20 fps.
+priv fn press_frames(mut demo: DemoSession, out: str, record: bool, start: u64, ticks: u64, mut pixels: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    let acc = 0u64
+    for t in 0..ticks {
+        demo.step_live(FtInput { mouse_x: 70.0, mouse_y: 30.0 }, TICK_NS, mut acc)
+        if record && t % 3 == 0 {
+            let frame = start + t / 3
+            if !press_closeup(demo, "${out}/press_frame_$frame.png", mut pixels) { return false }
+        }
+    }
+    true
+}
+
+priv fn check_play_press(out: str, record: bool, mut pixels: Vec<u8>, mut bare: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    let demo = DemoSession.new(.None)
+    if !qa_fresh_game(demo, sim.WorldSettings {}) ||
+       !qa_build_stroke(mut demo, 3, [tile_pos(47, 40)]) ||
+       !qa_build_stroke(mut demo, 4, [tile_pos(49, 40)]) ||
+       !qa_build_stroke(mut demo, 1, [tile_pos(51, 40), tile_pos(52, 40)]) ||
+       !qa_build_stroke(mut demo, 6, [tile_pos(53, 40)]) ||
+       !qa_build_stroke(mut demo, 1, [tile_pos(55, 40), tile_pos(56, 40), tile_pos(56, 41)]) { return false }
+    let idle = FtInput { mouse_x: 70.0, mouse_y: 30.0 }
+    let clear = tile_screen_center(52, 42, demo.ui.cam, 1280.0, 720.0)
+    let hand = FtInput { mouse_x: clear.x, mouse_y: clear.y, pick_pressed: 1 }
+    demo.step(hand, 0.0)
+    demo.step(idle, 0.2)
+    qa_log("press tool=${demo.ui.tool} stock=${demo.world.stock(.IronPlate)} power=${demo.world.power_demand_mw}")
+    if !(demo.ui.tool is .Empty) || demo.world.stock(.IronPlate) != 19 || demo.world.power_demand_mw != 24 { return false }
+    let acc = 0u64
+    for _ in demo.world.tick..450 { demo.step_live(idle, TICK_NS, mut acc) }
+    qa_log("press seed 0 tick=${demo.world.tick} plates=${demo.world.total_plates_smelted} stock=${demo.world.stock(.IronPlate)}")
+    if !capture_play(demo, "${out}/press_line.png", mut pixels) { return false }
+    qa_pan_to(mut demo, tile_to_world(54.75, 41.25))
+    for _ in 0..2 { demo.step(FtInput { wheel_y: 3.0, mouse_x: 640.0, mouse_y: 360.0 }, 0.0) }
+    qa_click(mut demo, tile_screen_center(54, 41, demo.ui.cam, 1280.0, 720.0))
+    if demo.ui.inspected != .Some(tile_pos(53, 40)) { return false }
+    demo.step(FtInput { logistics_pressed: 1 }, 0.2)
+    if !press_closeup(demo, "${out}/press_ports.png", mut pixels) { return false }
+    demo.step(FtInput { logistics_pressed: 1 }, 0.2)
+    if !press_frames(mut demo, out, record, 0, 120, mut pixels) { return false }
+    let c = demo.world.cell(53, 40)
+    qa_log("press tick=${demo.world.tick} input=${c.in_count} progress=${cycle_percent(demo.world.balance, c)}% made=${demo.world.total_shells_made}")
+    if !c.worked || c.in_count != 1 || cycle_percent(demo.world.balance, c) != 50 || demo.world.total_shells_made != 0 ||
+       !press_closeup(demo, "${out}/press_cycle.png", mut pixels) { return false }
+    demo.step_live(FtInput { pause_pressed: 1 }, TICK_NS, mut acc)
+    demo.step_live(idle, TICK_NS * 4, mut acc)
+    if !demo.ui.paused || demo.world.tick != 570 || demo.world.cell(53, 40) != c { return false }
+    demo.step(FtInput { pause_pressed: 1, escape_pressed: 1 }, 0.2)
+    demo.step(idle, 0.2)
+    if !press_frames(mut demo, out, record, 40, 30, mut pixels) { return false }
+    let first = demo.world.cell(55, 40).cargo(0)
+    qa_log("press bay tick=${demo.world.tick} moved=${first.moved_tick} item=${first.item}")
+    if !(first.item is .Shell) || first.moved_tick != 600 || demo.world.total_shells_made != 1 ||
+       !press_closeup(demo, "${out}/press_bay.png", mut pixels) { return false }
+    let leaving = cargo_contrast(demo, 55, 40, first, pixels, mut bare)
+    qa_log("press bay visible=$leaving/81")
+    if leaving < 12 || !press_frames(mut demo, out, record, 50, 90, mut pixels) { return false }
+    let shell = demo.world.cell(55, 40).cargo(0)
+    if !press_closeup(demo, "${out}/press_shell.png", mut pixels) ||
+       cargo_contrast(demo, 55, 40, shell, pixels, mut bare) < 12 { return false }
+
+    qa_click(mut demo, tile_screen_center(54, 41, demo.ui.cam, 1280.0, 720.0))
+    if demo.ui.inspected != .Some(tile_pos(53, 40)) { return false }
+    for _ in demo.world.tick..2000 { demo.step_live(idle, TICK_NS, mut acc) }
+    if !press_frames(mut demo, out, record, 80, 60, mut pixels) { return false }
+    let full = demo.world.cell(53, 40)
+    qa_log("press blocked tick=${demo.world.tick} made=${demo.world.total_shells_made} held=${full.out_item} buffered=${full.in_count}")
+    if full.worked || !(full.out_item is .Shell) || full.in_count != 2 || demo.world.total_shells_made != 10 ||
+       !press_closeup(demo, "${out}/press_blocked.png", mut pixels) { return false }
+    for tile in [tile_pos(55, 40), tile_pos(56, 40), tile_pos(56, 41)] {
+        let x = tile.x.to_u64()
+        let y = tile.y.to_u64()
+        let belt = demo.world.cell(x, y)
+        if belt.cargo_count() != 3 { return false }
+        for i in 0..3 {
+            let cargo = belt.cargo(i)
+            let seen = cargo_contrast(demo, x, y, cargo, pixels, mut bare)
+            qa_log("press packed ($x,$y) slot=$i visible=$seen/81")
+            if !(cargo.item is .Shell) || seen < 24 { return false }
+        }
+    }
+    if !qa_build_stroke(mut demo, 1, [tile_pos(56, 42), tile_pos(56, 43)]) { return false }
+    let ground = tile_screen_center(54, 42, demo.ui.cam, 1280.0, 720.0)
+    demo.step(FtInput { mouse_x: ground.x, mouse_y: ground.y, pick_pressed: 1 }, 0.0)
+    if !(demo.ui.tool is .Empty) || !press_frames(mut demo, out, record, 100, 30, mut pixels) { return false }
+    let resumed = demo.world.cell(53, 40)
+    qa_log("press resumed tick=${demo.world.tick} made=${demo.world.total_shells_made} held=${resumed.out_item} worked=${resumed.worked}")
+    if !resumed.worked || !(resumed.out_item is .None) || demo.world.total_shells_made != 10 ||
+       !press_closeup(demo, "${out}/press_resumed.png", mut pixels) { return false }
+    if !press_frames(mut demo, out, record, 110, 150, mut pixels) { return false }
+    qa_log("press extended tick=${demo.world.tick} made=${demo.world.total_shells_made} stock=${demo.world.stock(.IronPlate)}")
+    if !press_closeup(demo, "${out}/press_extended.png", mut pixels) { return false }
+    for _ in 0..2 { demo.step(FtInput { wheel_y: -3.0, mouse_x: 640.0, mouse_y: 360.0 }, 0.0) }
+    demo.world.total_shells_made == 13 && demo.world.stock(.IronPlate) == 17 &&
+        demo.world.total_ore_mined == demo.world.count_items_in_world() &&
+        press_closeup(demo, "${out}/press_normal.png", mut pixels)
+}

@@ -1352,7 +1352,8 @@ static uint64_t coverage[FT_TEX_COUNT][64];
 
 static int is_structure_sprite(int32_t tex) {
     return (tex >= FT_TEX_CORE && tex <= FT_TEX_WALL) ||
-           (tex >= FT_TEX_CORE_BAYS && tex <= FT_TEX_SMELTER_OUTER);
+           (tex >= FT_TEX_CORE_BAYS && tex <= FT_TEX_SMELTER_OUTER) ||
+           tex == FT_TEX_PRESS_INNER || tex == FT_TEX_PRESS_OUTER;
 }
 
 int32_t ft_sprite_overlap(int32_t tex, float x, float y, float rx, float ry) {
@@ -1493,6 +1494,9 @@ static int load_disk_sprites(void) {
         { FT_TEX_CORE,    "assets/sprites/core.png",          "tex_core" },
         { FT_TEX_SMELTER, "assets/sprites/smelter.png",       "tex_smelter" },
         { FT_TEX_CORE_BAYS, "assets/sprites/core_bays.png", "tex_core_bays" },
+        { FT_TEX_PRESS_INNER, "assets/sprites/press_inner.png", "tex_press_inner" },
+        { FT_TEX_PRESS_OUTER, "assets/sprites/press_outer.png", "tex_press_outer" },
+        { FT_TEX_ITEM_SHELL, "assets/sprites/shell.png", "tex_item_shell" },
         { FT_TEX_SMELTER_INNER, "assets/sprites/smelter_inner.png", "tex_smelter_inner" },
         { FT_TEX_SMELTER_OUTER, "assets/sprites/smelter_outer.png", "tex_smelter_outer" },
         { FT_TEX_MINER_INNER, "assets/sprites/miner_inner.png", "tex_miner_inner" },
@@ -2144,7 +2148,7 @@ int32_t ft_poll_input(FtInput *out) {
                     SDL_Scancode code = ev.key.scancode;
                     if (code >= SDL_SCANCODE_1 && code <= SDL_SCANCODE_9) {
                         out->digit_pressed = code - SDL_SCANCODE_1 + 1;
-                        if (out->digit_pressed <= 5) out->tool_pressed = out->digit_pressed;
+                        if (out->digit_pressed <= 6) out->tool_pressed = out->digit_pressed;
                     } else if (code >= SDL_SCANCODE_KP_1 && code <= SDL_SCANCODE_KP_9) {
                         out->digit_pressed = code - SDL_SCANCODE_KP_1 + 1;
                     } else if (code == SDL_SCANCODE_0 || code == SDL_SCANCODE_KP_0) {

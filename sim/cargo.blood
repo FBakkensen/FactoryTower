@@ -16,7 +16,7 @@ pub struct Cargo {
 }
 
 // Keep the full map's Cell at 64 bytes. One 16-bit path record holds
-// path (11 bits), material (2) and arrival direction or none (3).
+// path (11 bits) and a combined material/direction code (5 bits).
 // A moving slot also records its arrival tick (48 bits, >140,000 years).
 priv fn path_record(c: Cell, cargo: Cargo) -> u64 {
     let material: u64 = match cargo.item {
@@ -24,6 +24,7 @@ priv fn path_record(c: Cell, cargo: Cargo) -> u64 {
         .IronOre => 1,
         .IronPlate => 2,
         .Coal => 3,
+        .Shell => 4,
     }
     let entry: u64 = match cargo.entry_dir {
         .None => 0,
@@ -41,18 +42,23 @@ priv fn path_record(c: Cell, cargo: Cargo) -> u64 {
         // Test scenes can seed a piece past the fork on the straight arm.
         path = PIVOT + 1 + (cargo.progress - PIVOT) * 4 + input_rank(.North, cargo.exit_dir ?? c.dir)
     }
-    path + material * 2048 + entry * 8192
+    // Original materials use codes 0..19. Shells occupy the next five
+    // codes, including the no-entry state of a parked splitter piece.
+    let code = if cargo.item is .Shell { 20 + entry } else { material + entry * 4 }
+    path + code * 2048
 }
 
 priv fn read_slot(c: Cell, slot: u64) -> Cargo {
     let path = slot % 2048
-    let material = match (slot / 2048) % 4 {
+    let code = (slot / 2048) % 32
+    let material = match (if code >= 20 { 4u64 } else { code % 4 }) {
+        4 => ItemKind.Shell,
         1 => ItemKind.IronOre,
         2 => ItemKind.IronPlate,
         3 => ItemKind.Coal,
         _ => ItemKind.None,
     }
-    let entry: Option<Dir> = match (slot / 8192) % 8 {
+    let entry: Option<Dir> = match (if code >= 20 { code - 20 } else { code / 4 }) {
         1 => .Some(.North),
         2 => .Some(.East),
         3 => .Some(.South),
@@ -130,7 +136,7 @@ priv fn Cell.remove_first(mut c: Cell) {
 // Splitter forecasts and committed transfers must agree on every edge.
 priv fn receiver_index(w: World, x: u64, y: u64, dir: Dir) -> Option<u64> {
     let i = building_index(w, x, y)
-    if w.cells[i].build is .Smelter && !w.smelter_accepts(x, y, dir) { return .None }
+    if w.cells[i].build.processor() && !w.processor_accepts(x, y, dir) { return .None }
     .Some(i)
 }
 
@@ -172,12 +178,12 @@ priv fn accepts_direction(dst: Cell, dir: Dir) -> bool {
 
 priv fn Cell.direction(c: Cell) -> Dir { c.cargo(0).exit_dir ?? c.dir }
 
-// A full smelter can finish a batch during the trip from pivot to port.
+// A full processor can finish a batch during the trip from pivot to port.
 // Replay the same work calculation up to (but excluding) the arrival tick.
 // The preceding piece can reach the intake and start a batch in that time.
 // This is a forecast only. A later blockage still stops the real transfer.
 priv fn World.intake_open(w: World, dst: Cell, ahead: u64, progress: u64) -> bool {
-    let capacity = w.balance.value(.SmelterBuffer)
+    let capacity = w.balance.input_capacity(dst.build)
     let reserved = if ahead > 0 { 1u64 } else { 0u64 }
     if dst.in_count + reserved < capacity { return true }
     if !(dst.out_item is .None) { return false }
@@ -191,7 +197,7 @@ priv fn World.intake_open(w: World, dst: Cell, ahead: u64, progress: u64) -> boo
             forecast.in_count += 1
             pending = false
         }
-        if forecast.in_count > 0 && advance_work(mut forecast, w.balance.smelter_ticks, power) {
+        if forecast.in_count > 0 && advance_work(mut forecast, w.balance.processor_period(dst.build), power) {
             forecast.in_count -= 1
             if forecast.in_count + reserved < capacity || (!pending && forecast.in_count < capacity) { return true }
         }
@@ -217,8 +223,8 @@ priv fn World.arm_open(w: World, idx: u64, dir: Dir, piece: Cargo) -> bool {
     }
     // Only one other piece fits ahead of the pivot on this arm.
     let ahead = if src.cargo(0).exit_dir == .Some(dir) { src.cargo(0).progress } else { 0u64 }
-    if dst.build is .Smelter {
-        return piece.item is .IronOre && w.intake_open(dst, ahead, piece.progress)
+    if dst.build.processor() {
+        return dst.build.accepts_input(piece.item) && w.intake_open(dst, ahead, piece.progress)
     }
     if !dst.is_transport() { return false }
     if dst.lane_size() + (if ahead > 0 { 1u64 } else { 0u64 }) < 3 { return true }
@@ -227,7 +233,7 @@ priv fn World.arm_open(w: World, idx: u64, dir: Dir, piece: Cargo) -> bool {
     let outlet = w.cells[next]
     same_transport_level(dst, outlet) && accepts_direction(outlet, dst.direction()) && (outlet.is_transport() ||
         (outlet.build is .Core && !w.intake_full(dst.cargo(0).item)) ||
-        (outlet.build is .Smelter && dst.cargo(0).item is .IronOre))
+        outlet.build.accepts_input(dst.cargo(0).item))
 }
 
 // Two loaded outlets can face each other after a reversal. Divide the
@@ -382,8 +388,8 @@ priv fn winner_direction(w: World, arms: Vec<u64>, winner: u64) -> Dir {
 priv fn ready_machine(w: World, idx: u64, saturation: u64) -> bool {
     let c = w.cells[idx]
     if !(c.out_item is .None) { return true }
-    if c.build is .Smelter && c.in_count == 0 { return false }
-    let period = if c.build is .Miner { w.balance.miner_cycle(c.coverage()) } else { w.balance.smelter_period() }
+    if c.build.processor() && c.in_count == 0 { return false }
+    let period = if c.build is .Miner { w.balance.miner_cycle(c.coverage()) } else { w.balance.processor_period(c.build) }
     advance_work(mut c, period, saturation)
 }
 

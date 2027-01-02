@@ -29,6 +29,7 @@ pub struct World {
 
     // Telemetry & verification counters
     pub total_ore_mined: u64,
+    pub total_shells_made: u64 = 0,
     pub total_plates_smelted: u64,
     pub total_items_delivered: u64,
     pub total_plates_delivered: u64,
@@ -243,7 +244,7 @@ pub fn World.can_place(world: World, x: u64, y: u64, kind: BuildKind) -> bool {
     if x >= world.width || y >= world.height { return false }
     if world.needed(x, y, kind) > world.stored_plates { return false }
     if kind is .Miner && !world.compact_quarry { return world.miner_site(x, y).valid }
-    if kind is .Smelter && !world.compact_quarry { return smelter_fits(world, x, y) }
+    if kind.processor() && !world.compact_quarry { return smelter_fits(world, x, y) }
     let c = world.building_cell(x, y)
     if machine(c.build) && !world.compact_quarry { return kind is .Empty }
     if c.terrain is .Cliff { return false }
@@ -256,7 +257,7 @@ pub fn World.can_place(world: World, x: u64, y: u64, kind: BuildKind) -> bool {
         .Miner => is_resource(c.terrain),
         .RollerTrough => true, // Auto-bridges over River tiles!
         .Splitter => !(c.terrain is .River),
-        .Smelter => !(c.terrain is .River),
+        .Smelter | .Press => !(c.terrain is .River),
         .Wall => !(c.terrain is .River),
     }
 }
@@ -337,6 +338,7 @@ pub fn World.recompute_power(mut world: World) {
         match world.cells[i].build {
             .Core => supply += world.balance.core_mw,
             .Miner => demand += world.balance.miner_mw,
+            .Press => demand += world.balance.value(.PressPower),
             .Smelter => demand += world.balance.smelter_mw,
             _ => {}
         }
@@ -383,9 +385,9 @@ priv fn try_accept(mut world: World, src: Cell, x: u64, y: u64, dir: Dir, item: 
     if !same_transport_level(src, dst) || !accepts_direction(dst, dir) { return false }
     match dst.build {
         .RollerTrough | .Splitter => insert_cargo(mut world, idx, dir, item),
-        .Smelter => {
-            if (item is .IronOre) && dst.in_count < world.balance.value(.SmelterBuffer) {
-                dst.in_item = .IronOre
+        .Smelter | .Press => {
+            if dst.build.accepts_input(item) && dst.in_count < world.balance.input_capacity(dst.build) {
+                dst.in_item = item
                 dst.in_count += 1u64
                 world.cells[idx] = dst
                 true
@@ -406,10 +408,11 @@ priv fn try_accept(mut world: World, src: Cell, x: u64, y: u64, dir: Dir, item: 
     }
 }
 
-priv fn feeds_smelter(w: World, x: u64, y: u64, dir: Dir) -> bool {
+priv fn feeds_processor(w: World, x: u64, y: u64, dir: Dir, item: ItemKind) -> bool {
     let nx = x.to_i64() + dir.dx()
     let ny = y.to_i64() + dir.dy()
-    in_bounds(w.width, w.height, nx, ny) && w.smelter_accepts(nx.to_u64(), ny.to_u64(), dir)
+    in_bounds(w.width, w.height, nx, ny) && w.processor_accepts(nx.to_u64(), ny.to_u64(), dir) &&
+        w.building_cell(nx.to_u64(), ny.to_u64()).build.accepts_input(item)
 }
 
 priv fn machine_outlet(w: World, idx: u64) -> SmelterTile {
@@ -448,6 +451,30 @@ priv fn step_miner(mut world: World, idx: u64, port: SmelterTile, saturation: u6
     world.cells[idx] = c
 }
 
+priv fn step_processor(mut world: World, idx: u64, port: SmelterTile, saturation: u64, blocked: bool) {
+    let c = world.cells[idx]
+    c.worked = false
+    if !(c.out_item is .None) {
+        if !blocked && try_accept(mut world, c, port.x, port.y, c.dir, c.out_item) {
+            c.out_item = .None
+        }
+    }
+    if c.out_item is .None && c.in_count > 0u64 {
+        if advance_work(mut c, world.balance.processor_period(c.build), saturation) {
+            c.in_count -= 1u64
+            if c.in_count == 0u64 { c.in_item = .None }
+            let product = if c.build is .Press { ItemKind.Shell } else { ItemKind.IronPlate }
+            if c.build is .Press { world.total_shells_made += 1 } else { world.total_plates_smelted += 1 }
+            record_event(mut world, idx, product)
+            if blocked || !try_accept(mut world, c, port.x, port.y, c.dir, product) {
+                c.out_item = product
+            }
+        }
+    }
+    if c.worked { record_event(mut world, idx, .None) }
+    world.cells[idx] = c
+}
+
 /// Advance the deterministic simulation by exactly 1 fixed tick (1/60 s).
 pub fn World.step_tick(mut world: World) {
     snapshot_plate_total(mut world)
@@ -460,7 +487,9 @@ pub fn World.step_tick(mut world: World) {
     let saturation = world.power_saturation()
     advance_cargo(mut world, saturation, mut held)
 
-    // 2. Step Production Machines (Miners & Blast Smelters)
+    // Direct deliveries follow their receiver's work, downstream first.
+    // A new plate or ore starts work next tick in every orientation.
+    let direct_plates: Vec<u64> = []
     let direct: Vec<u64> = []
 
     for y in 0..h {
@@ -469,38 +498,26 @@ pub fn World.step_tick(mut world: World) {
             if !machine(world.cells[idx].build) { continue }
             let c = world.cells[idx]
             let blocked = !held.is_empty() && held[idx]
-            c.worked = false
             let port = machine_outlet(world, idx)
 
             if c.build is .Miner {
                 // A direct handoff is an end-of-tick delivery. Let the smelter
                 // finish its own batch first, whichever side the miner is on.
-                if !world.compact_quarry && feeds_smelter(world, port.x, port.y, c.dir) {
+                if !world.compact_quarry && feeds_processor(world, port.x, port.y, c.dir, .IronOre) {
                     direct.push(idx)
                 } else {
                     step_miner(mut world, idx, port, saturation, blocked)
                 }
-            } else if c.build is .Smelter {
-                if !(c.out_item is .None) {
-                    if !blocked && try_accept(mut world, c, port.x, port.y, c.dir, c.out_item) {
-                        c.out_item = .None
-                    }
-                }
-                if c.out_item is .None && c.in_count > 0u64 {
-                    if advance_work(mut c, world.balance.smelter_ticks, saturation) {
-                        c.in_count -= 1u64
-                        if c.in_count == 0u64 { c.in_item = .None }
-                        world.total_plates_smelted += 1u64
-                        record_event(mut world, idx, .IronPlate)
-                        if blocked || !try_accept(mut world, c, port.x, port.y, c.dir, .IronPlate) {
-                            c.out_item = .IronPlate
-                        }
-                    }
-                }
-                if c.worked { record_event(mut world, idx, .None) }
-                world.cells[idx] = c
+            } else if c.build is .Smelter && feeds_processor(world, port.x, port.y, c.dir, .IronPlate) {
+                direct_plates.push(idx)
+            } else {
+                step_processor(mut world, idx, port, saturation, blocked)
             }
         }
+    }
+    for idx in direct_plates {
+        let port = machine_outlet(world, idx)
+        step_processor(mut world, idx, port, saturation, false)
     }
     for idx in direct {
         let port = machine_outlet(world, idx)
@@ -533,7 +550,8 @@ pub fn World.state_hash(world: World) -> u64 {
         h = (h ^ b.miner_mw) * 1099511628211u64
         h = (h ^ b.smelter_mw) * 1099511628211u64
         h = (h ^ b.value(.SmelterBuffer)) * 1099511628211u64
-        for key in [BalanceKey.StarterPlates, .BeltCost, .SplitterCost, .MinerCost, .SmelterCost, .WallCost] {
+        for key in [BalanceKey.StarterPlates, .BeltCost, .SplitterCost, .MinerCost, .SmelterCost, .WallCost,
+                    .PressRate, .PressPower, .PressBuffer, .PressCost] {
             h = (h ^ b.value(key)) * 1099511628211u64
         }
         h = (h ^ b.value(.PlateLimit)) * 1099511628211u64
@@ -550,6 +568,7 @@ pub fn World.state_hash(world: World) -> u64 {
     h = (h ^ world.tick) * 1099511628211u64
     h = (h ^ world.total_ore_mined) * 1099511628211u64
     h = (h ^ world.total_plates_smelted) * 1099511628211u64
+    if world.total_shells_made > 0 { h = (h ^ world.total_shells_made) * 1099511628211u64 }
     h = (h ^ world.total_items_delivered) * 1099511628211u64
     h = (h ^ world.total_plates_delivered) * 1099511628211u64
     for i in 0..world.cells.len() {
@@ -563,6 +582,9 @@ pub fn World.state_hash(world: World) -> u64 {
             h = (h ^ c.second) * 1099511628211u64
             h = (h ^ c.third) * 1099511628211u64
             h = (h ^ (c.held.to_u64() + c.following.to_u64() * 65536)) * 1099511628211u64
+        }
+        if c.build is .Press {
+            h = (h ^ (i * 2 + (if c.out_item is .Shell { 1u64 } else { 0u64 }))) * 1099511628211u64
         }
         if machine(c.build) && !world.compact_quarry {
             if c.build is .Miner {

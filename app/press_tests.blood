@@ -1,0 +1,76 @@
+namespace app
+
+test "press adds one build slot before the rotation controls" {
+    assert DOCK_SLOTS == 7
+    let p = dock_slot_center(6, 1280.0, 720.0)
+    assert dock_hit_slot(p.x, p.y, 1280.0, 720.0) == .Some(6)
+}
+
+test "press inspector separates the current recipe state from actual shell output" {
+    let c = sim.World.generate(sim.WorldSettings {}).cell(52, 40)
+    c.build = .Press
+    assert inspection_status(c, sim.POWER_SCALE, false) == "WAITING FOR PLATES"
+    c.in_count = 1
+    c.in_item = .IronPlate
+    c.worked = true
+    c.work_ticks = 30000
+    assert inspection_status(c, sim.POWER_SCALE, false) == "PRESSING"
+    assert cycle_percent(sim.Balance.default(), c) == 50
+    c.out_item = .Shell
+    assert inspection_status(c, sim.POWER_SCALE, false) == "SHELL READY"
+    c.worked = false
+    assert inspection_status(c, sim.POWER_SCALE, false) == "OUTPUT BLOCKED"
+    assert inspection_status(c, sim.POWER_SCALE, true) == "PAUSED"
+    let stats = sim.MinuteStats { shells: 30, elapsed_ticks: 3600 }
+    assert processor_production(stats, true) == "30 shells/min"
+    assert history_value(.RollerTrough, stats) == "30 shells/min"
+}
+
+test "press preview and installed ports pair directly only with a matching plate outlet" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    assert w.place_smelter(50, 40, .East, false)
+    let ports: Vec<Port> = []
+    preview_ports(w, tile_pos(52, 40), .Press, .East, true, mut ports)
+    assert !ports[0].connected
+    ports.clear()
+    preview_ports(w, tile_pos(52, 40), .Press, .East, false, mut ports)
+    assert ports[0].connected && ports[0].direct
+    assert w.place(52, 40, .Press, .East)
+    network_ports(w, tile_pos(50, 40), w.cell(50, 40), mut ports)
+    assert ports[1].connected && ports[1].direct
+    assert w.place(54, 40, .RollerTrough, .East)
+    network_ports(w, tile_pos(52, 40), w.cell(52, 40), mut ports)
+    assert ports.len() == 1 && ports[0].connected && ports[0].output
+}
+
+test "press price and build controls use real F3 and dock inputs" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.None)
+        demo.step(FtInput { debug_pressed: 1 }, 0.0)
+        qa_click(mut demo, settings_control_center(.BuildTab, 1280.0, 720.0))
+        qa_click(mut demo, settings_control_center(.BalanceUp(.PressCost), 1280.0, 720.0))
+        qa_click(mut demo, settings_control_center(.Close, 1280.0, 720.0))
+        assert demo.world.balance.value(.PressCost) == 13
+        qa_click(mut demo, dock_slot_center(5, 1280.0, 720.0))
+        assert demo.ui.tool is .Press
+        demo.step(FtInput { rotate_pressed: 1, mirror_pressed: 1 }, 0.0)
+        assert demo.ui.place_dir is .South && demo.ui.machine_mirrored
+        qa_click(mut demo, machine_aim(53, 40, demo.ui.cam, 1280.0, 720.0))
+        let c = demo.world.cell(53, 40)
+        assert c.build is .Press && c.dir is .South && c.mirrored && demo.world.stock(.IronPlate) == 47
+        let p = tile_screen_center(54, 41, demo.ui.cam, 1280.0, 720.0)
+        demo.step(FtInput { tool_pressed: 1 }, 0.0)
+        demo.step(FtInput { mouse_x: p.x, mouse_y: p.y, pick_pressed: 1 }, 0.0)
+        assert demo.ui.tool is .Press && demo.ui.place_dir is .South && demo.ui.machine_mirrored
+    }
+}
+
+test "the smelter preview aligns its miner intake and press output together" {
+    let w = sim.World.generate(sim.WorldSettings {})
+    assert w.place_miner(47, 40, .East, false)
+    assert w.place(51, 40, .Press, .East)
+    let ports: Vec<Port> = []
+    preview_ports(w, tile_pos(49, 40), .Smelter, .East, false, mut ports)
+    assert ports.len() == 2 && ports[0].direct && ports[1].direct
+    assert ports[0].preview_pair && ports[1].preview_pair
+}

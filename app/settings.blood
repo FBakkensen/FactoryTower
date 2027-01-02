@@ -76,7 +76,7 @@ priv fn SettingsForm.add(
 
 priv fn SettingsForm.toggle(mut form: SettingsForm, move label: str, control: SettingsControl, on: bool) {
     form.add(.Toggle(on), move label, .Some(control), 0.0, 0.0, CONTENT_W, 38.0)
-    form.row += 52.0
+    form.row += 72.0
 }
 
 @derive(Copy)
@@ -104,7 +104,7 @@ priv fn SettingsForm.stepper(mut form: SettingsForm, move title: str, move hint:
     form.add(if opt.focus is .Overflow { .Warning } else { .Hint }, move hint, .None, 0.0, 0.0, CONTENT_W, 16.0)
     form.row += 24.0
     form.stepper_controls(move display, opt, 0.0, 36.0)
-    form.row += 18.0
+    form.row += 43.0
 }
 
 priv fn SettingsForm.world_options(mut form: SettingsForm, settings: sim.WorldSettings, focus: NumberFocus) {
@@ -131,7 +131,7 @@ priv fn SettingsForm.world_page(mut form: SettingsForm, panel: SettingsPanel) {
     form.add(.Rule, "", .None, 0.0, 0.0, CONTENT_W, 1.0)
     form.add(.Section, "WORLD LAYOUT", .None, 0.0, 12.0, 0.0, 28.0)
     form.add(.Button, "Defaults", .Some(.Defaults), CONTENT_W - 76.0, 12.0, 76.0, 28.0)
-    form.row += 54.0
+    form.row += 74.0
     form.world_options(panel.draft, panel.focus)
 
     form.add(.Rule, "", .None, 0.0, 0.0, CONTENT_W, 1.0)
@@ -204,6 +204,8 @@ priv fn SettingsForm.balance_page(mut form: SettingsForm, balance: sim.Balance, 
     form.balance_row(balance, .MinerRate, "Miner output", .ItemsPerMinute)
     form.balance_row(balance, .SmelterRate, "Smelter output", .ItemsPerMinute)
     form.balance_row(balance, .SmelterBuffer, "Smelter buffer", .Items)
+    form.balance_row(balance, .PressRate, "Press output", .ItemsPerMinute)
+    form.balance_row(balance, .PressBuffer, "Press buffer", .Plates)
     form.plate_controls(balance, focus, false)
 
     form.add(.Section, "POWER", .None, 0.0, 0.0, 0.0, 21.0)
@@ -211,6 +213,7 @@ priv fn SettingsForm.balance_page(mut form: SettingsForm, balance: sim.Balance, 
     form.balance_row(balance, .CorePower, "Core supply", .Megawatts)
     form.balance_row(balance, .MinerPower, "Miner draw", .Megawatts)
     form.balance_row(balance, .SmelterPower, "Smelter draw", .Megawatts)
+    form.balance_row(balance, .PressPower, "Press draw", .Megawatts)
 
     form.add(.Rule, "", .None, 0.0, 4.0, CONTENT_W, 1.0)
     form.add(.Label, "Applies immediately", .None, 0.0, 14.0, 0.0, 18.0)
@@ -224,19 +227,20 @@ priv fn SettingsForm.build_page(mut form: SettingsForm, balance: sim.Balance) {
     form.row += 24.0
     form.balance_row(balance, .StarterPlates, "Starter stock", .Plates)
     form.add(.Hint, "Restart from World to use this amount.", .None, 0.0, 3.0, 0.0, 16.0)
-    form.row += 38.0
+    form.row += 58.0
     form.add(.Rule, "", .None, 0.0, 0.0, CONTENT_W, 1.0)
     form.add(.Section, "BUILD COSTS", .None, 0.0, 10.0, 0.0, 21.0)
-    form.row += 36.0
+    form.row += 56.0
     form.balance_row(balance, .BeltCost, "Belt / bridge", .Plates)
     form.balance_row(balance, .SplitterCost, "Splitter", .Plates)
     form.balance_row(balance, .MinerCost, "Miner", .Plates)
     form.balance_row(balance, .SmelterCost, "Smelter", .Plates)
     form.balance_row(balance, .WallCost, "Wall", .Plates)
+    form.balance_row(balance, .PressCost, "Press", .Plates)
     form.add(.Label, "Prices apply to new builds immediately.", .None, 0.0, 12.0, 0.0, 18.0)
     form.add(.Hint, "Dismantling returns the original price.", .None, 0.0, 35.0, 0.0, 16.0)
     form.add(.Hint, "Reset balance restores these defaults too.", .None, 0.0, 55.0, 0.0, 16.0)
-    form.row += 80.0
+    form.row += 100.0
 }
 
 priv fn settings_form(panel: SettingsPanel, vw: f32, vh: f32) -> SettingsForm {
@@ -654,20 +658,26 @@ priv fn capture_inspection(mut ui: UiState, inp: FtInput) -> bool needs { GpuHos
 
 priv fn inspection_status(c: sim.Cell, power: u64, paused: bool) -> str {
     if paused { return "PAUSED" }
-    if c.out_item is .IronPlate { return if c.worked { "PLATE READY" } else { "OUTPUT BLOCKED" } }
+    if !c.worked && !(c.out_item is .None) { return "OUTPUT BLOCKED" }
+    if c.out_item is .IronPlate { return "PLATE READY" }
+    if c.out_item is .Shell { return "SHELL READY" }
+    if c.build is .Press && c.in_count == 0 { return if c.worked { "SHELL SENT" } else { "WAITING FOR PLATES" } }
     if c.in_count == 0 { return if c.worked { "PLATE SENT" } else { "WAITING FOR ORE" } }
     if power == 0 { return "NO POWER" }
     if power < sim.POWER_SCALE { return "LOW POWER" }
+    if c.worked && c.build is .Press { return "PRESSING" }
     if c.worked { "SMELTING" } else { "READY" }
 }
 
-priv fn smelter_production(stats: sim.MinuteStats) -> str {
+priv fn processor_production(stats: sim.MinuteStats, press: bool) -> str {
     // The meter includes idle ticks and caps its window at one minute.
     let ticks = stats.elapsed_ticks
-    if ticks == 0 { return "0 plates/min" }
-    let tenths = (stats.iron_plate * sim.TICKS_PER_MIN * 10 + ticks / 2) / ticks
-    if tenths % 10 == 0 { return "${tenths / 10} plates/min" }
-    "${tenths / 10}.${tenths % 10} plates/min"
+    let output = if press { "shells/min" } else { "plates/min" }
+    let count = if press { stats.shells } else { stats.iron_plate }
+    if ticks == 0 { return "0 $output" }
+    let tenths = (count * sim.TICKS_PER_MIN * 10 + ticks / 2) / ticks
+    if tenths % 10 == 0 { return "${tenths / 10} $output" }
+    "${tenths / 10}.${tenths % 10} $output"
 }
 
 priv fn draw_inspection(w: sim.World, hs: HudState, base: TilePos) needs { GpuHost } {
@@ -687,8 +697,9 @@ priv fn draw_inspection(w: sim.World, hs: HudState, base: TilePos) needs { GpuHo
 
     let c = w.cell(base.x.to_u64(), base.y.to_u64())
     let power = w.power_saturation()
+    let press = c.build is .Press
     let status = inspection_status(c, power, hs.paused)
-    submit_hud_text(x, y + 13.0, 14.0, 1.0, 0.79, 0.38, 1.0, "SMELTER")
+    submit_hud_text(x, y + 13.0, 14.0, 1.0, 0.79, 0.38, 1.0, if press { "PRESS" } else { "SMELTER" })
     if !hs.paused && c.worked && power == sim.POWER_SCALE {
         draw_pill_right(right - 35.0, y + 10.0, 72.0, 20.0, 0.06, 0.25, 0.22, 0.86,
             0.28, 0.78, 0.66, 0.62, 0.54, 0.96, 0.78, status)
@@ -697,12 +708,12 @@ priv fn draw_inspection(w: sim.World, hs: HudState, base: TilePos) needs { GpuHo
             0.95, 0.63, 0.22, 0.62, 1.0, 0.76, 0.38, status)
     }
 
-    let ore = "${c.in_count} / ${w.balance.value(.SmelterBuffer)}"
-    let plates = if c.out_item is .IronPlate { "1 / 1" } else { "0 / 1" }
+    let input = "${c.in_count} / ${w.balance.input_capacity(c.build)}"
+    let held = if !(c.out_item is .None) { "1 / 1" } else { "0 / 1" }
     let pct = cycle_percent(w.balance, c)
     if card.h <= 96.0 {
-        submit_hud_text(x, y + 43.0, 13.0, 0.54, 0.94, 1.0, 1.0, "Ore  $ore")
-        submit_hud_text(x + width * 0.5, y + 43.0, 13.0, 1.0, 0.79, 0.38, 1.0, "Plates  $plates")
+        submit_hud_text(x, y + 43.0, 13.0, 0.54, 0.94, 1.0, 1.0, if press { "Plates  $input" } else { "Ore  $input" })
+        submit_hud_text(x + width * 0.5, y + 43.0, 13.0, 1.0, 0.79, 0.38, 1.0, if press { "Shells  $held" } else { "Plates  $held" })
         submit_hud_text(x, y + 68.0, 12.0, 0.92, 0.96, 0.99, 1.0, "Cycle  ${pct}%")
         draw_progress_bar(x + 92.0, y + 72.0, width - 92.0, 6.0, pct.to_f32() / 100.0, 0.96, 0.65, 0.18)
         return
@@ -711,24 +722,24 @@ priv fn draw_inspection(w: sim.World, hs: HudState, base: TilePos) needs { GpuHo
     let mid = x + width * 0.5
     GpuHost.hud_rect(x, y + 39.0, width, 1.0, 0.58, 0.66, 0.74, 0.32)
     GpuHost.hud_rect(mid, y + 51.0, 1.0, 38.0, 0.58, 0.66, 0.74, 0.28)
-    GpuHost.hud_sprite(TEX_ITEM_ORE, BLEND_ALPHA, x, y + 52.0, 36.0, 36.0, 0.0, 0, 1.0, 1.0, 1.0, 1.0)
-    GpuHost.hud_sprite(TEX_ITEM_PLATE, BLEND_ALPHA, mid + 10.0, y + 52.0, 36.0, 36.0, 0.0, 0, 1.0, 1.0, 1.0, 1.0)
-    submit_hud_text(x + 44.0, y + 50.0, 11.0, 0.54, 0.94, 1.0, 1.0, "IRON ORE")
-    submit_hud_text(x + 44.0, y + 67.0, 20.0, 0.96, 0.98, 1.0, 1.0, ore)
-    submit_hud_text(mid + 50.0, y + 50.0, 11.0, 1.0, 0.79, 0.38, 1.0, "PLATES HELD")
-    submit_hud_text(mid + 50.0, y + 67.0, 20.0, 0.96, 0.98, 1.0, 1.0, plates)
+    GpuHost.hud_sprite(if press { TEX_ITEM_PLATE } else { TEX_ITEM_ORE }, BLEND_ALPHA, x, y + 52.0, 36.0, 36.0, 0.0, 0, 1.0, 1.0, 1.0, 1.0)
+    GpuHost.hud_sprite(if press { TEX_ITEM_SHELL } else { TEX_ITEM_PLATE }, BLEND_ALPHA, mid + 10.0, y + 52.0, if press { 27.0 } else { 36.0 }, 36.0, 0.0, 0, 1.0, 1.0, 1.0, 1.0)
+    submit_hud_text(x + 44.0, y + 50.0, 11.0, 0.54, 0.94, 1.0, 1.0, if press { "IRON PLATE" } else { "IRON ORE" })
+    submit_hud_text(x + 44.0, y + 67.0, 20.0, 0.96, 0.98, 1.0, 1.0, input)
+    submit_hud_text(mid + 50.0, y + 50.0, 11.0, 1.0, 0.79, 0.38, 1.0, if press { "SHELLS HELD" } else { "PLATES HELD" })
+    submit_hud_text(mid + 50.0, y + 67.0, 20.0, 0.96, 0.98, 1.0, 1.0, held)
 
-    submit_hud_text(x, y + 105.0, 12.0, 0.82, 0.87, 0.92, 1.0, "Smelting cycle")
+    submit_hud_text(x, y + 105.0, 12.0, 0.82, 0.87, 0.92, 1.0, if press { "Press cycle" } else { "Smelting cycle" })
     let percent = "${pct}%"
     submit_hud_text(right - measure_hud_text(percent, 14.0), y + 103.0, 14.0, 1.0, 0.79, 0.38, 1.0, percent)
     draw_progress_bar(x, y + 125.0, width, 7.0, pct.to_f32() / 100.0, 0.96, 0.65, 0.18)
     let stats = w.last_minute(base.x.to_u64(), base.y.to_u64())
-    let production = smelter_production(stats)
+    let production = processor_production(stats, press)
     submit_hud_text(x, y + 146.0, 11.0, 0.74, 0.81, 0.86, 1.0, history_window("PRODUCTION", stats.elapsed_ticks))
     submit_hud_text(right - measure_hud_text(production, 13.0), y + 144.0, 13.0, 0.54, 0.94, 1.0, 1.0, production)
     GpuHost.hud_rect(x, y + 168.0, width, 1.0, 0.58, 0.66, 0.74, 0.32)
-    let rating = "Rated  ${w.balance.value(.SmelterRate)} plates/min"
-    let draw = "${w.balance.value(.SmelterPower)} MW"
+    let rating = if press { "Rated  ${w.balance.value(.PressRate)} shells/min" } else { "Rated  ${w.balance.value(.SmelterRate)} plates/min" }
+    let draw = "${w.balance.value(if press { .PressPower } else { .SmelterPower })} MW"
     submit_hud_text(x, y + 181.0, 13.0, 0.86, 0.9, 0.94, 1.0, rating)
     let start = right - measure_hud_text(draw, 13.0)
     GpuHost.hud_sprite(TEX_BOLT_ICON, BLEND_ALPHA, start - 18.0, y + 179.0, 12.0, 16.0, 0.0, 0, 1.0, 0.74, 0.26, 1.0)

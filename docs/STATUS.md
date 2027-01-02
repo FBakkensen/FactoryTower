@@ -14,6 +14,21 @@
 
 **[Logistics view approved in play](roadmap.html#network) · 2026-12-31.** Ordinary games start and restart empty-handed. Select a belt or splitter to see the network behind machines before and during a drag. **[L](../README.md#controls)** toggles the view independently.
 
+## First shell
+
+**[Ordnance Press approved](roadmap.html#first-shell) · 2027-01-02.** A 2×2 [press](../design/assets/ordnance-press.md) costs 12 iron plates. Feed its cyan inlet from a smelter directly or by belt. One plate becomes one shell in 60 ticks at full power. One default smelter supplies 30 plates/min, half the press’s 60 shells/min rating. The miner, smelter and press draw 6 + 6 + 12 MW, exactly the Core’s 24 MW.
+
+The work light brightens halfway through the cycle. The inspector counts each shell when finished, including a shell held at the outlet. Like the smelter, it averages output since placement for the first minute and over the latest 60 seconds after that. Idle and blocked time count.
+
+**Seed 0 leaves 19 plates and holds the tenth shell**
+
+- Turn on the grid in F3. Aim **3** at the intersection which puts the miner’s northwest tile at (47, 40). Place a smelter with **4** at (49, 40). Keep the default east-facing lane throughout.
+- With **1**, drag from (51, 40) to (52, 40). Place **6** at (53, 40). Drag **1** from (55, 40) to (56, 40), then down-left to (56, 41).
+- Press **Q** over bare ground and click the press. When the three belts fill, look for **OUTPUT BLOCKED**, one shell held and eventually two plates waiting.
+- Extend the line through (56, 42) to (56, 43). Stock falls to 17. The held shell leaves and the cycle starts moving again.
+
+F3 → Balance adjusts the rate, plate buffer and draw. F3 → Build changes future prices. Right-clicking any press tile refunds the plates paid and sends real cargo, including a partially processed plate, to recovery. The Core still accepts only plates. Shells have no consumer yet.
+
 ## Smelter inspection
 
 **[Live smelter inspection approved in play](roadmap.html#smelter-inspection) · 2027-01-02.** With empty hands, click any of the four foundation tiles to [inspect a smelter](machine-interaction.md#inspect-without-interrupting-play). The factory keeps running. The ore count includes the piece being smelted until the plate is finished.

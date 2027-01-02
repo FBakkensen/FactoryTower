@@ -25,9 +25,15 @@ Run `./factorytower` to start on seed 0 with a 9×9 clearing around the Core in 
 2. Press **1** to [drag an ore belt from the miner](#controls). Press **4** and aim at a grid intersection beside its last belt. Line up the smelter’s cyan intake with the belt. **R** rotates the preview and **F** moves both ports to the other lane. Click to build, then use **1** to run a belt from the amber outlet to any edge of the Core pad.
 3. Watch **IRON PLATE** for the number of plates finished in the last 60 seconds of game time. During the first minute it shows the count since the game started and the elapsed time. **Made** tracks the total for this game. At [default balance](#balance), a miner covering four iron tiles can feed two smelters through a [splitter](design/assets/quarry-junctions.md) for a total of 60 plates per minute.
 
-**[Building costs](docs/STATUS.md#construction-stock).** Start with 60 iron plates. The dock shows available plates and the price of each tool. Belts and bridges cost 1 per tile, splitters 4, miners and smelters 12 each and walls 2. A red price means you need more for a new build. Replacing a belt or wall credits its refund first. An unaffordable placement leaves the tile alone.
+**[Make a shell](docs/STATUS.md#first-shell)**
 
-**[Core stock](docs/STATUS.md#core-ports-and-recovery).** Point a belt into one of the three openings on each side. The Core keeps iron plates. Iron ore and coal wait on their belts, even with **Unlimited** selected.
+- Feed plates from a smelter to the cyan inlet of an **Ordnance Press** with **6**. Use **R** to rotate the preview and **F** to switch lanes. Lay three belts from the amber outlet with **1**.
+- Press **Q** over empty ground and click the press. A plate stays in the input count until the cycle finishes. Look for red-tipped shells on the belt.
+- When nine shells fill the belts, the tenth waits inside. Extend the belt and watch the held shell leave and the cycle restart.
+
+**[Building costs](docs/STATUS.md#construction-stock).** Start with 60 iron plates. The dock shows available plates and the price of each tool. Belts and bridges cost 1 per tile, splitters 4, miners, smelters and presses 12 each and walls 2. A red price means you need more for a new build. Replacing a belt or wall credits its refund first. An unaffordable placement leaves the tile alone.
+
+**[Core stock](docs/STATUS.md#core-ports-and-recovery).** Point a belt into one of the three openings on each side. The Core keeps iron plates. Iron ore, coal and shells wait on their belts, even with **Unlimited** selected.
 
 **Admit one more plate**
 
@@ -46,7 +52,7 @@ The prebuilt **48×32 quarry** below is the [approved visual reference](docs/vis
 ![Belt Continuity & Backpressure QA](design/qa/sheet_belts.png)
 
 ## Architecture
-- [`sim/`](sim/) — Pure deterministic Blood simulation (`caps: []`) with a grid, belts, splitters, auto-bridges, miners, smelters, integer power satisfaction, conservation and determinism tests.
+- [`sim/`](sim/) — Pure deterministic Blood simulation (`caps: []`) with a grid, belts, splitters, auto-bridges, miners, smelters, presses, integer power satisfaction, conservation and determinism tests.
 - [`app/`](app/) — Native Vulkan `wgpu-native v29` + `SDL3` + FreeType 2.5D sprite engine, procedural `SDL3` audio, interactive build tools, headless `--qa` visual/UX/video verification harness.
 - [`assets/sprites/`](assets/sprites/) — Custom straight-alpha RGBA PNG sprites and the painted Zone 1 backdrop.
 - [`scripts/qa_verify.sh`](scripts/qa_verify.sh) — One-command `check` → `lint` → `test` → `build` → headless Vulkan `--qa` → `ffmpeg` contact sheets & gameplay MP4 verification gate.
@@ -75,20 +81,21 @@ In ordinary play you start and restart empty-handed with logistics view off. Pic
 |---|---|
 | **Left-click / Drag** | Place building or auto-route Quarry Apron belts (auto-turns 90° corners & auto-bridges rivers) |
 | **Left-click the Core with empty hands** | Open or close live plate stock and intake controls |
+| **Left-click a press with empty hands** | [Inspect plates, held shells and actual output](docs/STATUS.md#first-shell). |
 | **Left-click a smelter with empty hands** | [Inspect ore, progress and waiting plates](docs/STATUS.md#smelter-inspection). The panel stays open while you build. |
 | **Right-click / Drag** or **`X`** | Remove building |
 | **Middle-drag** or **`WASD` / Arrows** | Pan camera |
 | **Mouse Wheel** or **`+` / `-`** | Cursor-centered zoom |
-| **`1`–`5`** or **Click Build Dock** | Select Belt / Splitter / Miner / Smelter / Wall |
+| **`1`–`6`** or **Click Build Dock** | Select Belt / Splitter / Miner / Smelter / Wall / Press |
 | **`Q`** | Copy the tool and direction under the pointer. Over the same type or empty terrain, put the tool away. |
 | **`L`** or **Logistics** at the bottom of the last dock slot | Toggle logistics view with any tool or empty hands |
 | **`R`** or the arrow above **Logistics** | Rotate placement direction |
-| **`F`** | Mirror the miner or smelter preview to swap port lanes |
+| **`F`** | Mirror the miner, smelter or press preview to swap port lanes |
 | **`Tab`** (Core and river tests only) | Switch seeds at the same camera position and zoom. Both keep their edits until you confirm a restart or quit. |
 | **`F3`** | Open or close [Debug settings](#debug-settings). The simulation stops while the panel is open. |
 | **`Space`** · **`M`** · **`Esc`** | Pause · Mute audio · Close the open panel, otherwise quit |
 
-**Copying with Q.** Point at a belt, splitter, wall or any foundation tile of a miner or smelter. The preview keeps the direction and machine lane. The original keeps running with its stock and progress. Click elsewhere to build an empty copy. Q over the Core leaves your tool unchanged.
+**Copying with Q.** Point at a belt, splitter, wall or any foundation tile of a miner, smelter or press. The preview keeps the direction and machine lane. The original keeps running with its stock and progress. Click elsewhere to build an empty copy. Q over the Core leaves your tool unchanged.
 
 **Logistics view.** Select a belt (**1**) or splitter (**2**) to see belts and moving cargo behind machines before you click and throughout a drag. Pale chevrons show belt direction. Cyan arrows mark inputs and amber arrows mark outputs. A dark centre means the port is disconnected. A cyan centre on an amber arrow marks a direct handoff to another machine or the Core.
 
@@ -96,13 +103,13 @@ Turn the view on manually to keep it on across tool changes. If you turn it off 
 
 **Feeding two smelters.** Place the smelters first. Preview a splitter against one intake. A solid cyan arrow marks the direct connection. A hollow cyan arrow on the Y suggests where to bring ore in. Run a belt from the hollow amber exit to the other smelter. A single incoming belt sets the inlet even if you feed from another side. [See the two-smelter example](docs/STATUS.md#splitter-to-smelter).
 
-**Placing a miner or smelter.** Both 2×2 previews snap to the nearest grid intersection. A blocked tile prevents placement and leaves the existing line and cargo untouched. A smelter needs four clear tiles and accepts ore only at its cyan intake. Right-click any foundation tile to remove the whole machine, including its stock and work in progress.
+**Placing a miner, smelter or press.** All three 2×2 previews snap to the nearest grid intersection. A blocked tile prevents placement and leaves the existing line and cargo untouched. Smelters and presses need four clear tiles. Feed iron ore to a smelter and iron plates to a press at the cyan inlet. Right-click any foundation tile to remove the whole machine, including its stock and work in progress.
 
 **Feeding a smelter without a belt.** Aim the cyan intake at an iron miner’s amber outlet on the shared edge. If you see two hollow arrows, press **F**. Place the smelter when you see [one amber arrow with a cyan centre](docs/STATUS.md#direct-iron-transfer).
 
 **Choosing a mining site.** Cover one to four tiles of iron or coal, with clear ground under the rest. Mixing resources blocks placement. Each matching tile adds [a quarter of the configured output](docs/machine-interaction.md#choose-miner-coverage). The power rating stays the same. Watch the crusher teeth to see when mining slows or stops.
 
-**Starting a belt on a machine.** Press **1** and point at any foundation tile of a miner or smelter. Hold the left mouse button and drag out through the amber outlet before turning. If you start in the wrong direction, keep holding and move into line with the arrow.
+**Starting a belt on a machine.** Press **1** and point at any foundation tile of a miner, smelter or press. Hold the left mouse button and drag out through the amber outlet before turning. If you start in the wrong direction, keep holding and move into line with the arrow.
 
 **Reaching a belt behind a smelter.** With logistics view off, point at the belt’s ground tile. Structures in the way fade smoothly so you can see the outline and moving ore. Right-click to remove the outlined belt. Point at the smelter’s base to see the furnace solid again, with cyan arrows for incoming belts and amber for output.
 
@@ -124,6 +131,9 @@ On **Balance**, use **−** and **+** to tune the factory immediately. Plate int
 | Miner output (full coverage) | 60 ore/min | 15, 30, 60 or 120 |
 | Smelter output | 30 plates/min | 15, 30, 60 or 120 |
 | Smelter buffer | 2 ore | 1–8 ore |
+| Press output | 60 shells/min | 15, 30, 60 or 120 |
+| Press buffer | 2 plates | 1–8 plates |
+| Press draw | 12 MW | 1–24 MW |
 | Core supply | 24 MW | 1–60 MW |
 | Miner draw | 6 MW | 1–24 MW |
 | Smelter draw | 6 MW | 1–24 MW |

@@ -104,6 +104,7 @@ pub enum ItemKind {
     IronOre,
     IronPlate,
     Coal,
+    Shell,
 }
 
 @derive(Copy, Eq, Show)
@@ -112,6 +113,7 @@ pub enum BuildKind {
     Core,
     Miner,
     Smelter,
+    Press,
     RollerTrough,
     Splitter,
     Wall,

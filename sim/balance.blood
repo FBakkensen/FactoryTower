@@ -5,6 +5,10 @@ pub enum BalanceKey {
     BeltRate,
     MinerRate,
     SmelterRate,
+    PressRate,
+    PressPower,
+    PressBuffer,
+    PressCost,
     CorePower,
     MinerPower,
     SmelterPower,
@@ -28,6 +32,10 @@ pub struct Balance {
     priv core_mw: u64 = CORE_POWER_MW,
     priv miner_mw: u64 = MINER_POWER_MW,
     priv smelter_mw: u64 = SMELTER_POWER_MW,
+    priv press_ticks: u8 = 60,
+    priv press_mw: u8 = 12,
+    priv press_buffer: u8 = 2,
+    priv press_cost: u8 = 12,
     priv smelter_buffer: u8 = 2,
     priv starter_plates: u8 = 60,
     priv belt_cost: u8 = 1,
@@ -45,6 +53,14 @@ pub fn Balance.cargo_speed(b: Balance) -> u64 { b.belt_speed }
 pub fn Balance.default() -> Balance { Balance {} }
 pub fn Balance.miner_period(b: Balance) -> u64 { b.miner_ticks }
 pub fn Balance.smelter_period(b: Balance) -> u64 { b.smelter_ticks }
+
+pub fn Balance.processor_period(b: Balance, kind: BuildKind) -> u64 {
+    if kind is .Press { b.press_ticks.to_u64() } else { b.smelter_ticks }
+}
+
+pub fn Balance.input_capacity(b: Balance, kind: BuildKind) -> u64 {
+    if kind is .Press { b.value(.PressBuffer) } else { b.value(.SmelterBuffer) }
+}
 
 /// Rates in quarters of an item per minute preserve 3.75/min at the lowest setting.
 pub fn Balance.miner_rate_quarters(b: Balance, coverage: u64) -> u64 {
@@ -71,11 +87,15 @@ pub fn Balance.miner_progress(b: Balance, c: Cell) -> f32 {
     phase.to_f32() / divisions.to_f32()
 }
 
-/// Rates are items per minute, power is in whole MW and the buffer counts ore.
+/// Rates are items per minute, power is in whole MW and buffers count input items.
 pub fn Balance.value(b: Balance, key: BalanceKey) -> u64 {
     match key {
         .BeltRate => TICKS_PER_MIN * b.belt_speed / CARGO_PITCH,
         .MinerRate => TICKS_PER_MIN / b.miner_ticks,
+        .PressRate => TICKS_PER_MIN / b.press_ticks.to_u64(),
+        .PressPower => b.press_mw.to_u64(),
+        .PressBuffer => b.press_buffer.to_u64(),
+        .PressCost => b.press_cost.to_u64(),
         .SmelterRate => TICKS_PER_MIN / b.smelter_ticks,
         .CorePower => b.core_mw,
         .MinerPower => b.miner_mw,
@@ -115,6 +135,10 @@ pub fn Balance.stepped(b: Balance, key: BalanceKey, up: bool) -> Balance {
             }
         }
         .MinerRate => next.miner_ticks = step_period(b.miner_ticks, up),
+        .PressRate => next.press_ticks = step_period(b.press_ticks.to_u64(), up).to_u8(),
+        .PressPower => next.press_mw = step_amount(b.value(key), up, 24).to_u8(),
+        .PressBuffer => next.press_buffer = step_amount(b.value(key), up, 8).to_u8(),
+        .PressCost => next.press_cost = step_amount(b.value(key), up, 60).to_u8(),
         .SmelterRate => next.smelter_ticks = step_period(b.smelter_ticks, up),
         .CorePower => next.core_mw = step_amount(b.core_mw, up, 60u64),
         .MinerPower => next.miner_mw = step_amount(b.miner_mw, up, 24u64),
@@ -170,14 +194,14 @@ priv fn advance_work(mut c: Cell, period: u64, saturation: u64) -> bool {
 pub fn World.set_balance(mut world: World, balance: Balance) {
     let old = world.balance
     if old == balance { return }
-    if old.miner_ticks != balance.miner_ticks || old.smelter_ticks != balance.smelter_ticks {
+    if old.miner_ticks != balance.miner_ticks || old.smelter_ticks != balance.smelter_ticks || old.press_ticks != balance.press_ticks {
         for c in mut world.cells {
             match c.build {
                 .Miner => {
                     let tiles = c.coverage()
                     rescale_work(mut c, old.miner_cycle(tiles), balance.miner_cycle(tiles))
                 }
-                .Smelter => rescale_work(mut c, old.smelter_ticks, balance.smelter_ticks),
+                .Smelter | .Press => rescale_work(mut c, old.processor_period(c.build), balance.processor_period(c.build)),
                 _ => {}
             }
         }

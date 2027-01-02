@@ -1,0 +1,142 @@
+namespace sim
+
+priv fn press_line() -> World {
+    let w = World.start_game(WorldSettings {}, Balance.default())
+    assert w.place_miner(47, 40, .East, false)
+    assert w.place_smelter(49, 40, .East, false)
+    assert w.place(51, 40, .RollerTrough, .East)
+    assert w.place(52, 40, .Press, .East)
+    assert w.place(54, 40, .RollerTrough, .East)
+    assert w.stock(.IronPlate) == 22 && w.power_demand_mw == 24
+    w
+}
+
+test "press consumes a plate on completion and releases a held shell once after extension" {
+    let w = press_line()
+    for _ in 0..418 { w.step_tick() }
+    let c = w.cell(52, 40)
+    assert c.work_ticks == 59000 && c.in_count == 1 && c.in_item is .IronPlate
+    assert w.total_shells_made == 0
+    w.step_tick()
+    assert w.total_shells_made == 1 && w.cell(52, 40).in_count == 0
+    assert w.cell(54, 40).cargo(0).item is .Shell
+    for _ in 0..800 { w.step_tick() }
+    assert w.cell(54, 40).cargo_count() == 3 && w.total_shells_made == 4
+    let blocked = w.building_cell(53, 41)
+    assert blocked.out_item is .Shell && !blocked.worked && blocked.in_count == 2
+    assert w.place(55, 40, .RollerTrough, .East)
+    w.step_tick()
+    assert w.cell(52, 40).worked && w.cell(52, 40).out_item is .None
+    assert w.total_shells_made == 4 && w.cell(55, 40).cargo(0).item is .Shell
+    assert w.count_items_in_world() == w.total_ore_mined
+}
+
+test "press keeps partial plate and original receipt on retune and dismantle" {
+    let w = press_line()
+    for _ in 0..389 { w.step_tick() }
+    assert w.cell(52, 40).work_ticks == 30000
+    let tuned = w.balance.stepped(.PressCost, true).stepped(.PressRate, false).stepped(.PressPower, true)
+    w.set_balance(tuned)
+    assert w.power_demand_mw == 25 && w.cell(52, 40).work_ticks == 60000
+    w.step_tick()
+    assert w.cell(52, 40).work_ticks == 60960
+    assert w.remove(53, 41) && w.stock(.IronPlate) == 34 && w.recovered_count() == 1
+    assert w.place(58, 47, .RollerTrough, .East)
+    w.step_tick()
+    assert w.cell(58, 47).cargo(0).item is .IronPlate && w.total_shells_made == 0
+}
+
+test "press releases finished shell and buffered plates into recovery without Core deposits" {
+    let w = press_line()
+    for _ in 0..1200 { w.step_tick() }
+    w.set_balance(w.balance.stepped(.PressBuffer, false).with_plate_limit(.None))
+    assert w.cell(52, 40).in_count == 2 && w.cell(52, 40).out_item is .Shell
+    assert w.remove(52, 40) && w.recovered_count() == 3 && w.stock(.IronPlate) == 34
+    assert w.place(58, 47, .RollerTrough, .East)
+    w.step_tick()
+    assert w.cell(58, 47).cargo(0).item is .Shell && w.recovered_count() == 2
+    for _ in 0..120 { w.step_tick() }
+    assert w.cell(58, 47).cargo(1).item is .IronPlate && w.cell(58, 47).cargo(2).item is .IronPlate
+    assert w.remove(54, 40) && w.recovered_count() == 3 && w.stock(.IronPlate) == 34
+    assert w.place(54, 47, .RollerTrough, .East)
+    w.cells[cell_idx(w.width, 54, 47)].seed_cargo(Cargo { item: .Shell })
+    for _ in 0..200 { w.step_tick() }
+    assert w.cell(54, 47).cargo(0).item is .Shell && w.stock(.IronPlate) == 33
+    assert w.total_items_delivered == 0 && w.count_items_in_world() == w.total_ore_mined + 1
+}
+
+test "press reports actual single furnace supply and uninterrupted rated output with enough plates" {
+    for fast in [false, true] {
+        let w = press_line()
+        if fast { w.set_balance(w.balance.stepped(.SmelterRate, true)) }
+        assert w.balance.value(.PressRate) == 60 && w.power_saturation() == POWER_SCALE
+        assert w.place(55, 40, .RollerTrough, .East)
+        let sink = cell_idx(w.width, 55, 40)
+        let exits = 0u64
+        for t in 0..4500 {
+            w.step_tick()
+            // Collect only cargo that crossed the measured belt.
+            if w.cells[sink].cargo_count() > 0 {
+                assert w.cells[sink].cargo(0).item is .Shell
+                exits += 1
+                w.cells[sink].clear_cargo()
+            }
+            if t >= 900 { assert w.cell(52, 40).out_item is .None }
+        }
+        let rate = if fast { 60u64 } else { 30u64 }
+        let stats = w.last_minute(53, 41)
+        assert stats.shells == rate && stats.worked_ticks == rate * 60 && stats.iron_plate == 0
+        assert w.last_minute(54, 40).shells == rate && w.plates_last_minute() == rate
+        assert exits + w.count_items_in_world() == w.total_ore_mined
+    }
+}
+
+test "press starts after direct delivery on either side and rejects other material" {
+    for dir in [Dir.East, .West, .North, .South] {
+        for mirror in [true, false] {
+            let w = World.generate(WorldSettings {})
+            let x = (53 + dir.dx() * 2).to_u64()
+            let y = (42 + dir.dy() * 2).to_u64()
+            assert w.place_processor(x, y, .Press, dir, mirror)
+            assert w.place_smelter(53, 42, dir, mirror)
+            let i = cell_idx(w.width, 53, 42)
+            w.cells[i].out_item = .IronPlate
+            w.step_tick()
+            assert w.cell(x, y).in_count == 1 && !w.cell(x, y).worked
+            for _ in 0..60 { w.step_tick() }
+            assert w.cell(x, y).out_item is .Shell && w.total_shells_made == 1
+        }
+    }
+    for material in [ItemKind.IronOre, .Coal, .Shell] {
+        let w = World.generate(WorldSettings {})
+        assert w.place(53, 42, .Press, .East)
+        assert w.place(52, 42, .RollerTrough, .East)
+        w.cells[cell_idx(w.width, 52, 42)].seed_cargo(Cargo { item: material, progress: CARGO_TILE })
+        w.step_tick()
+        assert w.cell(53, 42).in_count == 0 && w.cell(52, 42).cargo(0).item == material
+    }
+}
+
+test "shell identity survives the compact splitter paths and both parked slots" {
+    let c = Cell { build: .Splitter }
+    let entries: Vec<Option<Dir>> = [.None, .Some(.North), .Some(.East), .Some(.South), .Some(.West)]
+    for entry in entries {
+        for exit in [Dir.North, .East, .South, .West] {
+            for along in [PIVOT, CARGO_TILE - 1, CARGO_TILE + 16] {
+                let piece = Cargo { item: .Shell, progress: along, entry_dir: entry, exit_dir: .Some(exit) }
+                let parked = path_record(c, piece).to_u16()
+                let result = read_slot(c, parked.to_u64())
+                assert result.item is .Shell && result.progress == along && result.entry_dir == entry && result.exit_dir == .Some(exit)
+            }
+        }
+    }
+}
+
+test "a rejected press placement preserves plates and existing production" {
+    let w = press_line()
+    assert !w.place_processor(53, 41, .Press, .West, true) && w.stock(.IronPlate) == 22
+    assert w.place_processor(53, 42, .Press, .West, true) && w.stock(.IronPlate) == 10
+    assert !w.can_place(55, 42, .Press) && !w.place(55, 42, .Press, .East)
+    assert w.stock(.IronPlate) == 10 && w.power_demand_mw == 36
+    assert w.remove(54, 43) && w.stock(.IronPlate) == 22 && w.power_demand_mw == 24
+}

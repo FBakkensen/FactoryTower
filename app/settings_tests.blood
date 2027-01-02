@@ -87,11 +87,11 @@ test "drifting from restart onto confirm requires a fresh click to discard progr
         let draft = sim.WorldSettings { seed: 42u64 }
         let panel = SettingsPanel { open: true, draft: draft }
         let input = FtInput {
-            win_w: 1280, win_h: 720, mouse_x: 1000.0, mouse_y: 544.0, mouse_left_pressed: 1,
+            win_w: 1280, win_h: 720, mouse_x: 1000.0, mouse_y: 589.0, mouse_left_pressed: 1,
         }
         assert panel.step(input, current) is .None
         assert panel.open && panel.pending is .Restart
-        input.mouse_y = 541.0
+        input.mouse_y = 586.0
         for clicks in [2i32, 3] {
             input.mouse_left_pressed = clicks
             assert panel.step(input, current) is .None
@@ -165,6 +165,7 @@ test "every balance row steps only its own value and disables its buttons at sim
         assert panel_click(mut panel, .BalanceTab) is .None
         let keys: Vec<sim.BalanceKey> = [
             .BeltRate, .MinerRate, .SmelterRate, .SmelterBuffer, .CorePower, .MinerPower, .SmelterPower,
+            .PressRate, .PressPower, .PressBuffer,
         ]
         for key in keys {
             for up in [true, false] {
@@ -338,29 +339,29 @@ test "resizing below the compact stock card removes controls and clears numeric 
 
 test "pinned production always shows plates per minute including the first idle ticks" {
     let stats = sim.MinuteStats {}
-    assert smelter_production(stats) == "0 plates/min"
+    assert processor_production(stats, false) == "0 plates/min"
     stats.elapsed_ticks = 60
-    assert smelter_production(stats) == "0 plates/min"
+    assert processor_production(stats, false) == "0 plates/min"
     stats.elapsed_ticks = 120
     stats.worked_ticks = 120
     stats.iron_plate = 1
-    assert smelter_production(stats) == "30 plates/min"
+    assert processor_production(stats, false) == "30 plates/min"
     // The following 200 idle ticks reduce the average to 11.25.
     stats.elapsed_ticks = 320
-    assert smelter_production(stats) == "11.3 plates/min"
+    assert processor_production(stats, false) == "11.3 plates/min"
     stats.elapsed_ticks = 2455
     stats.worked_ticks = 360
     stats.iron_plate = 3
-    assert smelter_production(stats) == "4.4 plates/min"
+    assert processor_production(stats, false) == "4.4 plates/min"
 }
 
 test "pinned production keeps the same unit across the rolling minute boundary" {
     let stats = sim.MinuteStats { elapsed_ticks: 3599, iron_plate: 17 }
-    assert smelter_production(stats) == "17 plates/min"
+    assert processor_production(stats, false) == "17 plates/min"
     stats.elapsed_ticks = 3600
-    assert smelter_production(stats) == "17 plates/min"
+    assert processor_production(stats, false) == "17 plates/min"
     stats.iron_plate = 1
-    assert smelter_production(stats) == "1 plates/min"
+    assert processor_production(stats, false) == "1 plates/min"
     stats.iron_plate = 0
-    assert smelter_production(stats) == "0 plates/min"
+    assert processor_production(stats, false) == "0 plates/min"
 }

@@ -43,7 +43,10 @@ enum {
     FT_TEX_SMELTER_OUTER = 36,
     FT_TEX_DRUMS       = 37,
     FT_TEX_BELT_END    = 38,
-    FT_TEX_COUNT       = 39
+    FT_TEX_PRESS_INNER = 39,
+    FT_TEX_PRESS_OUTER = 40,
+    FT_TEX_ITEM_SHELL  = 41,
+    FT_TEX_COUNT       = 42
 };
 
 enum {
@@ -78,7 +81,7 @@ typedef struct FtInput {
     int32_t mouse_left_released;
     int32_t mouse_right_pressed;
 
-    int32_t tool_pressed;        /* 0 = none, 1..5 = tool slot */
+    int32_t tool_pressed;        /* 0 = none, 1..6 = tool slot */
     int32_t logistics_pressed;
     int32_t rotate_pressed;
     int32_t mirror_pressed;

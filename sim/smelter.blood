@@ -27,8 +27,16 @@ pub fn smelter_ports(x: u64, y: u64, dir: Dir, mirrored: bool) -> SmelterPorts {
     SmelterPorts { intake: intake, outlet: outlet }
 }
 
+pub fn BuildKind.processor(kind: BuildKind) -> bool {
+    kind is .Smelter || kind is .Press
+}
+
+pub fn BuildKind.accepts_input(kind: BuildKind, item: ItemKind) -> bool {
+    (kind is .Smelter && item is .IronOre) || (kind is .Press && item is .IronPlate)
+}
+
 priv fn machine(kind: BuildKind) -> bool {
-    kind is .Miner || kind is .Smelter
+    kind is .Miner || kind.processor()
 }
 
 /// As with the Core, only the minimum-coordinate anchor holds machine
@@ -64,7 +72,11 @@ priv fn smelter_fits(w: World, x: u64, y: u64) -> bool {
 }
 
 pub fn World.place_smelter(mut w: World, x: u64, y: u64, dir: Dir, mirrored: bool) -> bool {
-    if !w.place(x, y, .Smelter, dir) { return false }
+    w.place_processor(x, y, .Smelter, dir, mirrored)
+}
+
+pub fn World.place_processor(mut w: World, x: u64, y: u64, kind: BuildKind, dir: Dir, mirrored: bool) -> bool {
+    if !kind.processor() || !w.place(x, y, kind, dir) { return false }
     w.cells[cell_idx(w.width, x, y)].mirrored = mirrored
     true
 }
@@ -72,7 +84,12 @@ pub fn World.place_smelter(mut w: World, x: u64, y: u64, dir: Dir, mirrored: boo
 /// Check geometry independently of stock and power so stalled connections
 /// stay visible. Travel points from the sender into the receiving tile.
 pub fn World.smelter_accepts(w: World, x: u64, y: u64, travel: Dir) -> bool {
-    let .Some(anchor) = w.smelter_anchor(x, y) else { return false }
+    w.smelter_anchor(x, y).is_some() && w.processor_accepts(x, y, travel)
+}
+
+pub fn World.processor_accepts(w: World, x: u64, y: u64, travel: Dir) -> bool {
+    let .Some(anchor) = w.machine_anchor(x, y) else { return false }
+    if !w.cell(anchor.x, anchor.y).build.processor() { return false }
     if w.compact_quarry { return true }
     let c = w.cell(anchor.x, anchor.y)
     let port = smelter_ports(anchor.x, anchor.y, c.dir, c.mirrored).intake

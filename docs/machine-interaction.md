@@ -6,7 +6,7 @@ Keep ordinary play simple. Start with what players can see on the ground, at the
 
 ## Choose a tool and aim
 
-Start and restart empty-handed. Press **[Q](STATUS.md#copying-with-q)** over a belt, splitter, wall, miner or smelter to select its tool. If you already hold that type, or point at empty terrain, **Q** clears your hand. The Core leaves your selection unchanged.
+Start and restart empty-handed. Press **[Q](STATUS.md#copying-with-q)** over a belt, splitter, wall, miner, smelter or press to select its tool. If you already hold that type, or point at empty terrain, **Q** clears your hand. The Core leaves your selection unchanged.
 
 Copy the direction and, for machines, the port lane from any tile of the foundation. The original keeps its position, inventory and work in progress. A new placement starts empty. When recipes and filters become configurable, copy those settings too.
 
@@ -18,13 +18,13 @@ If artwork hides any part of the target, preview footprint, drag path or relevan
 
 ## Place and turn a machine
 
-In ordinary play, **3** previews a [miner](STATUS.md#miner-placement) and **4** a [smelter](STATUS.md#smelter-placement). Both occupy **2×2 tiles** around the nearest grid intersection. Green marks resource tiles for a miner and clear tiles for a smelter. Pale outlines mark ordinary ground under a miner. Red marks obstructions or conflicting deposits. Never overwrite infrastructure or cargo.
+In ordinary play, **3** previews a [miner](STATUS.md#miner-placement), **4** a [smelter](STATUS.md#smelter-placement) and **6** an [Ordnance Press](STATUS.md#first-shell). All three occupy **2×2 tiles** around the nearest grid intersection. Green marks resource tiles for a miner and clear tiles for a smelter or press. Pale outlines mark ordinary ground under a miner. Red marks obstructions or conflicting deposits. Never overwrite infrastructure or cargo.
 
-Each physical port occupies one tile along an edge. Its artwork and actual transfer point must coincide. A miner has one output. A smelter has one input and one output on opposite edges, aligned for a straight path through the same lane.
+Each physical port occupies one tile along an edge. Its artwork and actual transfer point must coincide. A miner has one output. A smelter or press has one input and one output on opposite edges, aligned for a straight path through the same lane.
 
 In ordinary play, each [recessed steel bay](visual-direction.md#belt-connections) lines up with its transfer lane at the tile edge. A connected belt, turntable or splitter carries the deck into the building at full width. An empty bay stays visible. When previewing a miner beside a moving belt, the arrow shows the connection while ore continues along the existing belt. A new turntable appears only after placement.
 
-**R** turns the preview 90° and **F** mirrors it, moving the miner’s outlet or both smelter ports to the other lane. Artwork, ports and preview must agree in all eight orientations.
+**R** turns the preview 90° and **F** mirrors it, moving the miner’s outlet or both processor ports to the other lane. Artwork, ports and preview must agree in all eight orientations.
 
 Turning and mirroring a placed machine with empty hands is planned. Keep the same occupied tiles, stock, progress and power state. Recompute connections immediately.
 
@@ -69,13 +69,17 @@ Adjacent compatible ports can pass items directly. Respect capacity and backpres
 
 With empty hands, **left-click the Core** to inspect [plate stock](STATUS.md#core-ports-and-recovery) while the factory runs. Type a limit, use **−** or **+**, or toggle **Unlimited**. Press **Esc**, click the close button or click the Core again to close the panel. Selecting a tool also closes it.
 
+**[Press inspection · Approved](STATUS.md#first-shell)**
+
+With empty hands, click any press foundation tile. The input count includes the plate in progress. A completed shell counts once even while held at the outlet. Compare the actual average with the rate the machine can sustain with enough plates, power and output space.
+
 **[Smelter inspection · Approved in play](STATUS.md#smelter-inspection)**
 
 With empty hands, **left-click** any tile of a smelter’s foundation. The outline marks the selected furnace. Its live panel replaces the hover reading and stays open while you build.
 
 Check the current status, iron ore, plates held and progress through the current cycle. The full panel shows [this smelter’s average plates per minute](STATUS.md#smelter-inspection) alongside its rated output and power draw. Narrow windows keep the compact readings.
 
-Press **Q** over empty ground to put the tool away. With empty hands, click another smelter or the Core to switch panels, or click empty ground to close. **Esc** or the **×** button also closes the panel.
+Press **Q** over empty ground to put the tool away. With empty hands, click another smelter, press or the Core to switch panels, or click empty ground to close. **Esc** or the **×** button also closes the panel.
 
 **Planned extensions to machine and belt inspection**
 

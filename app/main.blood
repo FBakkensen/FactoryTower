@@ -250,7 +250,7 @@ priv fn check_belt_visibility(
             if sim.in_bounds(world.width, world.height, nx, ny) {
                 let nc = world.building_cell(nx.to_u64(), ny.to_u64())
                 let enters_back = (c.dir is .East) || (c.dir is .South)
-                if enters_back && (nc.build is .Smelter || nc.build is .Core || nc.build is .Miner) {
+                if enters_back && (nc.build.processor() || nc.build is .Core || nc.build is .Miner) {
                     continue
                 }
                 wall = enters_back && nc.build is .Wall
@@ -1001,7 +1001,7 @@ priv fn cargo_contrast(demo: DemoSession, x: u64, y: u64, cargo: sim.Cargo, pixe
     let wp = belt_item_world_pos(demo.world, x, y, cargo)
     let vw = INIT_W.to_f32()
     let vh = INIT_H.to_f32()
-    let sp = world_to_screen(wp.x, wp.y, demo.ui.cam, vw, vh)
+    let sp = world_to_screen(wp.x, wp.y - (if cargo.item is .Shell { 10.0 } else { 0.0 }), demo.ui.cam, vw, vh)
     submit_scene(demo.world, demo.ui, demo.world.tick.to_f32() / 60.0, true, false, 0.0, 0.0, vw, vh)
     if !read_frame(mut bare) || !crossing_in_view(sp, demo.ui.cam) { return 0 }
     terrain_pixel_diff(pixels, bare, sp, 15)
@@ -1872,12 +1872,12 @@ priv fn qa_build_stroke(mut demo: DemoSession, tool: i32, path: [TilePos]) -> bo
     for i in 0..path.len() {
         let x = path[i].x.to_u64()
         let y = path[i].y.to_u64()
-        let p = if tool == 3 || tool == 4 { machine_aim(x, y, demo.ui.cam, INIT_W.to_f32(), INIT_H.to_f32()) }
+        let p = if tool == 3 || tool == 4 || tool == 6 { machine_aim(x, y, demo.ui.cam, INIT_W.to_f32(), INIT_H.to_f32()) }
                 else { tile_screen_center(x, y, demo.ui.cam, INIT_W.to_f32(), INIT_H.to_f32()) }
         if !crossing_in_view(p, demo.ui.cam) { return false }
         demo.step_live(make_qa_input(p.x, p.y, 1, if i == 0u64 { 1 } else { 0 }, 0), TICK_NS, mut acc)
-        if tool == 3 || tool == 4 {
-            let kind = if tool == 3 { sim.BuildKind.Miner } else { sim.BuildKind.Smelter }
+        if tool == 3 || tool == 4 || tool == 6 {
+            let kind = if tool == 3 { sim.BuildKind.Miner } else if tool == 6 { sim.BuildKind.Press } else { sim.BuildKind.Smelter }
             if demo.ui.machine_anchor != path[i] || demo.world.cell(x, y).build != kind { return false }
         } else if !qa_hover_matches(demo.ui, x, y) { return false }
         if i + 1u64 == path.len() { demo.step_live(make_qa_input(p.x, p.y, 0, 0, 1), TICK_NS, mut acc) }
@@ -2586,7 +2586,7 @@ priv fn check_cliff_rim(mut pixels: Vec<u8>, mut bare: Vec<u8>) -> bool needs { 
     ok
 }
 
-priv fn run_qa_suite(out_dir: str, miner_clip: bool) -> u8 needs { GpuHost, std.sys.Fs, std.sys.Stdio } {
+priv fn run_qa_suite(out_dir: str, miner_clip: bool, press_clip: bool) -> u8 needs { GpuHost, std.sys.Fs, std.sys.Stdio } {
     let clip_dir = "${out_dir}/clip"
     std.sys.Fs.make_dir_all(out_dir) catch {
         _ => {
@@ -2736,6 +2736,9 @@ priv fn run_qa_suite(out_dir: str, miner_clip: bool) -> u8 needs { GpuHost, std.
     let construction = check_construction(out_dir, mut pixels)
     qa_log("QA_CHECK construction -> ${if construction { "PASS" } else { "FAIL" }}")
     if !construction { all_ok = false }
+    let press_ok = check_play_press(out_dir, press_clip, mut pixels, mut ref_pixels)
+    qa_log("QA_CHECK play_press -> ${if press_ok { "PASS" } else { "FAIL" }}")
+    if !press_ok { all_ok = false }
     let stock_ok = check_stock(out_dir, mut pixels, mut ref_pixels)
     qa_log("QA_CHECK core_stock -> ${if stock_ok { "PASS" } else { "FAIL" }}")
     if !stock_ok { all_ok = false }
@@ -3154,7 +3157,7 @@ pub fn main() -> u8 {
                 river_seed = .Some(1u64)
             }
             if parse_flag_value(args, "--qa", "--qa=") is .Some(out_dir) {
-                return run_qa_suite(out_dir, args.contains("--miner-clip"))
+                return run_qa_suite(out_dir, args.contains("--miner-clip"), args.contains("--press-clip"))
             }
             let demo = if args.contains("--core-test") {
                 if river_seed.is_some() {

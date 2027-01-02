@@ -30,6 +30,9 @@ priv const TEX_MINER_INNER: i32 = 33
 priv const TEX_MINER_OUTER: i32 = 34
 priv const TEX_SMELTER_INNER: i32 = 35
 priv const TEX_SMELTER_OUTER: i32 = 36
+priv const TEX_PRESS_INNER: i32 = 39
+priv const TEX_PRESS_OUTER: i32 = 40
+priv const TEX_ITEM_SHELL: i32 = 41
 priv const TEX_DRUMS: i32 = 37
 priv const TEX_BELT_END: i32 = 38
 pub const BLEND_ALPHA: i32 = 0
@@ -59,10 +62,10 @@ priv const HUD_LEFT: f32 = 18.0
 priv const PRODUCTION_TOP: f32 = 16.0
 priv const PRODUCTION_H: f32 = 66.0
 priv const PRODUCTION_W: f32 = 452.0
-pub const DOCK_SLOTS: i32 = 6
-pub const DOCK_SLOT_W: f32 = 74.0
+pub const DOCK_SLOTS: i32 = 7
+pub const DOCK_SLOT_W: f32 = 63.0
 pub const DOCK_SLOT_H: f32 = 66.0
-pub const DOCK_GAP: f32 = 6.0
+pub const DOCK_GAP: f32 = 5.0
 pub const DOCK_PAD: f32 = 8.0
 pub const DOCK_MARGIN_BOTTOM: f32 = 14.0
 
@@ -449,7 +452,7 @@ pub fn sim_drag_dir(prev_x: i64, prev_y: i64, cur_x: i64, cur_y: i64) -> Option<
 }
 
 priv fn large_machine(kind: sim.BuildKind, w: sim.World) -> bool {
-    !w.compact_quarry && (kind is .Miner || kind is .Smelter)
+    !w.compact_quarry && (kind is .Miner || kind.processor())
 }
 
 priv fn machine_outlet(w: sim.World, x: u64, y: u64, c: sim.Cell) -> TilePos {
@@ -477,7 +480,7 @@ priv fn feeds_tile(w: sim.World, x: i64, y: i64, d: sim.Dir, proposed: Option<si
     let src = w.building_cell(nx.to_u64(), ny.to_u64())
     if !sim.same_transport_level(src, w.cell(x.to_u64(), y.to_u64())) { return false }
     match src.build {
-        .Smelter | .Miner => src.dir == d && machine_outlet(w, nx.to_u64(), ny.to_u64(), src) == tile_pos(nx.to_u64(), ny.to_u64()),
+        .Smelter | .Press | .Miner => src.dir == d && machine_outlet(w, nx.to_u64(), ny.to_u64(), src) == tile_pos(nx.to_u64(), ny.to_u64()),
         .RollerTrough => src.dir == d,
         // A splitter ghost replacing a belt no longer supplies its old
         // fixed feed to the neighboring splitter on this shared edge.
@@ -498,7 +501,7 @@ priv fn belt_outlet(w: sim.World, pos: TilePos, belt: sim.Cell) -> Option<TilePo
     let dst = w.building_cell(to.x.to_u64(), to.y.to_u64())
     if !sim.same_transport_level(belt, dst) { return .None }
     match dst.build {
-        .Smelter => if w.smelter_accepts(to.x.to_u64(), to.y.to_u64(), belt.dir) { .Some(to) } else { .None },
+        .Smelter | .Press => if w.processor_accepts(to.x.to_u64(), to.y.to_u64(), belt.dir) { .Some(to) } else { .None },
         .RollerTrough | .Splitter | .Core => .Some(to),
         _ => .None,
     }
@@ -550,7 +553,7 @@ priv fn trace_belt_loop(w: sim.World, x: u64, y: u64, drag_from: Option<TilePos>
 }
 
 priv fn belt_source(c: sim.Cell) -> bool {
-    c.build is .Miner || c.build is .Smelter
+    c.build is .Miner || c.build.processor()
 }
 
 /// On reversal, the opposite end becomes the front. Measure distance from
@@ -638,14 +641,15 @@ pub fn dock_layout(vw: f32, vh: f32) -> DockLayout {
     let cols = DOCK_SLOTS
     let padding = DOCK_PAD * 2.0 - DOCK_GAP
     let space = (vw - padding) / (DOCK_SLOT_W + DOCK_GAP)
+    if space < cols.to_f32() { cols = 4 }
     while cols > 1 && cols.to_f32() > space {
-        cols = (cols + 1) / 2
+        cols -= 1
     }
     let rows = (DOCK_SLOTS + cols - 1) / cols
     let w = cols.to_f32() * (DOCK_SLOT_W + DOCK_GAP) + padding
     let h = rows.to_f32() * (DOCK_SLOT_H + DOCK_GAP) + padding
     DockLayout {
-        x: clamp_f32((vw - w) * 0.5, 0.0, HUD_LEFT),
+        x: clamp_f32((vw - w) * 0.5, 0.0, if cols < DOCK_SLOTS { 5.0 } else { HUD_LEFT }),
         y: vh - h - DOCK_MARGIN_BOTTOM,
         w: w, h: h, columns: cols,
     }
@@ -666,7 +670,7 @@ pub fn dock_slot_center(slot: i32, vw: f32, vh: f32) -> Vec2 {
 priv const LOGISTICS_H: f32 = 24.0
 
 pub fn logistics_button_center(vw: f32, vh: f32) -> Vec2 {
-    let slot = dock_layout(vw, vh).slot_origin(5)
+    let slot = dock_layout(vw, vh).slot_origin(DOCK_SLOTS - 1)
     Vec2 { x: slot.x + DOCK_SLOT_W * 0.5, y: slot.y + DOCK_SLOT_H - LOGISTICS_H * 0.5 }
 }
 
@@ -680,7 +684,7 @@ pub fn is_over_dock(mx: f32, my: f32, vw: f32, vh: f32) -> bool {
     mx >= d.x - 2.0 && mx <= d.x + d.w + 2.0 && my >= d.y - 2.0 && my <= d.y + d.h + 2.0
 }
 
-/// Returns `.Some(0..5)` if `(mx, my)` hits a Build Dock slot, `.None` otherwise.
+/// Returns `.Some(0..6)` if `(mx, my)` hits a Build Dock slot, `.None` otherwise.
 pub fn dock_hit_slot(mx: f32, my: f32, vw: f32, vh: f32) -> Option<i32> {
     let d = dock_layout(vw, vh)
     let i: i32 = 0
@@ -1108,6 +1112,7 @@ priv fn UiState.select_tool(mut ui: UiState, slot: i32) needs { GpuHost } {
         3 => .Miner,
         4 => .Smelter,
         5 => .Wall,
+        6 => .Press,
         _ => return,
     }
     ui.hold_tool(tool)
@@ -1172,7 +1177,7 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
         GpuHost.audio_set_muted(if ui.muted { 1 } else { 0 })
     }
 
-    // Clickable 6-slot Build Dock (blocks click-through to the world!)
+    // Clickable 7-slot Build Dock (blocks click-through to the world!)
     let left_pressed = !ui.settings_click && inp.mouse_left_pressed != 0
     let dock = dock_layout(vw, vh)
     let over_dock = is_over_dock(inp.mouse_x, inp.mouse_y, vw, vh) ||
@@ -1186,7 +1191,7 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
         if over_logistics(inp.mouse_x, inp.mouse_y, vw, vh) {
             toggle = true
         } else if dock_hit_slot(inp.mouse_x, inp.mouse_y, vw, vh) is .Some(slot) {
-            if slot == 5 { rotate = true } else { ui.select_tool(slot + 1) }
+            if slot == DOCK_SLOTS - 1 { rotate = true } else { ui.select_tool(slot + 1) }
         }
         ui.drag_has_prev = false
     }
@@ -1285,7 +1290,7 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
     }
 
     if hover_active && left_pressed && !erasing && ui.tool is .Empty && !world.compact_quarry && ui.comparison_seed.is_none() {
-        if world.smelter_anchor(hover_ux, hover_uy) is .Some(anchor) {
+        if world.machine_anchor(hover_ux, hover_uy) is .Some(anchor) && world.cell(anchor.x, anchor.y).build.processor() {
             ui.stock = StockPanel {}
             let base = tile_pos(anchor.x, anchor.y)
             ui.inspected = .Some(base)
@@ -1378,7 +1383,7 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
                 let placed = if ui.tool is .Miner {
                     world.place_miner(x, y, ui.place_dir, ui.machine_mirrored)
                 } else {
-                    world.place_smelter(x, y, ui.place_dir, ui.machine_mirrored)
+                    world.place_processor(x, y, ui.tool, ui.place_dir, ui.machine_mirrored)
                 }
                 if placed { GpuHost.audio_sfx(SFX_PLACE) }
             }
@@ -1584,7 +1589,7 @@ priv fn machine_peers(w: sim.World, ui: UiState, mut plans: Vec<SplitterPreview>
         !w.can_place(base.x.to_u64(), base.y.to_u64(), ui.tool) { return }
     // The preview may append comparison arrows from neighboring machines.
     // Only the machine's own intake and outlet can change a splitter.
-    let sockets = if ui.tool is .Smelter { 2u64 } else { 1u64 }
+    let sockets = if ui.tool.processor() { 2u64 } else { 1u64 }
     for i in 0..std.num.min(sockets, ui.ports.len()) {
         let port = ui.ports[i]
         let next = port.belt
@@ -1681,6 +1686,7 @@ priv fn structure_sprite(w: sim.World, kind: sim.BuildKind, dir: sim.Dir) -> Opt
         } else {
             .Some(StructureSprite { tex: TEX_CORE, w: 314.0, h: 300.0, flip: 0 })
         },
+        .Press => .Some(StructureSprite { tex: TEX_PRESS_INNER, w: SMELTER_W, h: SMELTER_H, flip: flip }),
         .Smelter => .Some(StructureSprite { tex: TEX_SMELTER, w: SMELTER_W, h: SMELTER_H, flip: flip }),
         .Miner => .Some(StructureSprite { tex: TEX_MINER, w: 232.0, h: 203.0, flip: flip }),
         .Wall => .Some(StructureSprite { tex: TEX_WALL, w: 132.0, h: 114.0, flip: flip }),
@@ -1740,7 +1746,7 @@ priv fn find_obstructions(w: sim.World, target: TilePos, preview_port: bool, mut
             if w.cells[i].build is .Empty { continue }
             let .Some(art) = structure_sprite(w, w.cells[i].build, w.cells[i].dir) else { continue }
             if large_machine(w.cells[i].build, w) {
-                art = machine_sprite(w.cells[i].dir, w.cells[i].mirrored, w.cells[i].build is .Miner)
+                art = machine_sprite(w.cells[i].dir, w.cells[i].mirrored, w.cells[i].build)
             }
             let p = structure_center(w, w.cells[i], x.to_u64(), y.to_u64())
             let u = 0.5 + (center.x - p.x) / art.w
@@ -1763,7 +1769,7 @@ priv fn find_obstructions(w: sim.World, target: TilePos, preview_port: bool, mut
 
 // Preview and installed sockets use the same physical lane. Ask the sim
 // for offsets at zero so an off-map preview can retain signed coordinates.
-priv fn machine_port(w: sim.World, base: TilePos, dir: sim.Dir, mirrored: bool, miner: bool, iron: bool, output: bool) -> Port {
+priv fn machine_port(w: sim.World, base: TilePos, dir: sim.Dir, mirrored: bool, kind: sim.BuildKind, iron: bool, output: bool) -> Port {
     let lane = sim.smelter_ports(0, 0, dir, mirrored)
     let edge = if output { lane.outlet } else { lane.intake }
     let side = if output { dir } else { dir.cw().cw() }
@@ -1774,11 +1780,14 @@ priv fn machine_port(w: sim.World, base: TilePos, dir: sim.Dir, mirrored: bool, 
         let neighbor = w.building_cell(next.x.to_u64(), next.y.to_u64())
         if !(neighbor.terrain is .Plateau || neighbor.terrain is .Cliff) {
             if output {
-                direct = (!miner && neighbor.build is .Core) || (miner && iron && neighbor.build is .Smelter &&
-                    w.smelter_accepts(next.x.to_u64(), next.y.to_u64(), dir))
+                let item = if kind is .Smelter { sim.ItemKind.IronPlate } else if iron { sim.ItemKind.IronOre } else { sim.ItemKind.None }
+                direct = (kind is .Smelter && neighbor.build is .Core) || (neighbor.build.accepts_input(item) &&
+                    w.processor_accepts(next.x.to_u64(), next.y.to_u64(), dir))
                 connected = direct || neighbor.build is .Splitter || (neighbor.build is .RollerTrough && neighbor.dir != dir.cw().cw())
             } else {
-                direct = neighbor.build is .Miner && neighbor.dir == dir && neighbor.resource() is .IronOre &&
+                let supplies = (kind is .Smelter && neighbor.build is .Miner && neighbor.resource() is .IronOre) ||
+                    (kind is .Press && neighbor.build is .Smelter)
+                direct = supplies && neighbor.dir == dir &&
                     machine_outlet(w, next.x.to_u64(), next.y.to_u64(), neighbor) == next
                 connected = direct || (neighbor.build is .RollerTrough && neighbor.dir == dir) ||
                     (neighbor.build is .Splitter && w.projected_splitter_arms(next.x.to_u64(), next.y.to_u64(),
@@ -1792,9 +1801,9 @@ priv fn machine_port(w: sim.World, base: TilePos, dir: sim.Dir, mirrored: bool, 
     Port { belt: next, side: side, output: output, shared: false, connected: connected, direct: direct, lift: lift }
 }
 
-priv fn machine_ports(w: sim.World, base: TilePos, dir: sim.Dir, mirrored: bool, miner: bool, iron: bool, mut ports: Vec<Port>) {
-    if !miner { ports.push(machine_port(w, base, dir, mirrored, miner, iron, false)) }
-    ports.push(machine_port(w, base, dir, mirrored, miner, iron, true))
+priv fn machine_ports(w: sim.World, base: TilePos, dir: sim.Dir, mirrored: bool, kind: sim.BuildKind, iron: bool, mut ports: Vec<Port>) {
+    if kind.processor() { ports.push(machine_port(w, base, dir, mirrored, kind, iron, false)) }
+    ports.push(machine_port(w, base, dir, mirrored, kind, iron, true))
 }
 
 // Read the installed routing, including side feeds and both splitter arms.
@@ -1802,7 +1811,7 @@ priv fn machine_ports(w: sim.World, base: TilePos, dir: sim.Dir, mirrored: bool,
 priv fn connected_ports(w: sim.World, base: TilePos, c: sim.Cell, mut ports: Vec<Port>) {
     if !belt_source(c) && !(c.build is .Core) { return }
     if large_machine(c.build, w) {
-        machine_ports(w, base, c.dir, c.mirrored, c.build is .Miner, c.resource() is .IronOre, mut ports)
+        machine_ports(w, base, c.dir, c.mirrored, c.build, c.resource() is .IronOre, mut ports)
         return
     }
     for side in [sim.Dir.North, .East, .South, .West] {
@@ -1837,15 +1846,14 @@ priv fn preview_machine(ui: UiState, w: sim.World) -> bool {
     true
 }
 
-// Compare the two real sockets before placement. The first preview port is
-// the miner's outlet or the smelter's intake. Check both cells along that
-// edge, including a neighbor whose footprint is shifted by one tile.
+// A smelter preview can meet a miner and a press at the same time.
+// Compare both edges before adding the neighboring preview arrows.
 priv fn preview_ports(w: sim.World, base: TilePos, kind: sim.BuildKind, dir: sim.Dir, mirrored: bool, mut ports: Vec<Port>) {
     let miner = kind is .Miner
     let valid = sim.in_bounds(w.width, w.height, base.x, base.y) &&
         w.can_place(base.x.to_u64(), base.y.to_u64(), kind)
     let iron = miner && valid && w.miner_site(base.x.to_u64(), base.y.to_u64()).resource is .IronOre
-    machine_ports(w, base, dir, mirrored, miner, iron, mut ports)
+    machine_ports(w, base, dir, mirrored, kind, iron, mut ports)
     if !valid {
         for i in 0..ports.len() {
             if ports[i].direct {
@@ -1854,7 +1862,14 @@ priv fn preview_ports(w: sim.World, base: TilePos, kind: sim.BuildKind, dir: sim
             }
         }
     }
-    let socket = ports[0]
+    let count = ports.len()
+    for i in 0..count {
+        compare_socket(w, base, kind, dir, i, mut ports)
+    }
+}
+
+priv fn compare_socket(w: sim.World, base: TilePos, kind: sim.BuildKind, dir: sim.Dir, index: u64, mut ports: Vec<Port>) {
+    let socket = ports[index]
     if socket.connected && !socket.direct { return }
     let previous: Option<sim.SmelterTile> = .None
     let neighbors: Vec<Port> = []
@@ -1870,18 +1885,18 @@ priv fn preview_ports(w: sim.World, base: TilePos, kind: sim.BuildKind, dir: sim
         network_ports(w, tile_pos(anchor.x, anchor.y), c, mut neighbors)
         for i in 0..neighbors.len() {
             let peer = neighbors[i]
-            if peer.output == miner || peer.connected || peer.facing_machine { continue }
+            if peer.output == socket.output || peer.connected || peer.facing_machine { continue }
             // An overlapping footprint can reach a machine whose actual
             // edge is a row further in. Only compare touching faces.
             if dir.dx() != 0 && peer.belt.x + socket.side.dx() != socket.belt.x { continue }
             if dir.dy() != 0 && peer.belt.y + socket.side.dy() != socket.belt.y { continue }
-            ports[0].preview_pair = true
+            ports[index].preview_pair = true
             // A real handoff uses the existing two-colour arrow. Keep two
             // hollow arrows for coincident but incompatible sockets.
             if peer.belt.x + socket.side.dx() == socket.belt.x &&
                peer.belt.y + socket.side.dy() == socket.belt.y {
                 if socket.direct { continue }
-                ports[0].facing_machine = true
+                ports[index].facing_machine = true
                 peer.facing_machine = true
             }
             peer.preview_pair = true
@@ -1904,14 +1919,14 @@ priv fn UiState.update_visibility(mut ui: UiState, w: sim.World, dt: f32) needs 
     ui.ports.clear()
     if ui.inspected is .Some(base) {
         let c = w.cell(base.x.to_u64(), base.y.to_u64())
-        if !(c.build is .Smelter) {
+        if !c.build.processor() {
             ui.inspected = .None
         } else {
             let sockets: Vec<Port> = []
             connected_ports(w, base, c, mut sockets)
             for port in sockets {
                 if port.connected && !port.direct {
-                    reveal_tile(w, port.belt, false, mut covered, mut ui.foreground)
+                    reveal_tile(w, port.belt, c.build is .Press, mut covered, mut ui.foreground)
                 }
             }
             // Keep the inspected furnace solid unless the pointer targets
@@ -1942,7 +1957,7 @@ priv fn UiState.update_visibility(mut ui: UiState, w: sim.World, dt: f32) needs 
             reveal_tile(w, target, false, mut covered, mut ui.foreground)
         }
         for port in ui.ports {
-            reveal_tile(w, port.belt, preview, mut covered, mut ui.foreground)
+            reveal_tile(w, port.belt, preview || c.build is .Press, mut covered, mut ui.foreground)
         }
         if ui.drag_has_prev && ui.tool is .RollerTrough {
             for tile in ui.drag_tiles {
@@ -1978,7 +1993,7 @@ priv fn draw_building_sprite(
 ) needs { GpuHost } {
     let fx = dir_flip_x(dir)
     match kind {
-        .Core | .Smelter | .Miner | .Wall => {
+        .Core | .Smelter | .Press | .Miner | .Wall => {
             let .Some(art) = structure_sprite(w, kind, dir) else { return }
             let cy = wy + art.w * 0.268 - art.h * 0.5
             draw_world_sprite(art.tex, BLEND_ALPHA, wx, cy, art.w, art.h, art.flip, r, g, b, a)
@@ -2272,7 +2287,7 @@ priv fn register_end(belt: TilePos, side: sim.Dir, width: f32, mut ends: Map<Til
 }
 
 priv fn machine_end(w: sim.World, base: TilePos, c: sim.Cell, mut ends: Map<TilePos, BeltEnds>) {
-    let .Some(port) = near_socket(w, base, c.dir, c.mirrored, c.build is .Miner, c.resource() is .IronOre) else { return }
+    let .Some(port) = near_socket(w, base, c.dir, c.mirrored, c.build, c.resource() is .IronOre) else { return }
     if !port.connected || port.direct { return }
     register_end(port.belt, port.side, apron_inset(c.dir, c.mirrored), mut ends)
 }
@@ -2287,7 +2302,7 @@ priv fn preview_end(w: sim.World, ui: UiState) -> Option<Port> {
         !w.can_place(base.x.to_u64(), base.y.to_u64(), ui.tool) { return .None }
     let miner = ui.tool is .Miner
     let iron = miner && w.miner_site(base.x.to_u64(), base.y.to_u64()).resource is .IronOre
-    let .Some(port) = near_socket(w, base, ui.place_dir, ui.machine_mirrored, miner, iron) else { return .None }
+    let .Some(port) = near_socket(w, base, ui.place_dir, ui.machine_mirrored, ui.tool, iron) else { return .None }
     if port.connected && !port.direct { .Some(port) } else { .None }
 }
 
@@ -2432,6 +2447,9 @@ priv fn draw_item(w: sim.World, sprite: CargoSprite, ends: Map<TilePos, BeltEnds
     match item {
         .IronOre => {
             draw_world_sprite(TEX_ITEM_ORE, BLEND_ALPHA, pos.x, pos.y, 34.0, 31.0, 0, light, light, light, 1.0)
+        }
+        .Shell => {
+            draw_world_sprite(TEX_ITEM_SHELL, BLEND_ALPHA, pos.x, pos.y - 10.0, 24.0, 32.0, 0, light, light, light, 1.0)
         }
         .Coal => {
             draw_world_sprite(TEX_ITEM_COAL, BLEND_ALPHA, pos.x, pos.y, 29.0, 24.0, 0, light, light, light, 1.0)
@@ -2766,10 +2784,10 @@ priv fn draw_machine_frame(base: TilePos, selected: bool, a: f32) needs { GpuHos
 
 // The near face is the outlet for east/south travel, the intake for
 // west/north. A rear-facing miner has no port on the visible walls.
-priv fn near_socket(w: sim.World, base: TilePos, dir: sim.Dir, mirrored: bool, miner: bool, iron: bool) -> Option<Port> {
+priv fn near_socket(w: sim.World, base: TilePos, dir: sim.Dir, mirrored: bool, kind: sim.BuildKind, iron: bool) -> Option<Port> {
     let output = dir == .East || dir == .South
-    if miner && !output { return .None }
-    .Some(machine_port(w, base, dir, mirrored, miner, iron, output))
+    if kind is .Miner && !output { return .None }
+    .Some(machine_port(w, base, dir, mirrored, kind, iron, output))
 }
 
 // The inner opening is always on the (1,1) corner of a 2×2 footprint.
@@ -2780,10 +2798,13 @@ priv fn outer_lane(dir: sim.Dir, mirrored: bool) -> bool {
     edge.x != edge.y
 }
 
-priv fn machine_sprite(dir: sim.Dir, mirrored: bool, miner: bool) -> StructureSprite {
+priv fn machine_sprite(dir: sim.Dir, mirrored: bool, kind: sim.BuildKind) -> StructureSprite {
+    let miner = kind is .Miner
     let outer = outer_lane(dir, mirrored)
     let front = dir == .East || dir == .South
-    let texture = if !miner {
+    let texture = if kind is .Press {
+        if outer { TEX_PRESS_OUTER } else { TEX_PRESS_INNER }
+    } else if !miner {
         if outer { TEX_SMELTER_OUTER } else { TEX_SMELTER_INNER }
     } else if !front { TEX_MINER_REAR } else if outer { TEX_MINER_OUTER } else { TEX_MINER_INNER }
     let width = SMELTER_W * FURNACE_SCALE
@@ -2797,12 +2818,12 @@ priv fn drum_frame(b: sim.Balance, c: sim.Cell) -> u64 {
     (b.miner_progress(c) * 64.0).to_u64() % 16
 }
 
-priv fn draw_machine(p: Vec2, dir: sim.Dir, mirrored: bool, miner: bool, opacity: f32, frame: u64) needs { GpuHost } {
-    let art = machine_sprite(dir, mirrored, miner)
+priv fn draw_machine(p: Vec2, dir: sim.Dir, mirrored: bool, kind: sim.BuildKind, opacity: f32, frame: u64) needs { GpuHost } {
+    let art = machine_sprite(dir, mirrored, kind)
     let top = p.y + art.w * 0.268 - art.h
     draw_world_sprite(art.tex, BLEND_ALPHA, p.x, top + art.h * 0.5,
                       art.w, art.h, art.flip, 1.0, 1.0, 1.0, opacity)
-    if !miner { return }
+    if !(kind is .Miner) { return }
     let u = (frame % 4).to_f32() * 0.25
     let v = (frame / 4).to_f32() * 0.25
     let scale = art.w / 512.0
@@ -2838,7 +2859,7 @@ priv fn draw_machine_preview(w: sim.World, ui: UiState, vw: f32, vh: f32) needs 
     let inside = sim.in_bounds(w.width, w.height, base.x, base.y)
     let site = if miner && inside { w.miner_site(base.x.to_u64(), base.y.to_u64()) } else { sim.MinerSite {} }
     let affordable = w.cost(ui.tool) <= w.stock(.IronPlate)
-    draw_machine(center, ui.place_dir, ui.machine_mirrored, miner, MACHINE_GHOST_ALPHA, 0)
+    draw_machine(center, ui.place_dir, ui.machine_mirrored, ui.tool, MACHINE_GHOST_ALPHA, 0)
     for y in base.y..=base.y + 1 {
         for x in base.x..=base.x + 1 {
             let valid = false
@@ -2947,7 +2968,7 @@ priv fn network_ports(w: sim.World, pos: TilePos, c: sim.Cell, mut ports: Vec<Po
             let neighbor = w.building_cell(x, y)
             if !belt_source(neighbor) { continue }
             ports[i].facing_machine = (neighbor.dir == p.side.cw().cw() && machine_outlet(w, x, y, neighbor) == p.belt) ||
-                (neighbor.build is .Smelter && w.smelter_accepts(x, y, p.side))
+                (neighbor.build.processor() && w.processor_accepts(x, y, p.side))
         }
         return
     }
@@ -2967,7 +2988,7 @@ priv fn network_ports(w: sim.World, pos: TilePos, c: sim.Cell, mut ports: Vec<Po
         shared = shared || (belt_source(dst) && dst.dir == c.dir.cw().cw())
         let iron = c.build is .Miner && !(c.terrain is .CoalOre)
         direct = sim.same_transport_level(c, dst) && ((c.build is .Smelter && dst.build is .Core) ||
-            (iron && dst.build is .Smelter && w.smelter_accepts(next.x.to_u64(), next.y.to_u64(), c.dir)))
+            ((iron || c.build is .Smelter) && dst.build.accepts_input(if iron { .IronOre } else { .IronPlate }) && w.processor_accepts(next.x.to_u64(), next.y.to_u64(), c.dir)))
     }
     ports.push(Port { belt: next, side: c.dir, output: true, shared: shared, connected: direct, direct: direct })
 }
@@ -3027,7 +3048,7 @@ priv fn projected_ports(w: sim.World, plan: SplitterPreview, sockets: bool, mut 
                 }
                 continue
             }
-            if level && ((neighbor.build is .Smelter && w.smelter_accepts(x, y, side)) ||
+            if level && ((neighbor.build.processor() && w.processor_accepts(x, y, side)) ||
                 (neighbor.build is .Core && exit)) {
                 if sockets {
                     ports.push(Port { belt: tile, side: inward, output: false, connected: exit, shared: false })
@@ -3227,7 +3248,7 @@ pub fn submit_world_25d(
                     draw_world_sprite(TEX_SHADOW, BLEND_ALPHA, p.x + 18.0, p.y + 20.0, 390.0, 214.0, 0, 1.0, 1.0, 1.0, 0.36 * opacity)
                     draw_world_sprite(TEX_SHADOW, BLEND_ALPHA, p.x + 2.0, p.y + 10.0, 326.0, 178.0, 0, 1.0, 1.0, 1.0, 0.66 * opacity)
                 }
-                .Smelter => {
+                .Smelter | .Press => {
                     draw_world_sprite(TEX_SHADOW, BLEND_ALPHA, p.x + 16.0, p.y + 18.0, 316.0, 172.0, 0, 1.0, 1.0, 1.0, 0.38 * opacity)
                     draw_world_sprite(TEX_SHADOW, BLEND_ALPHA, p.x + 2.0, p.y + 10.0, 258.0, 140.0, 0, 1.0, 1.0, 1.0, 0.68 * opacity)
                 }
@@ -3345,19 +3366,19 @@ pub fn submit_world_25d(
                 if !(c.build is .Miner) { continue }
                 let opacity = ui.structure_alpha(c, x, y)
                 if logistics || opacity < 1.0 { machines.push(tile_pos(x, y)) }
-                draw_machine(structure_center(w, c, x, y), c.dir, c.mirrored, true, opacity, drum_frame(w.balance, c))
+                draw_machine(structure_center(w, c, x, y), c.dir, c.mirrored, c.build, opacity, drum_frame(w.balance, c))
                 machine_end(w, tile_pos(x, y), c, mut ends)
             }
         }
         for x in current {
             let y = depth - x
             let c = w.cell(x, y)
-            if c.build is .Core || c.build is .Smelter || (c.build is .Miner && w.compact_quarry) || c.build is .Wall {
+            if c.build is .Core || c.build.processor() || (c.build is .Miner && w.compact_quarry) || c.build is .Wall {
                 let opacity = ui.structure_alpha(c, x, y)
                 if (logistics && !(c.build is .Wall)) || opacity < 1.0 { machines.push(tile_pos(x, y)) }
                 let p = structure_center(w, c, x, y)
                 if large_machine(c.build, w) {
-                    draw_machine(p, c.dir, c.mirrored, false, opacity, 0)
+                    draw_machine(p, c.dir, c.mirrored, c.build, opacity, 0)
                     machine_end(w, tile_pos(x, y), c, mut ends)
                 } else {
                     draw_building_sprite(w, c.build, c.dir, false, false, p.x, p.y, 1.0, 1.0, 1.0, opacity)
@@ -3369,6 +3390,14 @@ pub fn submit_world_25d(
                         let fx_sign: f32 = if dir_flip_x(c.dir) == 0 { -1.0 } else { 1.0 }
                         draw_world_sprite(TEX_GLOW, BLEND_ADDITIVE, p.x + fx_sign * 52.0, p.y - 24.0, 106.0, 96.0, 0, 1.0, 0.48, 0.10, 0.52 * flick * opacity)
                     }
+                } else if c.build is .Press && c.worked {
+                    // The work light peaks halfway through the actual stroke.
+                    let scale = SMELTER_W * FURNACE_SCALE / 512.0
+                    let dx = if dir_flip_x(c.dir) == 0 { -66.0 } else { 66.0 }
+                    let phase = cycle_percent(w.balance, c).to_f32() / 100.0
+                    let intensity = 0.60 - 0.8 * std.f32.abs(phase - 0.5)
+                    draw_world_sprite(TEX_GLOW, BLEND_ADDITIVE, p.x + dx * scale, p.y - 65.0 * scale, 68.0, 38.0, 0,
+                        1.0, 0.56, 0.18, intensity * opacity)
                 } else if c.build is .Core {
                     if w.core_site.is_some() { core_ends(w, mut ends) }
                     let pulse = 0.84 + 0.16 * std.f32.sin(time_sec * 2.8)
@@ -3524,9 +3553,9 @@ pub fn submit_world_25d(
             draw_building_sprite(w, tool, place_dir, is_br, corner, hp.x, hp.y, gr, gg, gb, 0.62)
 
             // Crisp Glowing Cyan Input & Warm-Amber Output Chevrons!
-            let has_in = tool is .RollerTrough || (tool is .Smelter && !logistics)
-            let has_out = tool is .RollerTrough || tool is .Smelter || tool is .Miner
-            let span: f32 = if tool is .Smelter || tool is .Miner { 0.98 } else { 0.54 }
+            let has_in = tool is .RollerTrough || (tool.processor() && !logistics)
+            let has_out = tool is .RollerTrough || tool.processor() || tool is .Miner
+            let span: f32 = if tool.processor() || tool is .Miner { 0.98 } else { 0.54 }
 
             if has_in {
                 let ip = surface_to_world(w,
@@ -3679,6 +3708,7 @@ priv fn building_spec(w: sim.World, c: sim.Cell) -> str {
             let rate = if sat == sim.POWER_SCALE { "${rated}/m Ore Out" } else { "${miner_estimate(quarters, sat)} of ${rated}/m" }
             "$rate · ${b.value(.MinerPower)} MW · Dir ${dir_short(c.dir)}"
         }
+        .Press => "Rated ${b.value(.PressRate)} shells/min · ${b.value(.PressPower)} MW · Plates ${c.in_count}/${b.value(.PressBuffer)}",
         .Smelter => {
             let rated = b.value(.SmelterRate)
             let sat = if c.worked { w.power_saturation() } else { 0u64 }
@@ -3694,7 +3724,7 @@ priv fn building_spec(w: sim.World, c: sim.Cell) -> str {
 
 priv fn cycle_percent(b: sim.Balance, c: sim.Cell) -> u64 {
     // One percent is always an integral number of milliticks.
-    let period = if c.build is .Miner { b.miner_cycle(c.coverage()) } else { b.smelter_period() }
+    let period = if c.build is .Miner { b.miner_cycle(c.coverage()) } else { b.processor_period(c.build) }
     if period == 0 { return 0 }
     c.work_ticks / (period * 10)
 }
@@ -4043,20 +4073,20 @@ priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
         if !(hc.build is .Empty) {
             let pw: f32 = 356.0
             let transport = hc.build is .RollerTrough || hc.build is .Splitter
-            let measured = transport || hc.build is .Smelter
+            let measured = transport || hc.build.processor()
             let recovered = if hc.build is .Core { w.recovered_count() } else { 0u64 }
             let ph: f32 = if measured || recovered > 0 { 124.0 } else { 94.0 }
             let px = vw - pw - 20.0
             let py = if px < ix + iw + 10.0 { gy + gh + 10.0 } else { gy }
 
-            let smelter_blocked = (hc.build is .Smelter) && !hc.worked && !(hc.out_item is .None)
+            let smelter_blocked = (hc.build.processor()) && !hc.worked && !(hc.out_item is .None)
             let miner_blocked = (hc.build is .Miner) && !(hc.out_item is .None)
             let is_blocked = smelter_blocked || miner_blocked
             let smelter_unpowered = saturation == 0u64 && hc.in_count > 0u64
 
             // Status mode: 0 = IDLE, 1 = ACTIVE/ONLINE, 2 = LOW PWR/OVERLOAD, 3 = BLOCKED
             let st_mode: i32 = match hc.build {
-                .Smelter => if smelter_blocked { 3 } else if hc.worked || smelter_unpowered { if power_ok { 1 } else { 2 } } else { 0 },
+                .Smelter | .Press => if smelter_blocked { 3 } else if hc.worked || smelter_unpowered { if power_ok { 1 } else { 2 } } else { 0 },
                 .Miner => if miner_blocked { 3 } else if power_ok { 1 } else { 2 },
                 .Core => if power_ok { 1 } else { 2 },
                 .Wall => 1,
@@ -4113,6 +4143,7 @@ priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
                 .Core => "CENTRAL CORE",
                 .Miner => "QUARRY MINER",
                 .Smelter => "BLAST SMELTER",
+                .Press => "ORDNANCE PRESS",
                 .RollerTrough => if hc.is_bridge { "STEEL TRUSS BRIDGE" } else { "QUARRY APRON BELT" },
                 .Splitter => "DUAL SPLITTER",
                 .Wall => "BASTION WALL",
@@ -4166,9 +4197,9 @@ priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
                 draw_progress_bar(px + 128.0, py + 70.0, 174.0, 5.5, 1.0, 0.96, 0.40, 0.20)
                 let fw = measure_hud_text("FULL", 11.5)
                 submit_hud_text(px + pw - 14.0 - fw, py + 66.5, 11.5, 1.0, 0.58, 0.36, 1.0, "FULL")
-            } else if hc.build is .Smelter || hc.build is .Miner {
+            } else if hc.build.processor() || hc.build is .Miner {
                 let miner = hc.build is .Miner
-                let cycle = if miner { "CRUSHING CYCLE" } else { "SMELTING CYCLE" }
+                let cycle = if miner { "CRUSHING CYCLE" } else if hc.build is .Press { "PRESS CYCLE" } else { "SMELTING CYCLE" }
                 let pct = cycle_percent(w.balance, hc)
                 let label = "${pct}%"
                 let cw = measure_hud_text(label, 11.5)
@@ -4207,7 +4238,7 @@ priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
 
 priv fn history_label(build: sim.BuildKind, ticks: u64) -> str {
     let metric = match build {
-        .Smelter => "WORKING",
+        .Smelter | .Press => "WORKING",
         .Splitter => "BOTH EXITS",
         _ => "EXIT",
     }
@@ -4223,7 +4254,7 @@ priv fn history_window(metric: str, ticks: u64) -> str {
 priv fn history_value(build: sim.BuildKind, stats: sim.MinuteStats) -> str {
     let ticks = stats.elapsed_ticks
     if ticks == 0 { return "Waiting for first tick" }
-    if build is .Smelter {
+    if build.processor() {
         // Even a single tick in a full minute is visible at this precision.
         let bp = (stats.worked_ticks * 10000 + ticks / 2) / ticks
         return if bp % 100 == 0 { "${bp / 100}%" } else { fmt_pct_x100(bp) }
@@ -4240,9 +4271,14 @@ priv fn history_value(build: sim.BuildKind, stats: sim.MinuteStats) -> str {
         if !value.is_empty() { value.push(" · ") }
         value.push("${stats.coal} coal")
     }
+    let mixed_shells = stats.shells > 0 && !value.is_empty()
+    if stats.shells > 0 {
+        if mixed_shells { value.push(" · ") }
+        value.push(if stats.shells == 1 { "1 shell" } else { "${stats.shells} shells" })
+    }
     if value.is_empty() { value.push("0 items") }
     // For mixed cargo the window in the label applies to all counts.
-    let mixed = (stats.iron_plate > 0 && stats.iron_ore > 0) ||
+    let mixed = mixed_shells || (stats.iron_plate > 0 && stats.iron_ore > 0) ||
                 (stats.coal > 0 && (stats.iron_plate > 0 || stats.iron_ore > 0))
     if ticks == sim.TICKS_PER_MIN && !mixed { value.push("/min") }
     value
@@ -4251,7 +4287,7 @@ priv fn history_value(build: sim.BuildKind, stats: sim.MinuteStats) -> str {
 priv fn cargo_status(c: sim.Cell) -> str {
     if c.cargo_count() == 0u64 { return "Cargo: Clear" }
     let status = "Cargo: "
-    for item in [sim.ItemKind.IronOre, .IronPlate, .Coal] {
+    for item in [sim.ItemKind.IronOre, .IronPlate, .Coal, .Shell] {
         let count = 0u64
         for i in 0..c.cargo_count() {
             if c.cargo(i).item == item { count += 1u64 }
@@ -4261,6 +4297,7 @@ priv fn cargo_status(c: sim.Cell) -> str {
             .IronOre => "Iron Ore",
             .IronPlate => "Iron Plate",
             .Coal => "Coal",
+            .Shell => "Shell",
             .None => "",
         }
         if status != "Cargo: " { status.push(" · ") }
@@ -4274,7 +4311,7 @@ priv fn cargo_status(c: sim.Cell) -> str {
 priv fn draw_costs(w: sim.World, hs: HudState, dock: DockLayout, expanded: bool) needs { GpuHost } {
     let stock = w.stock(.IronPlate)
     let slot = 0i32
-    for kind in [sim.BuildKind.RollerTrough, .Splitter, .Miner, .Smelter, .Wall] {
+    for kind in [sim.BuildKind.RollerTrough, .Splitter, .Miner, .Smelter, .Wall, .Press] {
         let p = dock.slot_origin(slot)
         let cost = w.cost(kind)
         let value = "$cost"
@@ -4289,7 +4326,7 @@ priv fn draw_costs(w: sim.World, hs: HudState, dock: DockLayout, expanded: bool)
     let x = dock.x
     GpuHost.hud_rect(x, y, dock.w, COST_BAR_H, 0.045, 0.067, 0.085, 0.93)
     GpuHost.hud_sprite(TEX_ITEM_PLATE, BLEND_ALPHA, x + 5.0, y + 1.0, 24.0, 24.0, 0.0, 0, 1.0, 1.0, 1.0, 1.0)
-    let wide = dock.columns == 6
+    let wide = dock.columns == DOCK_SLOTS
     let unit = if stock == 1 { "plate" } else { "plates" }
     let available = if wide { "Core · $stock iron $unit" } else { "$stock $unit" }
     let price = w.cost(hs.tool)
@@ -4392,11 +4429,17 @@ pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
         hs.tool is .Wall, hov_slot == .Some(4),
     )
 
+    draw_dock_slot(
+        dock.slot_origin(5), "6", if hs.tool is .Press && !w.compact_quarry { "F · Mirror" } else { "Press" },
+        TEX_PRESS_INNER, 42.0, 40.0,
+        hs.tool is .Press, hov_slot == .Some(5),
+    )
+
     let expanded = show_cost_bar(w, vw, vh)
     if w.construction_enabled() { draw_costs(w, hs, dock, expanded) }
 
     // Two short actions share the last slot even in the wrapped layout.
-    let action = dock.slot_origin(5)
+    let action = dock.slot_origin(DOCK_SLOTS - 1)
     let button = logistics_button_center(vw, vh)
     let pointing = over_logistics(hs.mouse_x, hs.mouse_y, vw, vh)
     let active = hs.logistics
@@ -4413,15 +4456,15 @@ pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
     if hs.tool is .Empty {
         submit_hud_text(x + 9.0, action.y + (if compact { 21.0 } else { 13.0 }), 11.0, 0.74, 0.80, 0.86, 0.95, "No tool")
     } else {
-        let over = hov_slot == .Some(5) && !pointing
+        let over = hov_slot == .Some(DOCK_SLOTS - 1) && !pointing
         draw_hairline_box(x, action.y, DOCK_SLOT_W, top, 1.0, 0.72, 0.80, 0.88, if over { 0.62 } else { 0.17 })
         if !compact { submit_hud_text(x + 6.0, action.y + 5.0, 10.0, 0.65, 0.71, 0.77, 0.95, "R") }
         submit_hud_text(x + 9.0, action.y + 20.0, 11.5, 0.89, 0.92, 0.96, 1.0, dir_short(hs.place_dir))
-        GpuHost.hud_sprite(TEX_ARROW, BLEND_ALPHA, x + 37.0, action.y + (if compact { 13.0 } else { 5.0 }), 28.0, 28.0,
+        GpuHost.hud_sprite(TEX_ARROW, BLEND_ALPHA, x + 32.0, action.y + (if compact { 13.0 } else { 5.0 }), 28.0, 28.0,
             dir_to_iso_angle(hs.place_dir), 0, 0.95, 0.72, 0.22, 0.96)
     }
     GpuHost.hud_rect(x, y, DOCK_SLOT_W, LOGISTICS_H, 0.06, if active { 0.27 } else { 0.10 }, if active { 0.31 } else { 0.13 }, 0.94)
     draw_hairline_box(x, y, DOCK_SLOT_W, LOGISTICS_H, 1.0, 0.37, 0.92, 1.0, if active || pointing { 0.95 } else { 0.24 })
-    submit_hud_text(x + 5.0, y + 6.0, 11.0, 0.42, 0.93, 1.0, 1.0, "L")
-    submit_hud_text(x + 17.0, y + 6.0, 10.5, if active { 0.60 } else { 0.78 }, 0.93, 0.98, 1.0, "Logistics")
+    submit_hud_text(x + 3.0, y + 6.0, 10.0, 0.42, 0.93, 1.0, 1.0, "L")
+    submit_hud_text(x + 13.0, y + 6.0, 9.5, if active { 0.60 } else { 0.78 }, 0.93, 0.98, 1.0, "Logistics")
 }

@@ -81,6 +81,7 @@ pub fn World.cost(w: World, kind: BuildKind) -> u64 {
         .RollerTrough => w.balance.value(.BeltCost),
         .Splitter => w.balance.value(.SplitterCost),
         .Miner => w.balance.value(.MinerCost),
+        .Press => w.balance.value(.PressCost),
         .Smelter => w.balance.value(.SmelterCost),
         .Wall => w.balance.value(.WallCost),
         .Empty | .Core => 0,
