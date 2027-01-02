@@ -131,9 +131,11 @@ Decide reversible details within scope and iterate on art, UI and gameplay toget
 
 Before implementing a consequential change to player flow or game state, briefly tell the user what the player does and what happens, including what they start with, keep or lose. Proceed when the outcome is clear. If it’s genuinely ambiguous, ask one focused question with a recommendation and resolve it before dependent work. Continue unrelated work.
 
-The team verifies placement, production and routes in deterministic headless tests across seeds. Keep diagnostic scenes for debugging. Asking the user to place two smelters on an empty map tells us little about how they would choose a route in play. Reserve [hands-on review](../AGENTS.md#hands-on-review-in-factorytower-d-027) for judgments that need representative play, such as whether the player can recognize iron and route a first working line to the wall.
+The team verifies placement, production, timing and routes in deterministic headless tests across seeds. Keep diagnostic scenes for debugging. Ask the user about ordinary play, such as whether they can recognize iron and route a first working line to the wall.
 
-After the checks in D-022 and D-026, aim for one focused decision on the tested result before expanding. The user can explicitly approve a subset. Passing tests does not imply approval. A still or clip may be enough. Never force a launch, rush integration or add an approval stage for a demonstration.
+After D-022 and D-026, default to [hands-on review](../AGENTS.md#hands-on-review-in-factorytower-d-027) before asking for approval of any playable change, even when screenshots or video are available. Preserve existing progress and leave the tested game open on the user's desktop. Verify the live process and visible window after the launch task ends. Skip launch if the user opts out or the work is nonplayable.
+
+The main agent must include a short play check in the same message that tells the user where the game is open. Give the steps and controls for this change, where to look and what the player should see. End with one focused question about the feedback or approval needed. Repeat the check on reopening without adding an approval step. The user can approve a subset. Passing tests does not imply approval.
 
 ## D-028 · Reassess the roadmap after every change
 

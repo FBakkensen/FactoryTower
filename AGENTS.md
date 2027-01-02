@@ -55,10 +55,10 @@
 
 ### Hands-on review in FactoryTower (D-027)
 
-- **Verify mechanics headlessly** — The team checks placement, production and routes in deterministic simulation tests, sweeping seeds for generated layouts. Keep diagnostic scenes for debugging. Never ask the user to certify a test fixture.
-- **One decision** — After required QA, review and main agent verification (D-022, D-026), aim for one focused approval question about the tested result before expanding. The user can explicitly approve just part of it.
-- **When playing helps** — Reserve hands-on review for player judgment in representative play. Can the player spot iron and plan a working line without instructions? When play helps that decision, have a subagent run the tested `./factorytower` on the user's desktop using the Hyprland rule below. Bring the change into view where possible, leave the game open and briefly explain where to look and which controls to use.
-- **Other formats** — Use a still or clip when useful and say what remains unplayable. Never force a launch, rush integration or add an approval step just to show progress.
+- **Verify mechanics headlessly** — The team checks placement, production, timing and routes in deterministic simulation tests, sweeping seeds for generated layouts. Keep diagnostic scenes for debugging. Never ask the user to certify a fixture or simulation timing.
+- **Open the game before asking for approval** — After required QA, review and main agent verification (D-022, D-026), have a subagent open the tested interactive build on the user's desktop. Follow the launch and verification steps below for every playable change, even with passing tests, screenshots or video. Skip launch if the user opts out or the work is documentation only, discussion or otherwise unplayable.
+- **Include the play check in the launch message** — Leave the game running. In the same message that tells the user where the game is open, the main agent must give a short check specific to this change. Use a few bullets covering where to look, what to do with which controls and what should visibly happen. Start from the player's current setup. Repeat the check when reopening the game.
+- **One decision** — End that message with one focused question about the feedback or approval needed. Reopening continues the same review. The user can approve just part of the change.
 
 ### Living roadmap (D-028)
 
@@ -88,8 +88,10 @@
   ```lua
   o.window("^factorytower$", { float = true, center = true, size = { 1280, 720 } })
   ```
-- **Just run `./factorytower`** — Hyprland floats and centers it automatically from frame 0.
-- **NEVER run `hyprctl` window-matching/toggling scripts** after launch (broad title matches previously caught the T3 Code window itself!).
+- **Preserve progress** — Check for an existing game before each launch attempt. Reuse it if its running executable matches the tested build. If the build is stale or uncertain, explain and ask before replacing it. Never open a duplicate, kill or restart a session, or discard progress without permission.
+- **Launch ordinary play** — Run `./factorytower` without flags or diagnostic fixtures. Ensure the game process survives the launch task ending. Let the rule above position the window. Keep desktop checks read-only. Never manipulate windows or run `hyprctl` window-matching/toggling scripts.
+- **Verify after the launch task exits** — In Captain mode, have a separate T3 thread check the desktop afresh. Otherwise the main agent checks directly. For both new and reused sessions, confirm the tested process is alive and its exact-class `factorytower` window is mapped and visible. Match the window to the process ID and report its workspace.
+- **If verification fails** — Investigate and retry safely, checking again for a running session first. If still blocked, tell the user what failed and keep playable approval pending.
 
 ### Mandatory Automated Visual, UX & Video QA Gate (D-022)
 Before presenting ANY playable build or engine change to the user:
