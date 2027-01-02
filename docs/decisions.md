@@ -118,7 +118,7 @@ Art subagents use ChatGPT's built-in image generation for new artwork and visual
 
 ## D-026 · Review locally, commit and push each approval
 
-We iterate directly on `main`. After tests and before presenting technical changes, a fresh read-only Codex `gpt-6.3-astra` `$review-agent` reviews the iteration against its starting state. This keeps earlier pending work out of the review. The main agent verifies findings and personally checks required visual QA.
+We iterate directly on `main`. After required QA, a Codex `gpt-6.3-astra` delegate runs [Greptile CLI at BASE](greptile-review.md) for technical changes. Greptile compares commits, so the delegate isolates the iteration from earlier pending work in a disposable local repository based on published history. Only the real approval goes into FactoryTower history. This replaces the routine T3 pass. Explicitly requested or otherwise required independent reviews still follow the global T3 rule. The main agent verifies findings and personally checks required visual QA.
 
 Each user approval authorizes a delegate to commit exactly the approved portion and then push only approved `main` history to `origin/main` without asking again. Use a normal fast-forward push and verify that the remote branch points to the approved commit. Never force-push or open a pull request. This keeps the previous approval available as a remote review baseline. The rest stays pending. Review only subsequent changes to approved work.
 
