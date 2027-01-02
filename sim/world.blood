@@ -471,6 +471,7 @@ pub fn World.step_tick(mut world: World) {
                         c.in_count -= 1u64
                         if c.in_count == 0u64 { c.in_item = .None }
                         world.total_plates_smelted += 1u64
+                        record_event(mut world, idx, .IronPlate)
                         if blocked || !try_accept(mut world, c, port.x, port.y, c.dir, .IronPlate) {
                             c.out_item = .IronPlate
                         }

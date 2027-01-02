@@ -14,6 +14,22 @@
 
 **[Logistics view approved in play](roadmap.html#network) · 2026-12-31.** Ordinary games start and restart empty-handed. Select a belt or splitter to see the network behind machines before and during a drag. **[L](../README.md#controls)** toggles the view independently.
 
+## Smelter inspection
+
+**[Live smelter inspection approved in play](roadmap.html#smelter-inspection) · 2027-01-02.** With empty hands, click any of the four foundation tiles to [inspect a smelter](machine-interaction.md#inspect-without-interrupting-play). The factory keeps running. The ore count includes the piece being smelted until the plate is finished.
+
+**PRODUCTION** starts at **0 plates/min**. It averages this smelter’s output over the game time since placement, then over the last 60 seconds once a full minute has passed. The average includes idle and blocked time. Each plate counts when finished, even if it waits at the outlet. **Rated** shows the maximum at current settings.
+
+**Three plates in 40.92 seconds give 4.4 plates/min**
+
+- The panel rounds the average to the nearest tenth. While a plate waits during the first minute, the average falls as time passes.
+
+**Seed 0 · One plate waits while the lower smelter keeps working**
+
+- Build the [two-smelter line](#splitter-to-smelter). Run the plate belt south from (56, 39) to (56, 45). Leave the upper outlet at (56, 38) clear.
+- Press **Q** over empty ground. Click the upper smelter at (54, 38) and wait for one finished plate.
+- Press **1** and drag from the empty tile at (56, 38) south onto the existing belt. The panel stays open. **PLATES HELD** falls from **1 / 1** to **0 / 1** as the plate moves onto the belt.
+
 ## Splitter to smelter
 
 **[Splitter routing and preview approved in play · 2027-01-02](roadmap.html#splitter-intake).** The splitter preview now accounts for a touching smelter before you connect the ore belt. A single incoming belt or machine outlet takes priority over the suggested inlet. A full branch keeps its direction.
@@ -206,6 +222,7 @@ After seeing the [opening view](../design/renders/quarry.png) at 1280×720, the 
 Run [`./scripts/qa_verify.sh`](../scripts/qa_verify.sh) and inspect all four sheets and the clip (D-022). The prebuilt quarry supplies the transport checks and gameplay clip.
 
 - **Generated scenery** — inspect [ordinary play](../design/qa/sheet_play.png) at launch on seed 0, on seed 19 with a 15×15 start, at minimum zoom and with a miner on iron at 1.5×. The sheet stops at the miner. [Judge the scenery in play](visual-direction.md#generated-terrain-in-play) and follow a first plate out of the smelter.
+- **Smelter inspection** — compare `ux_inspect_working.png`, `ux_inspect_waiting.png`, `ux_inspect_building.png` and `ux_inspect_connected.png`. Follow the upper smelter’s plate onto the belt. Check the compact readings at 400×600 in `ux_inspect_narrow.png`.
 - **Core stock** — compare `ux_stock_empty.png`, `ux_stock_waiting.png` and `ux_stock_raised.png` in the QA output. Follow the fourth plate at the centre of the left face. Check the same panel at 400×600 in `ux_stock_narrow.png`.
 - **Ordinary play** — compare [launch](../design/qa/10_launch.png), [World settings](../design/qa/10_settings.png), the [restart warning](../design/qa/10_restart_confirm.png) and the [new starting area](../design/qa/10_restarted_grid.png). The harness places a smelter on seed 0, checks that Cancel preserves it, then confirms a restart on seed 1001 with a 15×15 starting area. The grid stays on and the smelter is gone.
 - **Balance** — compare the [tuned demo](../design/qa/11_balance_rates.png) with [Balance after restart](../design/qa/11_balance.png) and the [Core inspector](../design/qa/11_balance_restarted.png). The harness checks that both diagnostic layouts use the tuned 23 MW supply, then restarts and lowers it to 22 MW. In the separate [400×600 view](../design/qa/11_balance_narrow.png), check that the Core inspector fits below both production cards after restart and shows 23 MW.

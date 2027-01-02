@@ -1603,9 +1603,12 @@ test "smelter stays active on completion and reports a real stop on the followin
         let done = w.cell(15u64, 15u64)
         assert done.worked && done.in_count == 0u64 && (done.out_item is .IronPlate) == blocked
         assert building_spec(w, done).starts_with("30/m Ore")
+        assert inspection_status(done, w.power_saturation(), false) == (if blocked { "PLATE READY" } else { "PLATE SENT" })
         w.step_tick()
         let stats = compute_smelter_stats(w)
         assert stats.running == 0u64 && (stats.blocked == 1u64) == blocked
+        let status = inspection_status(w.cell(15, 15), w.power_saturation(), false)
+        assert status == (if blocked { "OUTPUT BLOCKED" } else { "WAITING FOR ORE" })
         assert building_spec(w, w.cell(15u64, 15u64)).starts_with("0/m of 30/m")
     }
 }
@@ -1619,6 +1622,7 @@ test "an unpowered smelter with ore reports no power without counting as running
     w.step_tick()
     let stats = compute_smelter_stats(w)
     assert stats.unpowered && stats.running == 0u64 && stats.blocked == 0u64
+    assert inspection_status(w.cell(15, 15), w.power_saturation(), false) == "NO POWER"
 }
 
 test "a full and half feed keep the same speed, separate centers and exact sprite counts" {
@@ -3429,4 +3433,126 @@ test "Core stock shows pause when its card replaces the power HUD and a new limi
         demo.step_live(FtInput { win_w: 400, win_h: 600, pause_pressed: 1 }, TICK_NS, mut acc)
         assert demo.world.tick == 1 && stock_status(demo.world, demo.ui.paused, false) == "ACCEPTING"
     }
+}
+
+test "Esc dismisses a smelter selected through any tile before quitting" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.None)
+        assert demo.world.place_smelter(55, 42, .South, false)
+        let center = tile_to_world(56.0, 43.0)
+        demo.ui.cam = Camera25D { x: center.x, y: center.y, zoom: 1.0 }
+        let escape = FtInput { escape_pressed: 1 }
+        for y in 42u64..=43 {
+            for x in 55u64..=56 {
+                qa_click(mut demo, qa_tile_center(x, y, demo.ui.cam, 1280.0, 720.0))
+                assert !demo.should_quit(escape)
+                demo.step(escape, 0.016)
+                assert demo.should_quit(escape)
+            }
+        }
+    }
+}
+
+test "pinned inspection switches foundations and follows a removal through a non-anchor tile" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.None)
+        assert demo.world.place_smelter(55, 42, .South, false)
+        assert demo.world.place_smelter(53, 42, .West, false)
+        let center = tile_to_world(55.0, 43.0)
+        demo.ui.cam = Camera25D { x: center.x, y: center.y, zoom: 1.0 }
+        qa_click(mut demo, qa_tile_center(55, 42, demo.ui.cam, 1280.0, 720.0))
+        assert demo.ui.inspected == .Some(tile_pos(55, 42))
+        qa_click(mut demo, qa_tile_center(54, 43, demo.ui.cam, 1280.0, 720.0))
+        assert demo.ui.inspected == .Some(tile_pos(53, 42))
+        qa_click(mut demo, qa_tile_center(55, 44, demo.ui.cam, 1280.0, 720.0))
+        assert demo.ui.inspected.is_none()
+        let p = qa_tile_center(54, 43, demo.ui.cam, 1280.0, 720.0)
+        qa_click(mut demo, p)
+        demo.step(FtInput { mouse_x: p.x, mouse_y: p.y, mouse_right_pressed: 1 }, 0.016)
+        assert demo.world.cell(53, 42).build is .Empty && demo.ui.inspected.is_none()
+    }
+}
+
+test "the smelter card keeps a wall tool live but owns a press dragged out over open ground" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.None)
+        assert demo.world.place_smelter(55, 42, .South, false)
+        let center = tile_to_world(56.0, 43.0)
+        demo.ui.cam = Camera25D { x: center.x, y: center.y, zoom: 1.0 }
+        qa_click(mut demo, qa_tile_center(55, 42, demo.ui.cam, 1280.0, 720.0))
+        qa_click(mut demo, dock_slot_center(4, 1280.0, 720.0))
+        assert demo.ui.inspected.is_some() && demo.ui.tool is .Wall
+        demo.step(make_qa_input(1100.0, 101.0, 1, 1, 0), 0.016)
+        let free = qa_tile_center(54, 42, demo.ui.cam, 1280.0, 720.0)
+        demo.step(make_qa_input(free.x, free.y, 1, 0, 0), 0.016)
+        assert demo.world.cell(54, 42).build is .Empty
+        qa_click(mut demo, free)
+        assert demo.world.cell(54, 42).build is .Wall && demo.ui.inspected.is_some()
+    }
+}
+
+test "selecting beneath the future panel brings the outlet into play and keeps its belt visible" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.None)
+        assert demo.world.place_smelter(55, 42, .East, false)
+        assert demo.world.place(57, 42, .RollerTrough, .East)
+        let center = tile_to_world(56.0, 43.0)
+        demo.ui.cam = Camera25D { x: center.x - 450.0, y: center.y + 200.0, zoom: 1.0 }
+        qa_click(mut demo, qa_tile_center(55, 42, demo.ui.cam, 1280.0, 720.0))
+        demo.step(FtInput {}, 0.2)
+        assert demo.ui.machine_alpha(55, 42) == 1.0
+        assert demo.ui.foreground.contains(tile_pos(57, 42))
+        let outlet = qa_tile_center(57, 42, demo.ui.cam, 1280.0, 720.0)
+        assert outlet.x < 930.0 && outlet.y > 82.0 && outlet.y < 624.0
+        demo.step(FtInput { mouse_x: outlet.x, mouse_y: outlet.y }, 0.016)
+        assert demo.ui.hover_active && demo.ui.hover_gx == 57 && demo.ui.hover_gy == 42
+        qa_click(mut demo, inspector_close(1280.0, 720.0))
+        assert demo.ui.inspected.is_none() && demo.ui.foreground.is_empty()
+    }
+}
+
+test "pinning the upper smelter fades the furnace obscuring its ore turn until dismissal" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.None)
+        assert demo.world.place_smelter(54, 38, .East, false)
+        assert demo.world.place_smelter(54, 40, .East, false)
+        assert demo.world.place(53, 39, .RollerTrough, .North)
+        assert demo.world.place(53, 38, .RollerTrough, .East)
+        let center = tile_to_world(55.0, 40.0)
+        demo.ui.cam = Camera25D { x: center.x, y: center.y, zoom: 1.0 }
+        qa_click(mut demo, qa_tile_center(55, 39, demo.ui.cam, 1280.0, 720.0))
+        demo.step(FtInput {}, 0.2)
+        assert demo.ui.foreground.contains(tile_pos(53, 38))
+        assert demo.ui.machine_alpha(54, 38) == 1.0
+        assert demo.ui.machine_alpha(54, 40) == 0.25
+        demo.step(FtInput { escape_pressed: 1 }, 0.2)
+        assert demo.ui.machine_alpha(54, 40) == 1.0 && demo.ui.foreground.is_empty()
+    }
+}
+
+test "the wrapped dock leaves both smelter ports clickable at 400 by 320" {
+    provide { GpuHost } {
+        let demo = DemoSession.new(.None)
+        assert demo.world.place_smelter(54, 38, .East, false)
+        let center = tile_to_world(55.0, 39.0)
+        demo.ui.cam = Camera25D { x: center.x, y: center.y + 30.0, zoom: 1.0 }
+        assert window_click(mut demo, qa_tile_center(55, 38, demo.ui.cam, 400.0, 320.0), 400, 320)
+        assert demo.ui.inspected == .Some(tile_pos(54, 38))
+        assert window_click(mut demo, dock_slot_center(0, 400.0, 320.0), 400, 320)
+        for x in [56u64, 53] {
+            let p = qa_tile_center(x, 38, demo.ui.cam, 400.0, 320.0)
+            assert !is_over_dock(p.x, p.y, 400.0, 320.0)
+            assert window_click(mut demo, p, 400, 320)
+            assert demo.ui.tool is .RollerTrough && demo.world.cell(x, 38).build is .RollerTrough
+            assert demo.ui.inspected == .Some(tile_pos(54, 38))
+        }
+    }
+}
+
+test "hover gives the second furnace an amber frame only after closing the first inspector" {
+    let first = tile_pos(54, 38)
+    let second = tile_pos(54, 40)
+    assert amber_machine_hover(first, .Some(first))
+    assert !amber_machine_hover(second, .Some(first))
+    assert amber_machine_hover(second, .None)
 }

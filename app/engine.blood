@@ -361,6 +361,45 @@ pub fn Camera25D.apply_controls(mut cam: Camera25D, inp: FtInput, dt: f32) {
     }
 }
 
+// Frame the foundation and one extra tile on each port side on selection
+// only. The player remains free to pan away during a long belt drag.
+priv fn Camera25D.frame_smelter(mut cam: Camera25D, world: sim.World, base: TilePos, vw: f32, vh: f32) {
+    let card = inspector_layout(vw, vh)
+    let center = tile_to_world(base.x.to_f32() + 1.0, base.y.to_f32() + 1.0)
+    let before = world_to_screen(center.x, center.y, cam, vw, vh)
+    let dock = dock_layout(vw, vh)
+    let bottom = dock.y - 8.0
+    let left = 8.0f32
+    let right = vw - 8.0
+    let top = if inspector_replaces_status(card) { 8.0 } else { PRODUCTION_TOP + PRODUCTION_H + 8.0 }
+    // Fit below the card if that preserves the current zoom, or if
+    // there is too little space to fit three projected tiles beside it.
+    if card.x < 6.0 * HALF_W * cam.zoom + 16.0 || before.y - 150.0 * cam.zoom >= card.y + card.h + 8.0 {
+        top = card.y + card.h + 8.0
+    } else {
+        right = card.x - 8.0
+    }
+    // If even minimum zoom won't fit above the dock, use its right side
+    // when it can hold both port centers (at most two half-widths each).
+    let minimum = std.f32.min(cam.zoom, minimum_zoom(vh))
+    let beside = dock.x + dock.w + 8.0
+    if bottom - top < 240.0 * minimum && right - beside >= 4.0 * HALF_W * minimum {
+        left = beside
+        bottom = vh - 8.0
+    }
+    let fit = std.f32.min((right - left) / (6.0 * HALF_W), (bottom - top) / 240.0)
+    cam.zoom = std.f32.min(cam.zoom, std.f32.max(minimum, fit))
+    let margin = 3.0 * HALF_W * cam.zoom
+    // Cropping a tile edge is preferable to pushing its center behind a control.
+    let x = if right - left < 2.0 * margin { (left + right) * 0.5 }
+        else { clamp_f32(before.x, left + margin, right - margin) }
+    let y = if bottom - top < 240.0 * cam.zoom { (top + bottom) * 0.5 }
+        else { clamp_f32(before.y, top + 150.0 * cam.zoom, bottom - 90.0 * cam.zoom) }
+    cam.x = center.x - (x - vw * 0.5) / cam.zoom
+    cam.y = center.y - (y - vh * 0.5) / cam.zoom
+    cam.confine(world)
+}
+
 priv fn Camera25D.confine(mut cam: Camera25D, world: sim.World) {
     if world.settings.is_none() {
         // The small painted quarry has a fixed apron around the illustration.
@@ -705,6 +744,7 @@ pub struct UiState {
     pub cam: Camera25D,
     pub settings_panel: SettingsPanel = SettingsPanel {},
     pub stock: StockPanel = StockPanel {},
+    pub inspected: Option<TilePos> = .None,
     pub comparison_seed: Option<u64> = .None,
     pub painted_channel: Vec<u64> = [],
     pub tool: sim.BuildKind = .RollerTrough,
@@ -939,13 +979,14 @@ pub fn DemoSession.step(mut demo: DemoSession, inp: FtInput, dt: f32) needs { Gp
         demo.ui.comparison_seed = .Some(demo.other_seed)
         demo.other_seed = seed
         demo.ui.wait_for_release = true
+        demo.ui.inspected = .None
         demo.ui.fades = Map.new()
     }
     step_ui_interaction(mut demo.world, mut demo.ui, inp, dt)
 }
 
 pub fn DemoSession.should_quit(demo: DemoSession, inp: FtInput) -> bool {
-    inp.quit_requested != 0 || (inp.escape_pressed != 0 && !demo.ui.settings_panel.open && !demo.ui.stock.open)
+    inp.quit_requested != 0 || (inp.escape_pressed != 0 && !demo.ui.settings_panel.open && !demo.ui.stock.open && demo.ui.inspected.is_none())
 }
 
 pub fn DemoSession.step_live(mut demo: DemoSession, inp: FtInput, dt_ns: u64, mut acc_ns: u64) needs { GpuHost } {
@@ -1069,7 +1110,7 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
     let vh = inp.win_h.to_f32()
 
     // Number keys are also tool shortcuts. A focused editor gets them first.
-    let captured = false
+    let captured = capture_inspection(mut ui, inp)
     if ui.stock.open {
         let balance = world.balance
         captured = step_stock(mut ui.stock, mut balance, inp)
@@ -1114,6 +1155,8 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
     }
 
     if captured {
+        ui.drag_has_prev = false
+        ui.drag_tiles.clear()
         ui.wait_for_release = inp.mouse_left_down != 0 || inp.mouse_right_down != 0
         ui.hover_active = false
         ui.remove_origin = .None
@@ -1135,6 +1178,7 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
     let tp = flat_tile(pointer)
     ui.machine_anchor = snapped_machine(pointer)
     let over_status = !core_comparison(world, ui.comparison_seed) && !ui.stock.replaces_status(vw) &&
+                      !(ui.inspected.is_some() && inspector_replaces_status(inspector_layout(vw, vh))) &&
                       inp.mouse_x >= HUD_LEFT && inp.mouse_x <= std.f32.min(vw - HUD_LEFT, HUD_LEFT + PRODUCTION_W) &&
                       inp.mouse_y >= PRODUCTION_TOP && inp.mouse_y <= PRODUCTION_TOP + PRODUCTION_H
     if ui.comparison_seed is .Some(seed) {
@@ -1191,10 +1235,24 @@ priv fn apply_pointer_input(mut world: sim.World, mut ui: UiState, inp: FtInput,
 
     if hover_active && left_pressed && !erasing && ui.tool is .Empty &&
         ui.comparison_seed.is_none() && world.is_core_pad(hover_ux, hover_uy) {
+        ui.inspected = .None
         ui.stock = StockPanel { open: !ui.stock.open }
         ui.wait_for_release = left_down
         GpuHost.audio_sfx(SFX_CLICK)
         return
+    }
+
+    if hover_active && left_pressed && !erasing && ui.tool is .Empty && !world.compact_quarry && ui.comparison_seed.is_none() {
+        if world.smelter_anchor(hover_ux, hover_uy) is .Some(anchor) {
+            ui.stock = StockPanel {}
+            let base = tile_pos(anchor.x, anchor.y)
+            ui.inspected = .Some(base)
+            ui.cam.frame_smelter(world, base, vw, vh)
+            ui.wait_for_release = left_down
+            GpuHost.audio_sfx(SFX_CLICK)
+            return
+        }
+        if world.building_cell(hover_ux, hover_uy).build is .Empty { ui.inspected = .None }
     }
 
     // A click or a return to the source only anchors the stroke. Don't
@@ -1791,6 +1849,23 @@ priv fn UiState.update_visibility(mut ui: UiState, w: sim.World, dt: f32) needs 
     let covered: Set<TilePos> = Set.new()
     ui.foreground = Set.new()
     ui.ports.clear()
+    if ui.inspected is .Some(base) {
+        let c = w.cell(base.x.to_u64(), base.y.to_u64())
+        if !(c.build is .Smelter) {
+            ui.inspected = .None
+        } else {
+            let sockets: Vec<Port> = []
+            connected_ports(w, base, c, mut sockets)
+            for port in sockets {
+                if port.connected && !port.direct {
+                    reveal_tile(w, port.belt, false, mut covered, mut ui.foreground)
+                }
+            }
+            // Keep the inspected furnace solid unless the pointer targets
+            // something behind it in the hover pass below.
+            let _ = covered.remove(base)
+        }
+    }
     if ui.hover_active {
         let target = tile_pos(ui.hover_gx, ui.hover_gy)
         let c = w.building_cell(ui.hover_gx, ui.hover_gy)
@@ -2620,6 +2695,10 @@ priv fn visible_tiles(w: sim.World, cam: Camera25D, vw: f32, vh: f32) -> TileBou
     }
 }
 
+priv fn amber_machine_hover(base: TilePos, inspected: Option<TilePos>) -> bool {
+    inspected.is_none() || inspected == .Some(base)
+}
+
 priv fn draw_machine_frame(base: TilePos, selected: bool, a: f32) needs { GpuHost } {
     let x = base.x.to_f32()
     let y = base.y.to_f32()
@@ -3305,6 +3384,16 @@ pub fn submit_world_25d(
         if show_plateau_grid(hv, stamp) { draw_plateau_grid(w, stamp) }
     }
     draw_core_pad(w, hv, true, logistics)
+    if ui.inspected is .Some(base) {
+        draw_machine_frame(base, true, 1.0)
+        if !logistics {
+            let sockets: Vec<Port> = []
+            connected_ports(w, base, w.cell(base.x.to_u64(), base.y.to_u64()), mut sockets)
+            if previewing { sockets.retain { p => !preview_replaces(p, ui.ports) } }
+            if !plans.is_empty() { sockets.retain { p => plan_at(plans, p.belt).is_none() } }
+            let _ = draw_ports(sockets)
+        }
+    }
     if logistics { draw_network_ports(w, machines, previewing, ui.ports, plans) }
     if comparison_gap(w, ui.comparison_seed) is .Some(gap) {
         draw_tile_frame(tile_to_world(gap.x.to_f32() + 0.5, gap.y.to_f32() + 0.5), 1.0, 0.80, 0.22, 1.0)
@@ -3352,7 +3441,8 @@ pub fn submit_world_25d(
             draw_tile_frame(hp, 0.94, 0.96, 1.0, 0.54)
         }
         if large_machine(hc.build, w) && w.machine_anchor(hover_gx, hover_gy) is .Some(anchor) {
-            draw_machine_frame(tile_pos(anchor.x, anchor.y), true, 0.95)
+            let base = tile_pos(anchor.x, anchor.y)
+            draw_machine_frame(base, amber_machine_hover(base, ui.inspected), 0.95)
         } else if inspecting && !w.is_core_pad(hover_gx, hover_gy) {
             draw_tile_frame(hp, 1.0, 0.77, 0.32, 0.96)
         }
@@ -3410,6 +3500,7 @@ pub struct HudState {
     pub vw: f32,
     pub vh: f32,
     pub stock: StockPanel = StockPanel {},
+    pub inspected: Option<TilePos> = .None,
     pub logistics: bool = false,
     pub comparison_seed: Option<u64> = .None,
     pub cam: Camera25D,
@@ -3892,7 +3983,7 @@ priv fn draw_production_hud(w: sim.World, hs: HudState) needs { GpuHost } {
     submit_hud_text(ix + 12.0, gy + 48.0, total_size, 0.78, 0.82, 0.86, 0.98, totals)
 
     // 2. Top-Right On-Demand Hover Ratio Popup (compare-B left amber stripe + leader line!)
-    if !hs.stock.open && hs.hover_active && hs.hover_gx < w.width && hs.hover_gy < w.height {
+    if !hs.stock.open && hs.inspected.is_none() && hs.hover_active && hs.hover_gx < w.width && hs.hover_gy < w.height {
         let hc = w.building_cell(hs.hover_gx, hs.hover_gy)
         if !(hc.build is .Empty) {
             let pw: f32 = 356.0
@@ -4065,7 +4156,11 @@ priv fn history_label(build: sim.BuildKind, ticks: u64) -> str {
         .Splitter => "BOTH EXITS",
         _ => "EXIT",
     }
-    if ticks == 0 { return metric }
+    history_window(metric, ticks)
+}
+
+priv fn history_window(metric: str, ticks: u64) -> str {
+    if ticks == 0 { return metric.clone() }
     if ticks == sim.TICKS_PER_MIN { return "$metric · LAST 60 s" }
     "$metric · FIRST ${elapsed_seconds(ticks)}"
 }
@@ -4123,7 +4218,9 @@ pub fn submit_hud_25d(w: sim.World, hs: HudState) needs { GpuHost } {
     let vw = hs.vw
     let vh = hs.vh
     // Only the dedicated Core placement comparison omits production panels.
-    if !core_comparison(w, hs.comparison_seed) && !hs.stock.replaces_status(vw) { draw_production_hud(w, hs) }
+    let replaced = hs.inspected.is_some() && inspector_replaces_status(inspector_layout(vw, vh))
+    if !core_comparison(w, hs.comparison_seed) && !hs.stock.replaces_status(vw) && !replaced { draw_production_hud(w, hs) }
+    if hs.inspected is .Some(base) { draw_inspection(w, hs, base) }
     if hs.stock.open { draw_stock(w, hs) }
 
     // 3. Bottom-left build dock

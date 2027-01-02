@@ -73,6 +73,7 @@ In ordinary play you start and restart empty-handed with logistics view off. Pic
 |---|---|
 | **Left-click / Drag** | Place building or auto-route Quarry Apron belts (auto-turns 90° corners & auto-bridges rivers) |
 | **Left-click the Core with empty hands** | Open or close live plate stock and intake controls |
+| **Left-click a smelter with empty hands** | [Inspect ore, progress and waiting plates](docs/STATUS.md#smelter-inspection). The panel stays open while you build. |
 | **Right-click / Drag** or **`X`** | Remove building |
 | **Middle-drag** or **`WASD` / Arrows** | Pan camera |
 | **Mouse Wheel** or **`+` / `-`** | Cursor-centered zoom |

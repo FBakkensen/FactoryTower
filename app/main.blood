@@ -99,6 +99,7 @@ priv fn submit_scene(
                 vh: vh,
                 comparison_seed: ui.comparison_seed,
                 stock: ui.stock,
+                inspected: ui.inspected,
                 cam: ui.cam,
                 tool: ui.tool,
                 logistics: ui.logistics_active(),
@@ -1486,6 +1487,103 @@ priv fn build_splitter_line(mut demo: DemoSession, facing: sim.Dir) -> bool need
     fork.build is .Splitter && fork.dir == facing && demo.ui.logistics_active()
 }
 
+// Inspect the upper smelter from a non-anchor tile before the first ore arrives.
+// Missing HUD submission or losing selection on belt placement must fail.
+priv fn check_smelter_inspection(out_dir: str, mut pixels: Vec<u8>, mut bare: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
+    let demo = DemoSession.new(.None)
+    if !build_splitter_line(mut demo, .West) { return false }
+    let idle = FtInput { mouse_x: 70.0, mouse_y: 30.0 }
+    let vw = INIT_W.to_f32()
+    let vh = INIT_H.to_f32()
+    let outlet = tile_screen_center(56, 38, demo.ui.cam, vw, vh)
+    demo.step(FtInput { mouse_x: outlet.x, mouse_y: outlet.y, mouse_right_pressed: 1, mouse_right_down: 1 }, 0.0)
+    demo.step(idle, 0.0)
+    let belt = tile_screen_center(52, 40, demo.ui.cam, vw, vh)
+    demo.step(FtInput { mouse_x: belt.x, mouse_y: belt.y, pick_pressed: 1 }, 0.0)
+    if !(demo.ui.tool is .Empty) || !(demo.world.cell(56, 38).build is .Empty) { return false }
+    let prefix = "${out_dir}/ux_inspect"
+    let selected: Option<TilePos> = .Some(TilePos { x: 54, y: 38 })
+    qa_click(mut demo, tile_screen_center(55, 39, demo.ui.cam, vw, vh))
+    demo.step(idle, 0.2)
+    if demo.ui.inspected != selected || demo.world.cell(54, 38).in_count != 0 ||
+       !capture_shot(demo.world, demo.ui, demo.world.tick.to_f32() / 60.0, true, 0.0, 0.0, "${prefix}_empty.png", mut pixels) { return false }
+    let acc = 0u64
+    for _ in 0..sim.TICKS_PER_MIN {
+        demo.step_live(idle, TICK_NS, mut acc)
+        if demo.world.cell(54, 38).work_ticks >= demo.world.balance.smelter_period() * 500 { break }
+    }
+    let active = demo.world.cell(54, 38)
+    qa_log("inspection: ore=${active.in_count} work=${active.work_ticks}")
+    if active.in_count == 0 || !active.worked { return false }
+    if demo.ui.inspected != selected || !capture_shot(demo.world, demo.ui, demo.world.tick.to_f32() / 60.0,
+        true, 0.0, 0.0, "${prefix}_working.png", mut pixels) { return false }
+    for _ in 0..demo.world.balance.smelter_period() {
+        demo.step_live(idle, TICK_NS, mut acc)
+        if demo.world.cell(54, 38).out_item is .IronPlate { break }
+    }
+    for _ in 0..12 { demo.step_live(idle, TICK_NS, mut acc) }
+    if demo.world.cell(54, 38).worked || !(demo.world.cell(54, 38).out_item is .IronPlate) || demo.ui.inspected != selected ||
+       !capture_shot(demo.world, demo.ui, demo.world.tick.to_f32() / 60.0, true, 0.0, 0.0, "${prefix}_waiting.png", mut pixels) { return false }
+
+    // Hover the other furnace without moving the open inspector. Sample
+    // opposite outer edges, clear of the shared boundary and port arrows.
+    let other = tile_screen_center(55, 41, demo.ui.cam, vw, vh)
+    demo.step(FtInput { mouse_x: other.x, mouse_y: other.y }, 0.2)
+    if !qa_hover_matches(demo.ui, 55, 41) || demo.ui.inspected != selected ||
+       !capture_shot(demo.world, demo.ui, demo.world.tick.to_f32() / 60.0, true, other.x, other.y, "${prefix}_hover.png", mut pixels) { return false }
+    let pinned = port_pixels(demo.ui.cam, pixels, tile_to_world(55.0, 38.0), true, 14)
+    let hovered = port_pixels(demo.ui.cam, pixels, tile_to_world(55.0, 42.0), false, 14)
+    qa_log("inspection: pinned amber=$pinned hovered cyan=$hovered")
+    if pinned < 20 || hovered < 20 { return false }
+    demo.step(idle, 0.2)
+
+    // Re-aim after the inspector makes room for the selection.
+    let p = tile_screen_center(56, 38, demo.ui.cam, vw, vh)
+    demo.step_live(FtInput { mouse_x: p.x, mouse_y: p.y, tool_pressed: 1 }, TICK_NS, mut acc)
+    if demo.ui.inspected != selected || !qa_hover_matches(demo.ui, 56, 38) ||
+       !capture_shot(demo.world, demo.ui, demo.world.tick.to_f32() / 60.0, true, p.x, p.y, "${prefix}_building.png", mut pixels) { return false }
+    let next = tile_screen_center(56, 39, demo.ui.cam, vw, vh)
+    demo.step_live(make_qa_input(p.x, p.y, 1, 1, 0), TICK_NS, mut acc)
+    demo.step_live(make_qa_input(next.x, next.y, 1, 0, 0), TICK_NS, mut acc)
+    demo.step_live(make_qa_input(next.x, next.y, 0, 0, 1), TICK_NS, mut acc)
+    for _ in 0..18 { demo.step_live(idle, TICK_NS, mut acc) }
+    let plate = demo.world.cell(56, 38)
+    let time = demo.world.tick.to_f32() / 60.0
+    if demo.ui.inspected != selected || !(demo.world.cell(54, 38).out_item is .None) ||
+       !(plate.dir is .South) || !(plate.cargo(0).item is .IronPlate) ||
+       !capture_shot(demo.world, demo.ui, time, true, 0.0, 0.0, "${prefix}_connected.png", mut pixels) { return false }
+    // Hold the same tick and compare the panel against the scene after Escape.
+    demo.step(FtInput { mouse_x: 70.0, mouse_y: 30.0, escape_pressed: 1 }, 0.0)
+    if demo.ui.inspected.is_some() || !render_frame_readback(demo.world, demo.ui, time, true, 0.0, 0.0, mut bare) { return false }
+    let changed = 0u64
+    for y in 40u64..290 {
+        for x in 1020u64..1230 {
+            let i = (y * INIT_W.to_u64() + x) * 4
+            if abs_diff_u8(pixels[i], bare[i]) > 20 { changed += 1 }
+        }
+    }
+    qa_log("inspection: visible panel pixels=$changed")
+    if changed <= 1000 { return false }
+
+    // Reopen the same furnace just after its first plate leaves. Another
+    // 45 s puts us past startup with that completion still in the last 60 s.
+    let built = tile_screen_center(56, 38, demo.ui.cam, vw, vh)
+    demo.step(FtInput { mouse_x: built.x, mouse_y: built.y, pick_pressed: 1 }, 0.0)
+    qa_click(mut demo, tile_screen_center(55, 39, demo.ui.cam, vw, vh))
+    let upper = 1u64 // The single plate held above already finished.
+    for _ in 0..(45 * sim.TICKS_PER_SEC) {
+        demo.step_live(idle, TICK_NS, mut acc)
+        let c = demo.world.cell(54, 38)
+        if c.worked && c.work_ticks == 0 { upper += 1 }
+    }
+    let measured = demo.world.last_minute(55, 39)
+    qa_log("inspection: upper=$upper measured=${measured.iron_plate} factory=${demo.world.plates_last_minute()}")
+    demo.ui.inspected == selected && measured.elapsed_ticks == sim.TICKS_PER_MIN &&
+    measured.iron_plate == upper && upper > 1 && upper < demo.world.balance.value(.SmelterRate) &&
+    demo.world.plates_last_minute() > upper &&
+    capture_shot(demo.world, demo.ui, demo.world.tick.to_f32() / 60.0, true, 0.0, 0.0, "${prefix}_minute.png", mut pixels)
+}
+
 priv fn check_splitter_feed(out_dir: str, mut pixels: Vec<u8>) -> bool needs { GpuHost, std.sys.Stdio } {
     let demo = DemoSession.new(.None)
     let prefix = "${out_dir}/ux_splitter"
@@ -2144,7 +2242,24 @@ priv fn check_core_hint(out_dir: str) -> bool needs { GpuHost } {
     submit_scene(demo.world, demo.ui, 0.0, true, true, input.mouse_x, input.mouse_y, vw, vh)
     if !read_frame(mut pixels) || !save_png_fast("${out_dir}/11_balance_narrow.png", pixels, width, height) { return false }
 
-    check_stock_window(out_dir, width, height, mut pixels)
+    check_stock_window(out_dir, width, height, mut pixels) && check_narrow_inspector(out_dir, width, height, mut pixels)
+}
+
+priv fn check_narrow_inspector(out_dir: str, width: u32, height: u32, mut pixels: Vec<u8>) -> bool needs { GpuHost } {
+    let play = DemoSession.new(.None)
+    let vw = width.to_f32()
+    let vh = height.to_f32()
+    qa_pan_to(mut play, tile_to_world(55.0, 39.0))
+    let input = FtInput { win_w: width.to_i32(), win_h: height.to_i32(), tool_pressed: 4 }
+    play.step(input, 0.0)
+    if !window_click(mut play, machine_aim(54, 38, play.ui.cam, vw, vh), width, height) { return false }
+    let p = tile_screen_center(54, 38, play.ui.cam, vw, vh)
+    play.step(FtInput { win_w: width.to_i32(), win_h: height.to_i32(), mouse_x: p.x, mouse_y: p.y, pick_pressed: 1 }, 0.0)
+    if !(play.ui.tool is .Empty) || !window_click(mut play, p, width, height) || play.ui.inspected.is_none() { return false }
+    play.step(FtInput { win_w: width.to_i32(), win_h: height.to_i32(), mouse_x: 70.0, mouse_y: 30.0 }, 0.2)
+    submit_scene(play.world, play.ui, 0.0, true, true, 70.0, 30.0, vw, vh)
+    read_frame(mut pixels) && save_png_fast("${out_dir}/ux_inspect_narrow.png", pixels, width, height) &&
+    window_click(mut play, inspector_close(vw, vh), width, height) && play.ui.inspected.is_none()
 }
 
 priv fn window_click(mut demo: DemoSession, p: Vec2, width: u32, height: u32) -> bool needs { GpuHost } {
@@ -2466,6 +2581,9 @@ priv fn run_qa_suite(out_dir: str, miner_clip: bool) -> u8 needs { GpuHost, std.
     let split_ok = check_splitter_feed(out_dir, mut pixels)
     qa_log("QA_CHECK splitter_feed -> ${if split_ok { "PASS" } else { "FAIL" }}")
     if !split_ok { all_ok = false }
+    let inspect_ok = check_smelter_inspection(out_dir, mut pixels, mut ref_pixels)
+    qa_log("QA_CHECK smelter_inspection -> ${if inspect_ok { "PASS" } else { "FAIL" }}")
+    if !inspect_ok { all_ok = false }
     let joins_ok = check_machine_joins(out_dir, mut pixels)
     qa_log("QA_CHECK machine_joins -> ${if joins_ok { "PASS" } else { "FAIL" }}")
     if !joins_ok { all_ok = false }

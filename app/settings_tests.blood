@@ -335,3 +335,32 @@ test "resizing below the compact stock card removes controls and clears numeric 
         }
     }
 }
+
+test "pinned production always shows plates per minute including the first idle ticks" {
+    let stats = sim.MinuteStats {}
+    assert smelter_production(stats) == "0 plates/min"
+    stats.elapsed_ticks = 60
+    assert smelter_production(stats) == "0 plates/min"
+    stats.elapsed_ticks = 120
+    stats.worked_ticks = 120
+    stats.iron_plate = 1
+    assert smelter_production(stats) == "30 plates/min"
+    // The following 200 idle ticks reduce the average to 11.25.
+    stats.elapsed_ticks = 320
+    assert smelter_production(stats) == "11.3 plates/min"
+    stats.elapsed_ticks = 2455
+    stats.worked_ticks = 360
+    stats.iron_plate = 3
+    assert smelter_production(stats) == "4.4 plates/min"
+}
+
+test "pinned production keeps the same unit across the rolling minute boundary" {
+    let stats = sim.MinuteStats { elapsed_ticks: 3599, iron_plate: 17 }
+    assert smelter_production(stats) == "17 plates/min"
+    stats.elapsed_ticks = 3600
+    assert smelter_production(stats) == "17 plates/min"
+    stats.iron_plate = 1
+    assert smelter_production(stats) == "1 plates/min"
+    stats.iron_plate = 0
+    assert smelter_production(stats) == "0 plates/min"
+}

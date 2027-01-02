@@ -164,7 +164,7 @@ priv fn check_measured_minute(mut w: World, plates: u64, busy: u64) {
     assert w.last_minute(50, 44).iron_ore == plates / 2
     for y in [41u64, 44u64] {
         assert w.last_minute(52, y).iron_ore == plates / 2
-        assert w.last_minute(53, y) == MinuteStats { elapsed_ticks: TICKS_PER_MIN, worked_ticks: busy }
+        assert w.last_minute(53, y) == MinuteStats { elapsed_ticks: TICKS_PER_MIN, worked_ticks: busy, iron_plate: plates / 2 }
         assert w.last_minute(55, y).iron_plate == plates / 2
     }
     for y in [44u64, 45u64] {
@@ -234,17 +234,26 @@ test "simultaneous held plates count on completion and expire together after rem
     w.step_tick()
     assert w.plates_last_minute() == 2 && w.total_items_delivered == 0
     assert w.cell(11, 9).out_item is .IronPlate && w.cell(12, 9).out_item is .IronPlate
+    assert w.last_minute(11, 9).iron_plate == 1 && w.last_minute(12, 9).iron_plate == 1
+    assert w.last_minute(13, 9).iron_plate == 0
     assert w.remove(11, 9)
+    assert w.place(11, 9, .Smelter, .South)
+    assert w.last_minute(11, 9) == MinuteStats {}
     assert w.place(12, 10, .Core, .East)
     w.step_tick()
     assert w.plates_last_minute() == 3 && w.total_items_delivered == 1
+    // Releasing the held plate is not another completion.
+    assert w.cell(12, 9).out_item is .None && w.last_minute(12, 9).iron_plate == 1
+    assert w.last_minute(13, 9).iron_plate == 1
     w.set_balance(w.balance.stepped(.SmelterRate, true))
     for _ in 2..TICKS_PER_MIN { w.step_tick() }
-    assert w.plates_last_minute() == 3
+    assert w.plates_last_minute() == 3 && w.last_minute(12, 9).iron_plate == 1
     w.step_tick()
     assert w.plates_last_minute() == 1
+    assert w.last_minute(11, 9).iron_plate == 0 && w.last_minute(12, 9).iron_plate == 0
+    assert w.last_minute(13, 9).iron_plate == 1
     w.step_tick()
-    assert w.plates_last_minute() == 0
+    assert w.plates_last_minute() == 0 && w.last_minute(13, 9).iron_plate == 0
 }
 
 test "the first transfer and first work tick expire exactly 3600 ticks later" {

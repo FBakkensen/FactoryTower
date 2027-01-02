@@ -69,11 +69,17 @@ Adjacent compatible ports can pass items directly. Respect capacity and backpres
 
 With empty hands, **left-click the Core** to inspect [plate stock](STATUS.md#core-ports-and-recovery) while the factory runs. Type a limit, use **−** or **+**, or toggle **Unlimited**. Press **Esc**, click the close button or click the Core again to close the panel. Selecting a tool also closes it.
 
-**Planned machine and belt inspection**
+**[Smelter inspection · Approved in play](STATUS.md#smelter-inspection)**
 
-Hover for a quick reading. With empty hands, **left-click** a machine or belt to highlight it and inspect it. Show live production, inventory, power, connections, [throughput and utilization](decisions.md#d-030--read-the-line-by-watching-it) where applicable. Let players change its configuration here. Use an industrial-style panel on the right and adjust the viewport to keep the factory in view.
+With empty hands, **left-click** any tile of a smelter’s foundation. The outline marks the selected furnace. Its live panel replaces the hover reading and stays open while you build.
 
-Keep the selection and panel open while building. With empty hands, click another machine or belt to switch or empty ground to close. **Esc** also closes the panel.
+Check the current status, iron ore, plates held and progress through the current cycle. The full panel shows [this smelter’s average plates per minute](STATUS.md#smelter-inspection) alongside its rated output and power draw. Narrow windows keep the compact readings.
+
+Press **Q** over empty ground to put the tool away. With empty hands, click another smelter or the Core to switch panels, or click empty ground to close. **Esc** or the **×** button also closes the panel.
+
+**Planned extensions to machine and belt inspection**
+
+Extend the same controls to other machines and belts. Keep hover readings for quick checks. Highlight the selection and show live production, inventory, power, connections, [throughput and utilization](decisions.md#d-030--read-the-line-by-watching-it) where applicable. Let players change settings in the industrial-style panel on the right and adjust the viewport to keep the factory in view.
 
 Keep the inspected machine solid by default. Draw obscured ports and immediately connected belt segments over it. Aiming at a hidden tile still fades the machine.
 

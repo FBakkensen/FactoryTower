@@ -5,6 +5,7 @@ namespace sim
 @derive(Copy, Eq)
 pub struct MinuteStats {
     pub iron_ore: u64 = 0,
+    // Completions at a smelter, exits at a belt or splitter.
     pub iron_plate: u64 = 0,
     pub coal: u64 = 0,
     pub worked_ticks: u64 = 0,
@@ -18,7 +19,7 @@ priv struct Meter {
 }
 
 // One bucket per tick, shared across the map. A bucket contains only
-// completed exits and worked ticks. Reuse its capacity on the next lap.
+// exits, completions and worked ticks. Reuse its capacity on the next lap.
 pub struct MinuteHistory {
     priv meters: Vec<Meter> = [],
     priv buckets: Vec<Vec<u16>> = [],

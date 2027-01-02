@@ -578,3 +578,135 @@ priv fn draw_stock(w: sim.World, hs: HudState) needs { GpuHost } {
     submit_hud_text(x, bottom, footer, 0.76, 0.82, 0.88, 1.0, delivered)
     submit_hud_text(right - measure_hud_text(cargo, footer), bottom, footer, 0.76, 0.82, 0.88, 1.0, cargo)
 }
+
+// The same bounds govern rendering, input capture and camera clearance.
+@derive(Copy)
+priv struct Inspector {
+    x: f32, y: f32, w: f32, h: f32,
+}
+
+priv fn inspector_layout(vw: f32, vh: f32) -> Inspector {
+    let space = dock_layout(vw, vh).y - 6.0
+    let width = std.f32.min(vw, 330.0)
+    let height: f32 = if space < 96.0 || width < 284.0 {
+        if space >= 40.0 && width >= 176.0 { 40.0 } else { 0.0 }
+    } else if space < 390.0 || vw < 700.0 { 96.0 } else { 208.0 }
+    Inspector {
+        x: std.f32.max(0.0, vw - HUD_LEFT - width),
+        y: clamp_f32(space - height, 0.0, PRODUCTION_TOP),
+        w: width, h: height,
+    }
+}
+
+priv fn inspector_replaces_status(card: Inspector) -> bool {
+    card.h > 0.0 && card.x < HUD_LEFT + PRODUCTION_W + 10.0
+}
+
+priv fn Inspector.close_button(card: Inspector) -> SettingsWidget {
+    SettingsWidget { style: .Button, label: "×", control: .Some(.Close),
+        x: card.x + card.w - 39.0, y: card.y + 7.0, w: 28.0, h: 26.0 }
+}
+
+pub fn inspector_close(vw: f32, vh: f32) -> Vec2 {
+    let button = inspector_layout(vw, vh).close_button()
+    Vec2 { x: button.x + button.w * 0.5, y: button.y + button.h * 0.5 }
+}
+
+priv fn capture_inspection(mut ui: UiState, inp: FtInput) -> bool needs { GpuHost } {
+    if ui.inspected.is_none() { return false }
+    if inp.escape_pressed != 0 {
+        ui.inspected = .None
+        return true
+    }
+    let card = inspector_layout(inp.win_w.to_f32(), inp.win_h.to_f32())
+    if inp.mouse_x < card.x || inp.mouse_x >= card.x + card.w ||
+        inp.mouse_y < card.y || inp.mouse_y >= card.y + card.h { return false }
+    if inp.mouse_left_pressed != 0 && card.close_button().contains(inp.mouse_x, inp.mouse_y) {
+        ui.inspected = .None
+        GpuHost.audio_sfx(SFX_CLICK)
+    }
+    true
+}
+
+priv fn inspection_status(c: sim.Cell, power: u64, paused: bool) -> str {
+    if paused { return "PAUSED" }
+    if c.out_item is .IronPlate { return if c.worked { "PLATE READY" } else { "OUTPUT BLOCKED" } }
+    if c.in_count == 0 { return if c.worked { "PLATE SENT" } else { "WAITING FOR ORE" } }
+    if power == 0 { return "NO POWER" }
+    if power < sim.POWER_SCALE { return "LOW POWER" }
+    if c.worked { "SMELTING" } else { "READY" }
+}
+
+priv fn smelter_production(stats: sim.MinuteStats) -> str {
+    // The meter includes idle ticks and caps its window at one minute.
+    let ticks = stats.elapsed_ticks
+    if ticks == 0 { return "0 plates/min" }
+    let tenths = (stats.iron_plate * sim.TICKS_PER_MIN * 10 + ticks / 2) / ticks
+    if tenths % 10 == 0 { return "${tenths / 10} plates/min" }
+    "${tenths / 10}.${tenths % 10} plates/min"
+}
+
+priv fn draw_inspection(w: sim.World, hs: HudState, base: TilePos) needs { GpuHost } {
+    let card = inspector_layout(hs.vw, hs.vh)
+    if card.h == 0.0 { return }
+    let x = card.x + 14.0
+    let y = card.y
+    let right = card.x + card.w - 14.0
+    let width = right - x
+    draw_glass_panel_styled(card.x, y, card.w, card.h,
+        0.055, 0.069, 0.085, 0.95, 0.56, 0.64, 0.72, 0.36, 1.0, 0.74, 0.26, 1)
+    card.close_button().draw(hs.mouse_x, hs.mouse_y)
+    if card.h <= 40.0 {
+        submit_hud_text(x, y + 14.0, 12.0, 0.92, 0.96, 0.99, 1.0, "Enlarge window")
+        return
+    }
+
+    let c = w.cell(base.x.to_u64(), base.y.to_u64())
+    let power = w.power_saturation()
+    let status = inspection_status(c, power, hs.paused)
+    submit_hud_text(x, y + 13.0, 14.0, 1.0, 0.79, 0.38, 1.0, "SMELTER")
+    if !hs.paused && c.worked && power == sim.POWER_SCALE {
+        draw_pill_right(right - 35.0, y + 10.0, 72.0, 20.0, 0.06, 0.25, 0.22, 0.86,
+            0.28, 0.78, 0.66, 0.62, 0.54, 0.96, 0.78, status)
+    } else {
+        draw_pill_right(right - 35.0, y + 10.0, 72.0, 20.0, 0.34, 0.15, 0.06, 0.86,
+            0.95, 0.63, 0.22, 0.62, 1.0, 0.76, 0.38, status)
+    }
+
+    let ore = "${c.in_count} / ${w.balance.value(.SmelterBuffer)}"
+    let plates = if c.out_item is .IronPlate { "1 / 1" } else { "0 / 1" }
+    let pct = cycle_percent(w.balance, c)
+    if card.h <= 96.0 {
+        submit_hud_text(x, y + 43.0, 13.0, 0.54, 0.94, 1.0, 1.0, "Ore  $ore")
+        submit_hud_text(x + width * 0.5, y + 43.0, 13.0, 1.0, 0.79, 0.38, 1.0, "Plates  $plates")
+        submit_hud_text(x, y + 68.0, 12.0, 0.92, 0.96, 0.99, 1.0, "Cycle  ${pct}%")
+        draw_progress_bar(x + 92.0, y + 72.0, width - 92.0, 6.0, pct.to_f32() / 100.0, 0.96, 0.65, 0.18)
+        return
+    }
+
+    let mid = x + width * 0.5
+    GpuHost.hud_rect(x, y + 39.0, width, 1.0, 0.58, 0.66, 0.74, 0.32)
+    GpuHost.hud_rect(mid, y + 51.0, 1.0, 38.0, 0.58, 0.66, 0.74, 0.28)
+    GpuHost.hud_sprite(TEX_ITEM_ORE, BLEND_ALPHA, x, y + 52.0, 36.0, 36.0, 0.0, 0, 1.0, 1.0, 1.0, 1.0)
+    GpuHost.hud_sprite(TEX_ITEM_PLATE, BLEND_ALPHA, mid + 10.0, y + 52.0, 36.0, 36.0, 0.0, 0, 1.0, 1.0, 1.0, 1.0)
+    submit_hud_text(x + 44.0, y + 50.0, 11.0, 0.54, 0.94, 1.0, 1.0, "IRON ORE")
+    submit_hud_text(x + 44.0, y + 67.0, 20.0, 0.96, 0.98, 1.0, 1.0, ore)
+    submit_hud_text(mid + 50.0, y + 50.0, 11.0, 1.0, 0.79, 0.38, 1.0, "PLATES HELD")
+    submit_hud_text(mid + 50.0, y + 67.0, 20.0, 0.96, 0.98, 1.0, 1.0, plates)
+
+    submit_hud_text(x, y + 105.0, 12.0, 0.82, 0.87, 0.92, 1.0, "Smelting cycle")
+    let percent = "${pct}%"
+    submit_hud_text(right - measure_hud_text(percent, 14.0), y + 103.0, 14.0, 1.0, 0.79, 0.38, 1.0, percent)
+    draw_progress_bar(x, y + 125.0, width, 7.0, pct.to_f32() / 100.0, 0.96, 0.65, 0.18)
+    let stats = w.last_minute(base.x.to_u64(), base.y.to_u64())
+    let production = smelter_production(stats)
+    submit_hud_text(x, y + 146.0, 11.0, 0.74, 0.81, 0.86, 1.0, history_window("PRODUCTION", stats.elapsed_ticks))
+    submit_hud_text(right - measure_hud_text(production, 13.0), y + 144.0, 13.0, 0.54, 0.94, 1.0, 1.0, production)
+    GpuHost.hud_rect(x, y + 168.0, width, 1.0, 0.58, 0.66, 0.74, 0.32)
+    let rating = "Rated  ${w.balance.value(.SmelterRate)} plates/min"
+    let draw = "${w.balance.value(.SmelterPower)} MW"
+    submit_hud_text(x, y + 181.0, 13.0, 0.86, 0.9, 0.94, 1.0, rating)
+    let start = right - measure_hud_text(draw, 13.0)
+    GpuHost.hud_sprite(TEX_BOLT_ICON, BLEND_ALPHA, start - 18.0, y + 179.0, 12.0, 16.0, 0.0, 0, 1.0, 0.74, 0.26, 1.0)
+    submit_hud_text(start, y + 181.0, 13.0, 0.86, 0.9, 0.94, 1.0, draw)
+}

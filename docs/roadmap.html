@@ -298,22 +298,15 @@
       <p class="label">Next · Logistics</p>
       <a href="#terrain">Terrain and first delivery ↓</a>
     </div>
-    <h2 id="logistics">Inspect a working smelter</h2>
-    <p>Start with the <a href="#splitter-intake">two-smelter line</a>. Keep the upper smelter running and leave the first smelter’s plate outlet empty.</p>
+    <h2 id="logistics">Trace a queue back to the Core</h2>
+    <p>In ordinary play on seed 0, connect both outlets on the <a href="#splitter-intake">two-smelter line</a> to the Core. Let the line settle at the default rates.</p>
     <ol class="steps" role="list">
       <li class="current">
         <div>
-          <h3>Follow a plate from furnace to belt</h3>
-          <p>Click the smelter with empty hands to open a <a href="machine-interaction.md#inspect-without-interrupting-play">live panel</a> showing ore, work progress and waiting plates. Wait for a plate, then build a belt at the outlet.</p>
+          <h3>Stop plate intake, then reopen it</h3>
+          <p>Set the <a href="STATUS.md#core-plate-stock">Core plate limit</a> to 0. Once the belt fills, <a href="#smelter-inspection">inspect the upper smelter</a>. Choose Unlimited at the Core and inspect the same furnace again.</p>
         </div>
-        <p class="check"><strong>Watch the stock change</strong>The panel should stay open as you build. The waiting plate count should drop when the plate moves onto the belt.</p>
-      </li>
-      <li>
-        <div>
-          <h3>Check an interruption</h3>
-          <p>Stop plate intake at the Core. Once the belt fills, inspect the smelter. Reopen intake and check the same furnace again.</p>
-        </div>
-        <p class="check"><strong>See work resume</strong>When the outlet clears, the panel should show plates leaving and fresh ore going into production.</p>
+        <p class="check"><strong>Watch both furnaces restart</strong>Look for a plate waiting at the blocked outlet. As the belt clears, the plate should leave and the next cycle should start. After a full minute of uninterrupted work, each smelter should show 30 plates/min.</p>
       </li>
       <li>
         <div>
@@ -460,6 +453,8 @@
       <h2 id="approved">The generated opening</h2>
       <p>Start with just the Core and Bastion Wall in a 128×96 world. The seed varies the painted cliffs, river, two iron deposits and one coal deposit. The opening camera keeps the clearing and both iron deposits clear of the HUD. Flat belts can reach all three deposits across 124 tested seeds and all four starting sizes.</p>
       <p>In <strong>F3 → World</strong>, choose a seed and a 9×9 to 15×15 starting area. Confirming <strong>Restart game</strong> replaces your game and clears progress. Cancel keeps it. Grid and balance changes apply immediately and survive restarts until you quit.</p>
+      <h3 id="smelter-inspection">Live smelter inspection · Approved in play 2 Jan 2027</h3>
+      <p>Click a smelter’s base with empty hands to follow ore, progress and waiting plates while you build. The <a href="STATUS.md#smelter-inspection">live panel</a> compares rated output with actual plates per minute since placement, then over the latest 60 seconds. A plate counts once, when finished.</p>
       <h3 id="splitter-intake">Splitter routing and preview · Approved in play 2 Jan 2027</h3>
       <p>In the <a href="STATUS.md#splitter-to-smelter">seed 0 layout</a>, the west-facing splitter shows a solid cyan connection to the adjacent smelter before any belts are built. Feed the hollow cyan inlet from the west and run the north branch to the upper smelter. With clear outlets, each makes 30 plates/min at default rates.</p>
       <h3 id="plate-stock">Core plate storage and live intake · Approved in play 1 Jan 2027</h3>
@@ -509,8 +504,8 @@
   </section>
 
   <aside aria-labelledby="review">
-    <h2 id="review">Why inspect the smelter next?</h2>
-    <p>The splitter preview now matches the working route. Both smelters can run at full speed, so stopping one gives a clear comparison. A live panel should show whether the furnace needs ore or has a plate waiting to leave.</p>
+    <h2 id="review">Why check the Core next?</h2>
+    <p>With live inspection approved, try a blockage farther down the line. A full Core can stop both smelters even when every belt is connected. See whether players can find the cause before deciding if a warning would help.</p>
     <p>Turning placed machines still needs a separate check that stock and progress survive.</p>
     <p>Two saturated belts already take turns at a belt merge in the <a href="simulation-research.md#42-logistics-checks">simulation tests</a>. Use measured transfers to check fair turns at machine ports and after interruptions.</p>
   </aside>
