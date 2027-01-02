@@ -399,6 +399,14 @@ priv fn feeds_smelter(w: World, x: u64, y: u64, dir: Dir) -> bool {
     in_bounds(w.width, w.height, nx, ny) && w.smelter_accepts(nx.to_u64(), ny.to_u64(), dir)
 }
 
+priv fn machine_outlet(w: World, idx: u64) -> SmelterTile {
+    let c = w.cells[idx]
+    let x = idx % w.width
+    let y = idx / w.width
+    if w.compact_quarry { SmelterTile { x: x, y: y } }
+    else { smelter_ports(x, y, c.dir, c.mirrored).outlet }
+}
+
 priv fn step_miner(mut world: World, idx: u64, port: SmelterTile, saturation: u64, blocked: bool) {
     let x = port.x
     let y = port.y
@@ -435,12 +443,11 @@ pub fn World.step_tick(mut world: World) {
     let w = world.width
     let h = world.height
 
-    advance_cargo(mut world)
-    let held: Vec<u64> = []
-    step_recovery(mut world, mut held)
+    let held: Vec<bool> = []
+    let saturation = world.power_saturation()
+    advance_cargo(mut world, saturation, mut held)
 
     // 2. Step Production Machines (Miners & Blast Smelters)
-    let saturation = world.power_saturation()
     let direct: Vec<u64> = []
 
     for y in 0..h {
@@ -448,9 +455,9 @@ pub fn World.step_tick(mut world: World) {
             let idx = cell_idx(w, x, y)
             if !machine(world.cells[idx].build) { continue }
             let c = world.cells[idx]
-            let blocked = held.contains(idx)
+            let blocked = !held.is_empty() && held[idx]
             c.worked = false
-            let port = if world.compact_quarry { SmelterTile { x: x, y: y } } else { smelter_ports(x, y, c.dir, c.mirrored).outlet }
+            let port = machine_outlet(world, idx)
 
             if c.build is .Miner {
                 // A direct handoff is an end-of-tick delivery. Let the smelter
@@ -483,8 +490,7 @@ pub fn World.step_tick(mut world: World) {
         }
     }
     for idx in direct {
-        let c = world.cells[idx]
-        let port = smelter_ports(idx % w, idx / w, c.dir, c.mirrored).outlet
+        let port = machine_outlet(world, idx)
         step_miner(mut world, idx, port, saturation, false)
     }
 }

@@ -298,10 +298,10 @@
       <p class="label">Next · Logistics</p>
       <a href="#terrain">Terrain and first delivery ↓</a>
     </div>
-    <h2 id="logistics">Trace a queue back to the Core</h2>
-    <p>In ordinary play on seed 0, connect both outlets on the <a href="#splitter-intake">two-smelter line</a> to the Core. Let the line settle at the default rates.</p>
+    <h2 id="logistics">Keep raw materials available for production</h2>
+    <p>Both smelters now share the belt to the Core. Next, let plates into stock while ore and coal wait outside.</p>
     <ol class="steps" role="list">
-      <li class="current">
+      <li>
         <div>
           <h3>Stop plate intake, then reopen it</h3>
           <p>Set the <a href="STATUS.md#core-plate-stock">Core plate limit</a> to 0. Once the belt fills, <a href="#smelter-inspection">inspect the upper smelter</a>. Choose Unlimited at the Core and inspect the same furnace again.</p>
@@ -310,8 +310,22 @@
       </li>
       <li>
         <div>
+          <h3 id="shared-belt">Shared belt after intake reopens · Approved 2 Jan 2027</h3>
+          <p>On the <a href="STATUS.md#sharing-a-belt-with-a-smelter">seed 0 line</a>, set the Core plate limit to 0 until both furnaces stop. Choose Unlimited and watch the lower outlet at (56, 40).</p>
+        </div>
+        <p class="check"><strong>Watch the first two openings</strong>One plate should come down the upper belt and one should enter from the lower smelter. The lower plate now takes the second opening instead of the eighth. If only one source is ready, it can use the next opening.</p>
+      </li>
+      <li class="current">
+        <div>
+          <h3>Accept plates and leave ore and coal on their belts</h3>
+          <p>The Core still consumes raw ore and coal. Keep the plate line running with intake set to Unlimited and feed iron ore and coal into two unused Core ports.</p>
+        </div>
+        <p class="check"><strong>Watch the three belt ends</strong>Ore and coal should wait at their ports while plates keep entering stock. Building stays free.</p>
+      </li>
+      <li>
+        <div>
           <h3>Prepare for construction costs</h3>
-          <p>First leave raw ore and coal on the line. The Core still consumes them today. Then introduce <a href="decisions.md#d-033--central-core-storage-and-recovery">starter supplies, spending and refunds</a> together.</p>
+          <p>Once intake accepts only eligible materials, introduce <a href="decisions.md#d-033--central-core-storage-and-recovery">starter supplies, spending and refunds</a> together.</p>
         </div>
         <p class="check"><strong>Build the first line</strong>Use starter stock to reach the first plate. Dismantle a loaded belt and check that its cost returns to stock while its cargo goes to recovery.</p>
       </li>
@@ -505,10 +519,9 @@
   </section>
 
   <aside aria-labelledby="review">
-    <h2 id="review">Why check the Core next?</h2>
-    <p>With live inspection approved, try a blockage farther down the line. A full Core can stop both smelters even when every belt is connected. See whether players can find the cause before deciding if a warning would help.</p>
+    <h2 id="review">Why check which materials the Core accepts next?</h2>
+    <p>The two sources now alternate for all 60 openings after a blockage. Before construction costs depend on stock, make sure the Core leaves raw materials available for production.</p>
     <p>Turning placed machines still needs a separate check that stock and progress survive.</p>
-    <p>Two saturated belts already take turns at a belt merge in the <a href="simulation-research.md#42-logistics-checks">simulation tests</a>. Use measured transfers to check fair turns at machine ports and after interruptions.</p>
   </aside>
   <footer>
     <time datetime="2027-01-02">Reviewed 2 Jan 2027</time>

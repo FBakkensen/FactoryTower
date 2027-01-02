@@ -99,6 +99,14 @@ Remove a loaded belt, splitter or machine. Hover over the Core to see how much r
 
 [Material restrictions, starter supplies, spending and refunds](decisions.md#d-033--central-core-storage-and-recovery) remain planned.
 
+## Sharing a belt with a smelter
+
+**[Seed 0 · Approved 2 Jan 2027](roadmap.html#shared-belt) · The lower plate joins the belt six seconds sooner**
+
+- Connect the [two-smelter line](#splitter-to-smelter) to the Core with a southbound belt from (56, 38) to (56, 45). Run at default rates for two minutes. Set the Core limit to **0** for one minute, then choose **Unlimited**.
+- At (56, 40), the upper belt used to take seven openings before the lower smelter released its plate on tick 421. In the [replay](../sim/world_tests.blood), the upper belt takes tick 1 and the lower smelter takes tick 61.
+- They alternate for all 60 openings in the first minute. The Core receives 60 plates, raising stock from 82 to 142.
+
 ## Two-smelter flow
 
 **[Production card approved in play](roadmap.html#production-card) · 2026-12-31.** The top-left **IRON PLATE** card counts plates as smelters finish them, even if they wait at the outlet. During the first minute it shows the count and elapsed time since the game started. After that it shows completions in the last 60 seconds of game time (3,600 ticks). The live status shows what the smelters are doing now. **Made** tracks the total for this game.

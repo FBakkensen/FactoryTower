@@ -442,6 +442,76 @@ test "both smelters supply the Bastion at full rate from the west-central Core" 
 test "both smelters supply the Bastion at full rate from the east-central Core" { check_smelter_routes(2u64) }
 test "both smelters supply the Bastion at full rate from the easternmost Core" { check_smelter_routes(3u64) }
 
+test "a waiting smelter and the upper belt share the first openings when Core intake reopens" {
+    let w = World.generate(WorldSettings {})
+    assert w.place(48, 40, .Miner, .East)
+    for x in 50u64..53 { assert w.place(x, 40, .RollerTrough, .East) }
+    assert w.place(53, 40, .Splitter, .West)
+    assert w.place(53, 39, .RollerTrough, .North)
+    assert w.place(53, 38, .RollerTrough, .East)
+    for y in [38u64, 40] { assert w.place(54, y, .Smelter, .East) }
+    for y in 38u64..46 { assert w.place(56, y, .RollerTrough, .South) }
+
+    for _ in 0..(2 * TICKS_PER_MIN) { w.step_tick() }
+    let stored = w.stock(.IronPlate)
+    assert stored > 0
+    w.set_balance(w.balance.with_plate_limit(.Some(0)))
+    for _ in 0..TICKS_PER_MIN { w.step_tick() }
+    assert w.stock(.IronPlate) == stored
+    for y in [38u64, 40] { assert w.cell(54, y).out_item is .IronPlate }
+
+    w.set_balance(w.balance.with_plate_limit(.None))
+    let previous: Option<Dir> = .None
+    let openings = 0u64
+    for tick in 1u64..=TICKS_PER_MIN {
+        w.step_tick()
+        let belt = w.cell(56, 40)
+        for i in 0..belt.cargo_count() {
+            let plate = belt.cargo(i)
+            if plate.moved_tick != w.tick { continue }
+            assert plate.item is .IronPlate
+            assert tick == 1 + openings * 60
+            // The upper belt enters from the north, the lower furnace from the west.
+            assert plate.entry_dir == .Some(.South) || plate.entry_dir == .Some(.East)
+            assert plate.entry_dir != previous
+            previous = plate.entry_dir
+            openings += 1
+        }
+    }
+    assert openings == 60 && w.stock(.IronPlate) == stored + 60
+    assert w.total_ore_mined == w.count_items_in_world() + w.stock(.IronPlate)
+}
+
+test "two opposing smelters share the first openings even with a batch finishing on pitch" {
+    // The right plate finishes just before, on, or just after the second opening.
+    for start in 1u64..=3 {
+        let w = World.generate(WorldSettings {})
+        w.set_balance(w.balance.stepped(.SmelterRate, true))
+        assert w.place(56, 43, .RollerTrough, .South)
+        assert w.place_smelter(54, 42, .East, true)
+        assert w.place_smelter(57, 42, .West, false)
+        let left = cell_idx(w.width, 54, 42)
+        let right = cell_idx(w.width, 57, 42)
+        w.cells[left].out_item = .IronPlate
+        w.cells[left].in_count = 1
+        w.cells[left].in_item = .IronOre
+        for tick in 1u64..=121 {
+            if tick == start {
+                w.cells[right].in_count = 1
+                w.cells[right].in_item = .IronOre
+            }
+            w.step_tick()
+        }
+        let belt = w.cell(56, 43)
+        assert belt.cargo_count() == 3 && w.count_items_in_world() == 3
+        let right_ready = start <= 2
+        assert belt.cargo(0).entry_dir == .Some(.East) && belt.cargo(0).moved_tick == 1
+        assert belt.cargo(1).entry_dir == .Some(if right_ready { Dir.West } else { Dir.East })
+        assert belt.cargo(2).entry_dir == .Some(if right_ready { Dir.East } else { Dir.West })
+        assert belt.cargo(1).moved_tick == 61 && belt.cargo(2).moved_tick == 121
+    }
+}
+
 test "Core counts plates only on arrival and keeps deliveries across live rate changes" {
     let settings = WorldSettings { seed: 19u64 }
     let w = World.generate(settings)

@@ -24,68 +24,15 @@ priv fn recovery_outlet(w: World, cursor: u64) -> Option<u64> {
     .Some(cell_idx(w.width, port.x, port.y))
 }
 
-// A side machine competes with the Core only at its actual outlet.
-// Forecast a just-finished batch on a copy using the real production step.
-priv fn ready_side_machine(w: World, target: u64, dir: Dir) -> Option<u64> {
-    let x = ((target % w.width).to_i64() - dir.dx()).to_u64()
-    let y = ((target / w.width).to_i64() - dir.dy()).to_u64()
-    let .Some(a) = w.machine_anchor(x, y) else { return .None }
-    let i = cell_idx(w.width, a.x, a.y)
-    let c = w.cells[i]
-    if c.dir != dir || !same_transport_level(c, w.cells[target]) { return .None }
-    let outlet = smelter_ports(a.x, a.y, dir, c.mirrored).outlet
-    if outlet.x != x || outlet.y != y { return .None }
-    if !(c.out_item is .None) { return .Some(i) }
-    if c.build is .Smelter && c.in_count == 0 { return .None }
-    let period = if c.build is .Miner { w.balance.miner_cycle(c.coverage()) } else { w.balance.smelter_period() }
-    if advance_work(mut c, period, w.power_saturation()) { .Some(i) } else { .None }
-}
-
-@derive(Copy)
-priv struct OutletChoice {
-    priv source: Option<Dir> = .None,
-    priv blocked: Option<u64> = .None,
-}
-
-priv fn choose_outlet(w: World, target: u64, stocked: bool) -> OutletChoice {
-    let dst = w.cells[target]
-    let choice = OutletChoice {}
-    let dir = dst.next_input
-    for _ in 0..4 {
-        if dir == dst.dir {
-            if stocked && choice.source.is_none() { return OutletChoice { source: .Some(dir) } }
-        } else if dir != dst.dir.cw().cw() && ready_side_machine(w, target, dir) is .Some(i) {
-            if choice.source.is_some() {
-                choice.blocked = .Some(i)
-                break
-            }
-            choice.source = .Some(dir)
-        }
-        dir = dir.cw()
-    }
-    choice
-}
-
-// After belt transfers, honor the same priority before production runs.
-// If both sides have machines, the losing machine holds its finished item.
-priv fn step_recovery(mut w: World, mut blocked: Vec<u64>) {
-    if w.core_site.is_none() { return }
-    let cursor = w.recovery.cursor
-    for _ in 0..12 {
-        let outlet = recovery_outlet(w, cursor)
-        cursor = (cursor + 1) % 12
-        let .Some(target) = outlet else { continue }
-        if !can_insert(w.cells[target]) { continue }
-        let choice = choose_outlet(w, target, w.recovered_count() > 0)
+// A reservation is consumed only after all moving lanes have settled.
+priv fn step_recovery(mut w: World, reserved: Vec<u64>) {
+    for cursor in reserved {
+        let .Some(target) = recovery_outlet(w, cursor) else { continue }
+        let .Some(item) = w.recovery.items.front() else { break }
         let dir = w.cells[target].dir
-        if choice.source == .Some(dir) {
-            let .Some(item) = w.recovery.items.front() else { continue }
-            if insert_cargo(mut w, target, dir, item) {
-                let _ = w.recovery.items.pop_front()
-                if w.recovered_count() == 0 { w.recovery.cursor = cursor }
-            }
-        } else if choice.blocked is .Some(idx) {
-            blocked.push(idx)
+        if insert_cargo(mut w, target, dir, item) {
+            let _ = w.recovery.items.pop_front()
+            if w.recovered_count() == 0 { w.recovery.cursor = (cursor + 1) % 12 }
         }
     }
 }

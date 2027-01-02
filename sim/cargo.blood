@@ -364,24 +364,46 @@ priv struct Transfer {
     priv cargo: Cargo,
 }
 
-// Moving lanes are indexed by tile. Values beyond the no-winner
+// Moving lanes and machines are indexed by tile. Values beyond the no-winner
 // sentinel identify a parked splitter arm.
 priv fn winner_direction(w: World, arms: Vec<u64>, winner: u64) -> Dir {
-    if winner < w.cells.len() { return w.cells[winner].direction() }
+    if winner < w.cells.len() {
+        let c = w.cells[winner]
+        if machine(c.build) { return c.dir }
+        return c.direction()
+    }
     let c = w.cells[arms[winner - w.cells.len() - 1]]
     read_slot(c, c.held.to_u64()).exit_dir ?? c.dir
 }
 
-priv fn advance_cargo(mut w: World) {
+// Include the tick of completion without mutating progress before production.
+priv fn ready_machine(w: World, idx: u64, saturation: u64) -> bool {
+    let c = w.cells[idx]
+    if !(c.out_item is .None) { return true }
+    if c.build is .Smelter && c.in_count == 0 { return false }
+    let period = if c.build is .Miner { w.balance.miner_cycle(c.coverage()) } else { w.balance.smelter_period() }
+    advance_work(mut c, period, saturation)
+}
+
+// Keep lookup constant-time for a backed-up factory, and pay for the
+// bitmap only on ticks with blocked machines.
+priv fn hold_machine(mut held: Vec<bool>, count: u64, idx: u64) {
+    if held.is_empty() { held = Vec.filled(count, false) }
+    held[idx] = true
+}
+
+priv fn advance_cargo(mut w: World, saturation: u64, mut held: Vec<bool>) {
     let speed = w.balance.cargo_speed()
     let active: Vec<u64> = []
     let arms: Vec<u64> = []
+    let machines: Vec<u64> = []
     let count = w.cells.len()
     for i in 0..count {
         if w.cells[i].first != 0 { active.push(i) }
         if w.cells[i].held != 0 { arms.push(i) }
+        if machine(w.cells[i].build) && ready_machine(w, i, saturation) { machines.push(i) }
     }
-    if active.is_empty() && arms.is_empty() { return }
+    if active.is_empty() && arms.is_empty() && machines.is_empty() && w.recovered_count() == 0 { return }
 
     // Decide splitter exits against the same starting snapshot for every orientation.
     let arm_steps: Vec<u64> = []
@@ -444,8 +466,32 @@ priv fn advance_cargo(mut w: World) {
 
     let queue = active.clone()
     settle_crossings(mut w, mut crossing, mut queue, count)
-    if w.core_site.is_some() {
-        merge_recovery(mut w, winner, arms, mut crossing, mut arm_ready, mut queue)
+
+    // A machine and the recovery queue can use the same opening as a belt.
+    // Compare every ready source before the first transfer commits.
+    for i in machines {
+        let port = machine_outlet(w, i)
+        let c = w.cells[i]
+        let .Some(target) = w.neighbor(cell_idx(w.width, port.x, port.y), c.dir) else { continue }
+        let dst = w.cells[target]
+        if !dst.is_transport() || !same_transport_level(c, dst) || !accepts_direction(dst, c.dir) { continue }
+        if reserve_input(mut w, target, c.dir, winner[target], arms, mut crossing, mut arm_ready, mut queue, mut held) {
+            winner[target] = i
+        } else {
+            hold_machine(mut held, count, i)
+        }
+    }
+
+    // Only spend as many FIFO items as we can actually send this tick.
+    let reserved: Vec<u64> = []
+    for offset in 0u64..12 {
+        if reserved.len() == w.recovered_count() { break }
+        let cursor = (w.recovery.cursor + offset) % 12
+        let .Some(target) = recovery_outlet(w, cursor) else { continue }
+        let dir = w.cells[target].dir
+        if reserve_input(mut w, target, dir, winner[target], arms, mut crossing, mut arm_ready, mut queue, mut held) {
+            reserved.push(cursor)
+        }
     }
 
     let transfers: Vec<Transfer> = []
@@ -491,6 +537,7 @@ priv fn advance_cargo(mut w: World) {
         c.remove_first()
         w.cells[i] = c
     }
+    step_recovery(mut w, reserved)
 }
 
 // Committed pieces on a stopped arm stay there. Reopening releases them
@@ -596,11 +643,11 @@ priv fn settle_crossings(mut w: World, mut crossing: Vec<bool>, mut queue: Vec<u
 
 // A full outlet can accept a new piece on the tick its head crosses,
 // unless it belongs to a packed loop that needs the same side feed to move.
-priv fn recovery_space(w: World, target: u64, crossing: Vec<bool>, rival: u64) -> bool {
+priv fn insertion_space(w: World, target: u64, crossing: Vec<bool>, rival: u64) -> bool {
     let dst = w.cells[target]
     if crossing[target] { dst.remove_first() }
     if !can_insert(dst) { return false }
-    if rival >= w.cells.len() { return true }
+    if rival >= w.cells.len() || machine(w.cells[rival].build) { return true }
     let i = target
     for _ in 0..w.cells.len() {
         if w.cells[i].lane_size() < 3 || !crossing[i] { return true }
@@ -611,33 +658,25 @@ priv fn recovery_space(w: World, target: u64, crossing: Vec<bool>, rival: u64) -
     false
 }
 
-// Count available pitches in the FIFO sweep's socket order. Never displace
-// a second side feed for an item already due to an earlier open outlet.
-priv fn merge_recovery(mut w: World, winner: Vec<u64>, arms: Vec<u64>, mut crossing: Vec<bool>,
-                       mut arm_ready: Vec<bool>, mut queue: Vec<u64>) {
-    let left = w.recovered_count()
-    let cursor = w.recovery.cursor
+// A later phase may displace a provisional transfer, but only when
+// the receiving pitch will remain open after that transfer is cancelled.
+priv fn reserve_input(mut w: World, target: u64, dir: Dir, old: u64, arms: Vec<u64>,
+                      mut crossing: Vec<bool>, mut arm_ready: Vec<bool>, mut queue: Vec<u64>,
+                      mut held: Vec<bool>) -> bool {
     let count = w.cells.len()
-    for _ in 0..12 {
-        let outlet = recovery_outlet(w, cursor)
-        cursor = (cursor + 1) % 12
-        let .Some(target) = outlet else { continue }
-        let old = winner[target]
-        if left == 0 && old == count { continue }
-        let .Some(dir) = choose_outlet(w, target, left > 0).source else { continue }
-        if !recovery_space(w, target, crossing, old) { continue }
-        if old != count {
-            let other = winner_direction(w, arms, old)
-            let start = w.cells[target].next_input
-            if input_rank(start, other) < input_rank(start, dir) { continue }
-            if old < count {
-                queue.clear()
-                queue.push(old)
-                settle_crossings(mut w, mut crossing, mut queue, old)
-            } else {
-                arm_ready[old - count - 1] = false
-            }
-        }
-        if dir == w.cells[target].dir { left -= 1 }
+    if old == count { return insertion_space(w, target, crossing, old) }
+    let other = winner_direction(w, arms, old)
+    let start = w.cells[target].next_input
+    if input_rank(start, other) < input_rank(start, dir) { return false }
+    if !insertion_space(w, target, crossing, old) { return false }
+    if old > count {
+        arm_ready[old - count - 1] = false
+    } else if machine(w.cells[old].build) {
+        hold_machine(mut held, count, old)
+    } else {
+        queue.clear()
+        queue.push(old)
+        settle_crossings(mut w, mut crossing, mut queue, old)
     }
+    true
 }
